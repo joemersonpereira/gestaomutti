@@ -17,6 +17,7 @@ const ABAS = {
   pesquisa: { label: '📋 Pesquisa de Preço' },
   cadernos: { label: '📒 Cadernos de Oferta' },
   cruzamento: { label: '🔀 Cruzamento' },
+  envios: { label: '📨 Envios' },
   meu_setor: { label: '🎯 Meu Setor' },
   metas: { label: '⚙️ Metas & Premiações' },
 };
@@ -37,7 +38,7 @@ export default function Precificacao() {
   }, [API]);
   const cfg = ABAS[aba];
   const ehMS = aba === 'meu_setor' || aba === 'metas';
-  const ehPesquisa = aba === 'pesquisa'; const ehCadernos = aba === 'cadernos'; const ehCruz = aba === 'cruzamento';
+  const ehPesquisa = aba === 'pesquisa'; const ehCadernos = aba === 'cadernos'; const ehCruz = aba === 'cruzamento'; const ehEnvios = aba === 'envios';
   const carregar = useCallback(() => {
     if (!ABAS[aba].ep) return; // abas Meu Setor / Metas têm render próprio
     setCarreg(true);
@@ -62,7 +63,7 @@ export default function Precificacao() {
     <div style={UI.page}>
       <Banner emoji="🏷️" titulo="Precificação" cor="verde" sub="Produtos vendendo abaixo do custo ou da margem e comprados mais caro que a última entrada — do espelho do ERP. Marque como corrigido conforme ajusta; a meta é zerar os pendentes." />
 
-      {!ehMS && !ehPesquisa && !ehCadernos && !ehCruz && <FiltroBar>
+      {!ehMS && !ehPesquisa && !ehCadernos && !ehCruz && !ehEnvios && <FiltroBar>
         <label style={UI.fld}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...UI.inp, minWidth: 170 }}><option value="">Rede (todas)</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
         <label style={UI.fld}>Comprador<select value={comp} onChange={e => setComp(e.target.value)} style={UI.inp}><option value="">Todos</option>{comps.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
         <label style={UI.fld}>Classificação<select value={classif} onChange={e => setClassif(e.target.value)} style={{ ...UI.inp, minWidth: 180 }}><option value="">Todas</option>{classifs.map(x => <option key={x.id} value={x.id}>{x.principal ? x.nome : '— ' + x.nome}</option>)}</select></label>
@@ -78,6 +79,7 @@ export default function Precificacao() {
       ehPesquisa ? <PesquisaPreco API={API} comps={comps} classifs={classifs} gestao={gestao} /> :
       ehCadernos ? <Cadernos API={API} gestao={gestao} comps={comps} /> :
       ehCruz ? <Cruzamento API={API} /> :
+      ehEnvios ? <Envios API={API} gestao={gestao} /> :
       carreg && !d ? <div style={UI.card}>⏳ Carregando…</div> : !d ? <div style={UI.card}>⚠️ Não foi possível carregar (ERP indisponível ou erro). Tente Atualizar.</div> : d.erro ? <div style={UI.card}>⚠️ {d.erro}</div> : d.semComprador ? <div style={UI.card}>O comprador selecionado não tem grupos/classificações vinculados.</div> : <>
         <KpiGrid>
           <Kpi label="Pendentes (meta: zerar)" valor={pendentes.length} cor={pendentes.length ? CORES.alerta : CORES.ok} />
@@ -263,15 +265,15 @@ function Cadernos({ API, gestao, comps }) {
 // ── Fase 3: cruzamento do retorno da empresa × preço atual do Alpha ────────────────────────────────
 function Cruzamento({ API }) {
   const [filiais, setFiliais] = useState([]); const [filialRef, setFilialRef] = useState('entrerios');
-  const [d, setD] = useState(null); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(''); const [filtro, setFiltro] = useState(''); const [cidadeF, setCidadeF] = useState('');
+  const [d, setD] = useState(null); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(''); const [filtro, setFiltro] = useState('');
   useEffect(() => { API.get('/precificacao/pesquisa/filiais').then(r => setFiliais(r.data.filiais || [])).catch(() => {}); }, [API]);
   const onFile = e => { const f = e.target.files && e.target.files[0]; if (!f) return; setErro(''); setCarregando(true);
     const fr = new FileReader(); fr.onload = () => { const b64 = String(fr.result).split(',')[1] || '';
-      API.post('/precificacao/pesquisa/cruzar', { base64: b64, filialRef }).then(r => { setD(r.data); setCidadeF(''); setFiltro(r.data && r.data.porCidade ? 'mais_caro' : ''); }).catch(er => { setErro(er.response?.data?.erro || 'Erro ao ler a planilha.'); setD(null); }).finally(() => setCarregando(false));
+      API.post('/precificacao/pesquisa/cruzar', { base64: b64, filialRef }).then(r => { setD(r.data); setFiltro(''); }).catch(er => { setErro(er.response?.data?.erro || 'Erro ao ler a planilha.'); setD(null); }).finally(() => setCarregando(false));
     }; fr.readAsDataURL(f); e.target.value = ''; };
-  const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : s === 'sem_nosso' ? { bg: '#fffbeb', c: '#B45309', t: 'Sem preço nosso' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
+  const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
   const pm = !!(d && d.porCidade);
-  const itens = (d?.itens || []).filter(i => (!filtro || i.status === filtro) && (!pm || !cidadeF || i.cidade === cidadeF));
+  const itens = (d?.itens || []).filter(i => !filtro || i.status === filtro);
   const conc = d?.concorrentes || [];
   return (<>
     <div style={{ ...UI.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -282,39 +284,7 @@ function Cruzamento({ API }) {
       {erro && <span style={{ fontSize: 12, color: CORES.alerta }}>⚠️ {erro}</span>}
       <span style={{ fontSize: 11.5, color: CORES.suave }}>Suba a planilha devolvida — o sistema detecta sozinho o formato da <b>Pricemet</b> (arquivo único com as cidades) e cruza com o preço atual do Alpha. A "filial" acima só vale pro formato antigo.</span>
     </div>
-    {d && pm && <>
-      <KpiGrid>
-        <Kpi label="Comparações" valor={num(d.resumo?.total || 0)} sub={(d.resumo?.cidades || 0) + ' cidade(s)'} />
-        <Kpi label="⚠️ Precisa ajustar" valor={num(d.resumo?.maisCaro || 0)} cor={(d.resumo?.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="estamos acima do concorrente" />
-        <Kpi label="Estamos mais baratos" valor={num(d.resumo?.maisBarato || 0)} cor={CORES.ok} />
-        <Kpi label="Preço igual" valor={num(d.resumo?.igual || 0)} cor="#2563eb" />
-      </KpiGrid>
-      <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <b style={{ fontSize: 12.5 }}>Filtrar:</b>
-        {[['mais_caro', '🔴 Precisa ajustar'], ['', 'Todos'], ['mais_barato', '🟢 Mais baratos'], ['igual', 'Igual']].map(([k, l]) => <button key={k} onClick={() => setFiltro(k)} style={{ ...UI.btn, cursor: 'pointer', ...(filtro === k ? { background: CORES.marca, color: '#fff', borderColor: 'transparent' } : {}) }}>{l}</button>)}
-        <label style={UI.fld}>Cidade<select value={cidadeF} onChange={e => setCidadeF(e.target.value)} style={UI.inp}><option value="">Todas</option>{(d.cidades || []).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
-        <span style={{ marginLeft: 'auto', fontSize: 11.5, color: CORES.suave }}>{(d.concorrentes || []).length} concorrente(s)</span>
-      </div>
-      <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
-        <table style={UI.tabela}><thead><tr>{['Produto', 'Cidade', 'Nosso preço', 'Pesquisa', 'Menor conc.', 'Concorrente', 'Gap', 'Sugerido', 'Status'].map((h, i) => <th key={h + i} style={(i >= 2 && i <= 4) || i === 6 || i === 7 ? thR : UI.th}>{h}</th>)}</tr></thead>
-          <tbody>
-            {itens.length === 0 && <tr><td colSpan={9} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nada a ajustar neste filtro.</td></tr>}
-            {itens.map((i, k) => { const sc = stChip(i.status); return (
-              <tr key={k} style={{ background: i.status === 'mais_caro' ? '#fff7f7' : '#fff' }}>
-                <td style={{ ...UI.td, fontWeight: 600 }}>{i.descricao}<div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 400 }}>EAN {i.ean}</div></td>
-                <td style={UI.td}>{i.cidade}</td>
-                <td style={{ ...tdR, fontWeight: 700 }}>{i.nossoPreco != null ? brl(i.nossoPreco) : '—'}</td>
-                <td style={{ ...tdR, color: CORES.suave }}>{i.precoPesquisa != null ? brl(i.precoPesquisa) : '—'}</td>
-                <td style={{ ...tdR, fontWeight: 700, color: CORES.ok }}>{i.menorConc != null ? brl(i.menorConc) : '—'}</td>
-                <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{i.menorConcNome || '—'}</td>
-                <td style={{ ...tdR, fontWeight: 800, color: i.gap > 0 ? CORES.alerta : i.gap < 0 ? CORES.ok : CORES.suave }}>{i.gap != null ? (i.gap > 0 ? '+' : '') + brl(i.gap) + (i.gapPct != null ? ' (' + i.gapPct + '%)' : '') : '—'}</td>
-                <td style={{ ...tdR, fontWeight: 700, color: i.sugerido != null ? '#0d6b5e' : CORES.suave }}>{i.sugerido != null ? brl(i.sugerido) : '—'}</td>
-                <td style={UI.td}><span style={{ background: sc.bg, color: sc.c, borderRadius: 999, padding: '2px 9px', fontSize: 11.5, fontWeight: 700 }}>{sc.t}</span></td>
-              </tr>); })}
-          </tbody></table>
-      </div>
-      <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Devolutiva da <b>Pricemet</b> (arquivo único com as cidades). Cada cidade compara contra a <b>nossa loja daquela cidade</b>. <b>Nosso preço</b> = Alpha ao vivo; <b>Pesquisa</b> = o preço que o pesquisador anotou. <b>Precisa ajustar</b> = estamos acima do menor concorrente; o <b>Sugerido</b> já vem com terminação ,90/,99 no/abaixo do concorrente — é só uma referência, quem decide é você.</p>
-    </>}
+    {d && pm && <AlertaPricemet d={d} />}
     {d && !pm && <>
       <KpiGrid>
         <Kpi label="Produtos cruzados" valor={num(d.resumo?.total || 0)} />
@@ -345,5 +315,133 @@ function Cruzamento({ API }) {
       </div>
       <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 "Nosso preço" vem do <b>Alpha ao vivo</b> (filial escolhida), casado por EAN. <b>Gap</b> = nosso − menor concorrente (positivo = estamos mais caros). As colunas de concorrente são detectadas automaticamente na planilha devolvida.</p>
     </>}
+  </>);
+}
+
+// Alerta da devolutiva Pricemet (por cidade) — usado no Cruzamento e no detalhe de um Envio devolvido.
+function AlertaPricemet({ d }) {
+  const [filtro, setFiltro] = useState('mais_caro'); const [cidadeF, setCidadeF] = useState('');
+  const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : s === 'sem_nosso' ? { bg: '#fffbeb', c: '#B45309', t: 'Sem preço nosso' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
+  const itens = (d.itens || []).filter(i => (!filtro || i.status === filtro) && (!cidadeF || i.cidade === cidadeF));
+  const exportar = () => {
+    const vn = v => v == null ? '' : String(v).replace('.', ',');       // decimal com vírgula (Excel pt-BR)
+    const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const head = ['Cidade', 'Produto', 'EAN', 'Nosso preço', 'Preço pesquisa', 'Menor concorrente', 'Concorrente', 'Gap R$', 'Gap %', 'Sugerido', 'Status'];
+    const linhas = itens.map(i => [i.cidade, i.descricao, i.ean, vn(i.nossoPreco), vn(i.precoPesquisa), vn(i.menorConc), i.menorConcNome, vn(i.gap), vn(i.gapPct), vn(i.sugerido), stChip(i.status).t].map(esc).join(';'));
+    const csv = '﻿' + [head.map(esc).join(';'), ...linhas].join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'alerta-precificacao.csv'; a.click(); URL.revokeObjectURL(url);
+  };
+  return (<>
+    <KpiGrid>
+      <Kpi label="Comparações" valor={num(d.resumo?.total || 0)} sub={(d.resumo?.cidades || 0) + ' cidade(s)'} />
+      <Kpi label="⚠️ Precisa ajustar" valor={num(d.resumo?.maisCaro || 0)} cor={(d.resumo?.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="estamos acima do concorrente" />
+      <Kpi label="Estamos mais baratos" valor={num(d.resumo?.maisBarato || 0)} cor={CORES.ok} />
+      <Kpi label="Preço igual" valor={num(d.resumo?.igual || 0)} cor="#2563eb" />
+    </KpiGrid>
+    <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <b style={{ fontSize: 12.5 }}>Filtrar:</b>
+      {[['mais_caro', '🔴 Precisa ajustar'], ['', 'Todos'], ['mais_barato', '🟢 Mais baratos'], ['igual', 'Igual']].map(([k, l]) => <button key={k} onClick={() => setFiltro(k)} style={{ ...UI.btn, cursor: 'pointer', ...(filtro === k ? { background: CORES.marca, color: '#fff', borderColor: 'transparent' } : {}) }}>{l}</button>)}
+      <label style={UI.fld}>Cidade<select value={cidadeF} onChange={e => setCidadeF(e.target.value)} style={UI.inp}><option value="">Todas</option>{(d.cidades || []).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+      <button onClick={exportar} disabled={!itens.length} style={{ ...UI.btn, cursor: itens.length ? 'pointer' : 'default', marginLeft: 'auto', background: itens.length ? CORES.marca : '#e5e7eb', color: itens.length ? '#fff' : '#9ca3af', borderColor: 'transparent' }}>⬇️ Exportar ({itens.length})</button>
+    </div>
+    <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
+      <table style={UI.tabela}><thead><tr>{['Produto', 'Cidade', 'Nosso preço', 'Pesquisa', 'Menor conc.', 'Concorrente', 'Gap', 'Sugerido', 'Status'].map((h, i) => <th key={h + i} style={(i >= 2 && i <= 4) || i === 6 || i === 7 ? thR : UI.th}>{h}</th>)}</tr></thead>
+        <tbody>
+          {itens.length === 0 && <tr><td colSpan={9} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nada neste filtro.</td></tr>}
+          {itens.map((i, k) => { const sc = stChip(i.status); return (
+            <tr key={k} style={{ background: i.status === 'mais_caro' ? '#fff7f7' : '#fff' }}>
+              <td style={{ ...UI.td, fontWeight: 600 }}>{i.descricao}<div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 400 }}>EAN {i.ean}</div></td>
+              <td style={UI.td}>{i.cidade}</td>
+              <td style={{ ...tdR, fontWeight: 700 }}>{i.nossoPreco != null ? brl(i.nossoPreco) : '—'}</td>
+              <td style={{ ...tdR, color: CORES.suave }}>{i.precoPesquisa != null ? brl(i.precoPesquisa) : '—'}</td>
+              <td style={{ ...tdR, fontWeight: 700, color: CORES.ok }}>{i.menorConc != null ? brl(i.menorConc) : '—'}</td>
+              <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{i.menorConcNome || '—'}</td>
+              <td style={{ ...tdR, fontWeight: 800, color: i.gap > 0 ? CORES.alerta : i.gap < 0 ? CORES.ok : CORES.suave }}>{i.gap != null ? (i.gap > 0 ? '+' : '') + brl(i.gap) + (i.gapPct != null ? ' (' + i.gapPct + '%)' : '') : '—'}</td>
+              <td style={{ ...tdR, fontWeight: 700, color: i.sugerido != null ? '#0d6b5e' : CORES.suave }}>{i.sugerido != null ? brl(i.sugerido) : '—'}</td>
+              <td style={UI.td}><span style={{ background: sc.bg, color: sc.c, borderRadius: 999, padding: '2px 9px', fontSize: 11.5, fontWeight: 700 }}>{sc.t}</span></td>
+            </tr>); })}
+        </tbody></table>
+    </div>
+    <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Cada cidade compara contra a <b>nossa loja daquela cidade</b>. <b>Nosso preço</b> = Alpha ao vivo; <b>Pesquisa</b> = o preço anotado pelo pesquisador. <b>Precisa ajustar</b> = estamos acima do menor concorrente; <b>Sugerido</b> já com terminação ,90/,99. Use <b>⬇️ Exportar</b> pra levar o alerta pra equipe.</p>
+  </>);
+}
+
+// ── Controle de ENVIOS da pesquisa: registra a planilha enviada (Pesquisando) e fecha ao subir a devolutiva ──
+function Envios({ API, gestao }) {
+  const [lista, setLista] = useState(null); const [erro, setErro] = useState(''); const [busy, setBusy] = useState(false);
+  const [arq, setArq] = useState(null); const [detalhe, setDetalhe] = useState(null);
+  const vazio = { titulo: '', cidades: '', enviado_em: new Date().toISOString().slice(0, 10), prazo: '', obs: '' };
+  const [form, setForm] = useState(vazio);
+  const carregar = () => API.get('/precificacao/pesquisa/envios').then(r => setLista(r.data)).catch(() => setLista({ itens: [], resumo: {} }));
+  useEffect(() => { carregar(); }, [API]); // eslint-disable-line
+  const b64De = (f, cb) => { const fr = new FileReader(); fr.onload = () => cb(String(fr.result).split(',')[1] || ''); fr.readAsDataURL(f); };
+  const pegarEnviada = e => { const f = e.target.files && e.target.files[0]; if (!f) return; b64De(f, b64 => setArq({ nome: f.name, b64 })); e.target.value = ''; };
+  const salvar = () => {
+    if (!form.titulo.trim()) { setErro('Informe um título (ex.: "50 Idosos - Físico").'); return; }
+    setBusy(true); setErro('');
+    API.post('/precificacao/pesquisa/envios', { ...form, arquivo_nome: arq?.nome || '', arquivo_b64: arq?.b64 || '' })
+      .then(() => { setForm(vazio); setArq(null); carregar(); }).catch(er => setErro(er.response?.data?.erro || 'Erro ao salvar.')).finally(() => setBusy(false));
+  };
+  const subirDevolutiva = (id, e) => { const f = e.target.files && e.target.files[0]; if (!f) return; setBusy(true); setErro('');
+    b64De(f, b64 => API.post(`/precificacao/pesquisa/envios/${id}/devolver`, { devolutiva_nome: f.name, devolutiva_b64: b64 })
+      .then(r => { setDetalhe(r.data.cruzamento); carregar(); }).catch(er => setErro(er.response?.data?.erro || 'Erro ao ler a devolutiva.')).finally(() => setBusy(false)));
+    e.target.value = '';
+  };
+  const verAlerta = id => { setBusy(true); API.get(`/precificacao/pesquisa/envios/${id}/alerta`).then(r => setDetalhe(r.data)).catch(() => setErro('Não consegui reabrir o alerta.')).finally(() => setBusy(false)); };
+  const baixar = (id, qual, nome) => API.get(`/precificacao/pesquisa/envios/${id}/arquivo`, { params: { qual }, responseType: 'blob' }).then(res => { const url = URL.createObjectURL(res.data); const a = document.createElement('a'); a.href = url; a.download = nome || qual + '.xlsx'; a.click(); URL.revokeObjectURL(url); }).catch(() => {});
+  const mudarStatus = (id, status) => API.post(`/precificacao/pesquisa/envios/${id}/status`, { status }).then(carregar).catch(() => {});
+  const excluir = id => { if (!window.confirm('Excluir este envio do controle?')) return; API.delete(`/precificacao/pesquisa/envios/${id}`).then(carregar).catch(() => {}); };
+  const hoje = new Date().toISOString().slice(0, 10);
+  const stEnvio = s => s === 'pesquisando' ? { bg: '#fffbeb', c: '#B45309', t: '🔎 Pesquisando' } : s === 'devolvido' ? { bg: '#ecfdf5', c: CORES.ok, t: '✅ Devolvido' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Cancelado' };
+  const itens = lista?.itens || []; const R = lista?.resumo || {};
+  return (<>
+    <KpiGrid>
+      <Kpi label="Envios" valor={num(R.total || 0)} />
+      <Kpi label="🔎 Pesquisando" valor={num(R.pesquisando || 0)} cor={(R.pesquisando || 0) ? '#B45309' : CORES.ok} sub="aguardando devolução" />
+      <Kpi label="✅ Devolvidos" valor={num(R.devolvido || 0)} cor={CORES.ok} />
+      <Kpi label="⏰ Atrasados" valor={num(R.atrasados || 0)} cor={(R.atrasados || 0) ? CORES.alerta : CORES.ok} sub="passou do prazo" />
+    </KpiGrid>
+    {gestao && <div style={{ ...UI.card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      <b style={{ fontSize: 13, width: '100%' }}>📨 Registrar envio</b>
+      <label style={UI.fld}>Título<input value={form.titulo} onChange={e => setForm({ ...form, titulo: e.target.value })} placeholder="ex.: 50 Idosos - Físico" style={{ ...UI.inp, minWidth: 190 }} /></label>
+      <label style={UI.fld}>Cidades<input value={form.cidades} onChange={e => setForm({ ...form, cidades: e.target.value })} placeholder="ex.: Esplanada, Rio Real…" style={{ ...UI.inp, minWidth: 180 }} /></label>
+      <label style={UI.fld}>Enviado em<input type="date" value={form.enviado_em} onChange={e => setForm({ ...form, enviado_em: e.target.value })} style={UI.inp} /></label>
+      <label style={UI.fld}>Previsão retorno<input type="date" value={form.prazo} onChange={e => setForm({ ...form, prazo: e.target.value })} style={UI.inp} /></label>
+      <label style={UI.fld}>Obs<input value={form.obs} onChange={e => setForm({ ...form, obs: e.target.value })} style={{ ...UI.inp, minWidth: 140 }} /></label>
+      <label style={{ ...UI.btn, cursor: 'pointer' }}>{arq ? '📎 ' + arq.nome.slice(0, 22) : '📎 Anexar planilha enviada'}<input type="file" accept=".xlsx,.xls" onChange={pegarEnviada} style={{ display: 'none' }} /></label>
+      <button onClick={salvar} disabled={busy} style={{ ...UI.btn, cursor: 'pointer', background: CORES.marca, color: '#fff', borderColor: 'transparent' }}>{busy ? '…' : 'Salvar envio'}</button>
+      {erro && <span style={{ fontSize: 12, color: CORES.alerta, width: '100%' }}>⚠️ {erro}</span>}
+    </div>}
+    {!gestao && erro && <div style={{ ...UI.card, color: CORES.alerta }}>⚠️ {erro}</div>}
+    <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
+      <table style={UI.tabela}><thead><tr>{['Título', 'Cidades', 'Enviado em', 'Previsão', 'Status', 'Alerta', 'Ações'].map((h, i) => <th key={h} style={UI.th}>{h}</th>)}</tr></thead>
+        <tbody>
+          {itens.length === 0 && <tr><td colSpan={7} style={{ ...UI.td, padding: 16, color: CORES.fraco }}>Nenhum envio registrado{gestao ? ' — registre acima.' : '.'}</td></tr>}
+          {itens.map(it => { const sc = stEnvio(it.status); const atras = it.status === 'pesquisando' && it.prazo && it.prazo < hoje; return (
+            <tr key={it.id} style={{ borderTop: '1px solid #f3f4f6' }}>
+              <td style={{ ...UI.td, fontWeight: 600 }}>{it.titulo}{it.qtdProdutos ? <span style={{ fontSize: 11, color: CORES.suave, fontWeight: 400 }}> · {it.qtdProdutos} prod.</span> : ''}{it.obs ? <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 400 }}>{it.obs}</div> : ''}</td>
+              <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{it.cidades || '—'}</td>
+              <td style={UI.td}>{it.enviadoEm}</td>
+              <td style={{ ...UI.td, color: atras ? CORES.alerta : CORES.suave, fontWeight: atras ? 700 : 400 }}>{it.prazo || '—'}{atras ? ' ⏰' : ''}</td>
+              <td style={UI.td}><span style={{ background: sc.bg, color: sc.c, borderRadius: 999, padding: '2px 9px', fontSize: 11.5, fontWeight: 700 }}>{sc.t}</span>{it.devolvidoEm ? <div style={{ fontSize: 10.5, color: CORES.suave }}>{it.devolvidoEm}</div> : ''}</td>
+              <td style={UI.td}>{it.resumo ? <span style={{ fontSize: 11.5 }}><b style={{ color: (it.resumo.maisCaro || 0) ? CORES.alerta : CORES.ok }}>{num(it.resumo.maisCaro || 0)}</b> ajustar{it.temDevolutiva ? <> · <button onClick={() => verAlerta(it.id)} style={{ ...UI.btn, cursor: 'pointer', padding: '2px 7px', fontSize: 11 }}>ver</button></> : ''}</span> : '—'}</td>
+              <td style={UI.td}><div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {it.temArquivo && <button onClick={() => baixar(it.id, 'enviado', it.arquivoNome)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11 }}>⬇️ enviada</button>}
+                {gestao && it.status === 'pesquisando' && <label style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11, background: CORES.marca, color: '#fff', borderColor: 'transparent' }}>📥 devolutiva<input type="file" accept=".xlsx,.xls" onChange={e => subirDevolutiva(it.id, e)} style={{ display: 'none' }} /></label>}
+                {gestao && it.temDevolutiva && <button onClick={() => baixar(it.id, 'devolutiva', it.devolutivaNome)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11 }}>⬇️ devol.</button>}
+                {gestao && it.status !== 'cancelado' && it.status !== 'devolvido' && <button onClick={() => mudarStatus(it.id, 'cancelado')} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11 }}>cancelar</button>}
+                {gestao && <button onClick={() => excluir(it.id)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11, color: CORES.alerta }}>🗑️</button>}
+              </div></td>
+            </tr>); })}
+        </tbody></table>
+    </div>
+    {busy && <div style={{ fontSize: 12, color: CORES.suave }}>⏳ processando…</div>}
+    {detalhe && <div style={{ ...UI.card }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><b style={{ fontSize: 13 }}>🔀 Alerta da devolutiva</b>
+        <button onClick={() => setDetalhe(null)} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', padding: '3px 9px' }}>✕ fechar</button></div>
+      {detalhe.porCidade ? <AlertaPricemet d={detalhe} /> : <span style={{ fontSize: 12, color: CORES.suave }}>Formato antigo — abra na aba 🔀 Cruzamento.</span>}
+    </div>}
+    <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Registre a planilha que você enviou pra pesquisa — fica como <b>🔎 Pesquisando</b> até você subir a <b>📥 devolutiva</b>, quando o sistema já roda o cruzamento, mostra quantos <b>precisam ajustar</b> e marca <b>✅ Devolvido</b>.</p>
   </>);
 }

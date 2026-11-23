@@ -51,6 +51,7 @@ router.delete('/meu-setor/:comprador/pessoas/:id', exigePerfil(...DIRETORIA_META
 // ── Pesquisa de Preço (Fase 1): listar produtos do ERP + gerar a planilha da empresa ──────────────
 const pq = require('../lib/pesquisaPrecoErp');
 const cad = require('../lib/precificacaoCadernos');
+const envios = require('../lib/pesquisaEnvios');
 router.get('/pesquisa/produtos', async (req, res) => {
   try {
     const emp = req.usuario.empresa_id;
@@ -86,6 +87,22 @@ router.get('/pesquisa/filiais', (req, res) => res.json({ filiais: pq.FILIAIS }))
 router.post('/pesquisa/cruzar', async (req, res) => {
   try { res.json(await pq.cruzar(req.usuario.empresa_id, { base64: (req.body && req.body.base64) || '', filialRef: (req.body && req.body.filialRef) || 'entrerios' })); }
   catch (e) { res.status(400).json({ erro: e.message }); }
+});
+
+// Controle de ENVIOS da pesquisa (registra o que foi enviado, status Pesquisando → Devolvido).
+router.get('/pesquisa/envios', (req, res) => { try { res.json(envios.listar(req.usuario.empresa_id)); } catch (e) { res.status(500).json({ erro: e.message }); } });
+router.post('/pesquisa/envios', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.criar(req.usuario.empresa_id, { ...(req.body || {}), usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.post('/pesquisa/envios/:id/devolver', exigePerfil(...GESTAO), async (req, res) => { try { res.json(await envios.devolver(req.usuario.empresa_id, req.params.id, req.body || {})); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.get('/pesquisa/envios/:id/alerta', async (req, res) => { try { res.json(await envios.recruzar(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.post('/pesquisa/envios/:id/status', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.setStatus(req.usuario.empresa_id, req.params.id, (req.body || {}).status)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.delete('/pesquisa/envios/:id', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.excluir(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.get('/pesquisa/envios/:id/arquivo', (req, res) => {
+  try {
+    const a = envios.arquivo(req.usuario.empresa_id, req.params.id, req.query.qual || 'enviado');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${a.nome.replace(/[^\w.\- ]/g, '_')}"`);
+    res.send(Buffer.from(a.b64, 'base64'));
+  } catch (e) { res.status(400).json({ erro: e.message }); }
 });
 
 module.exports = router;
