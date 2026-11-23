@@ -93,6 +93,8 @@ router.post('/pesquisa/cruzar', async (req, res) => {
 router.get('/pesquisa/envios', (req, res) => { try { res.json(envios.listar(req.usuario.empresa_id)); } catch (e) { res.status(500).json({ erro: e.message }); } });
 router.post('/pesquisa/envios', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.criar(req.usuario.empresa_id, { ...(req.body || {}), usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/pesquisa/envios/:id/devolver', exigePerfil(...GESTAO), async (req, res) => { try { res.json(await envios.devolver(req.usuario.empresa_id, req.params.id, req.body || {})); } catch (e) { res.status(400).json({ erro: e.message }); } });
+// Sobe o RETORNO direto (sem ter registrado o envio antes): cria um registro já DEVOLVIDO.
+router.post('/pesquisa/envios/retorno', exigePerfil(...GESTAO), async (req, res) => { try { res.json(await envios.criarDoRetorno(req.usuario.empresa_id, { ...(req.body || {}), usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.get('/pesquisa/envios/:id/alerta', async (req, res) => { try { res.json(await envios.recruzar(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/pesquisa/envios/:id/status', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.setStatus(req.usuario.empresa_id, req.params.id, (req.body || {}).status)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.delete('/pesquisa/envios/:id', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.excluir(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });

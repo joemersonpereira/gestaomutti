@@ -69,6 +69,22 @@ async function devolver(empresaId, id, { devolutiva_nome = '', devolutiva_b64 = 
   return { ok: true, envio: buscar(empresaId, id), cruzamento: cruz };
 }
 
+// Cria um registro JÁ DEVOLVIDO direto do RETORNO (quando o Joe sobe a devolutiva na aba Cruzamento
+// sem ter registrado o envio antes) — o sistema "entende" que a pesquisa voltou e guarda tudo.
+async function criarDoRetorno(empresaId, { titulo = '', cidades = '', devolutiva_nome = '', devolutiva_b64 = '', usuario = '' } = {}) {
+  if (!devolutiva_b64) throw new Error('Envie a planilha de retorno.');
+  const cruz = await cruzar(empresaId, { base64: devolutiva_b64 });
+  const resumo = cruz && cruz.resumo ? cruz.resumo : {};
+  const cid = String(cidades || '').trim() || (cruz.cidades || []).join(', ');
+  const t = String(titulo || '').trim() || ('Retorno de pesquisa ' + hoje());
+  const info = db.prepare(`INSERT INTO pesquisa_envio
+    (empresa_id, titulo, cidades, qtd_produtos, enviado_em, status, devolvido_em, devolutiva_nome, devolutiva_b64, resumo_json, criado_por)
+    VALUES (?,?,?,?,?,'devolvido',?,?,?,?,?)`).run(
+    empresaId, t, cid, resumo.total || 0, hoje(), hoje(),
+    String(devolutiva_nome || '').trim() || null, devolutiva_b64, JSON.stringify(resumo), usuario || null);
+  return { ok: true, envio: buscar(empresaId, info.lastInsertRowid), cruzamento: cruz };
+}
+
 // Reroda o cruzamento de um envio já devolvido (p/ reabrir o alerta sem subir de novo).
 async function recruzar(empresaId, id) {
   const r = db.prepare(`SELECT devolutiva_b64 FROM pesquisa_envio WHERE empresa_id=? AND id=?`).get(empresaId, Number(id));
@@ -97,4 +113,4 @@ function arquivo(empresaId, id, qual) {
   return { nome: (dev ? r.devolutiva_nome : r.arquivo_nome) || (dev ? 'devolutiva.xlsx' : 'enviado.xlsx'), b64 };
 }
 
-module.exports = { listar, criar, buscar, devolver, recruzar, setStatus, excluir, arquivo };
+module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, setStatus, excluir, arquivo };

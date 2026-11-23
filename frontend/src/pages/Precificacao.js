@@ -31,6 +31,9 @@ export default function Precificacao() {
   const per = usePeriodo('30'); const [margem, setMargem] = useState(20); const [dir, setDir] = useState('caro');
   const [aba, setAba] = useState('abaixo_custo');
   const [d, setD] = useState(null); const [carreg, setCarreg] = useState(false);
+  const [sel, setSel] = useState(() => new Set()); const [cadsOcultos, setCadsOcultos] = useState(() => new Set());
+  useEffect(() => { setSel(new Set()); setCadsOcultos(new Set()); }, [aba]);           // troca de aba zera seleção/ocultos
+  useEffect(() => { setSel(new Set()); }, [d]);                                          // recarregou dados → limpa seleção
   useEffect(() => {
     API.get('/precificacao/lojas').then(r => setLojas(r.data.lojas || [])).catch(() => {});
     API.get('/compras/compradores').then(r => setComps(r.data.compradores || [])).catch(() => {});
@@ -58,6 +61,17 @@ export default function Precificacao() {
   const pendentes = itens.filter(i => !efetivo(i));
   const marcar = (it) => API.put('/precificacao/corrigir', { tipo: cfg.tipo, produto_id: it.produtoId, uni: it.uni || 0 }).then(carregar).catch(() => {});
   const desmarcar = (it) => { const c = corrOf(it); API.delete('/precificacao/corrigir', { params: { tipo: cfg.tipo, produto_id: it.produtoId, uni: (c && c.uni) || 0 } }).then(carregar).catch(() => {}); };
+  // Filtro de caderno (ocultar) + seleção múltipla p/ marcar corrigido em lote (abas abaixo custo/margem).
+  const ehLista = aba === 'abaixo_custo' || aba === 'abaixo_margem';
+  const keyIt = (it) => it.produtoId + ':' + (it.uni || 0);
+  const cadernos = ehLista ? [...new Set(itens.map(i => i.caderno).filter(Boolean))].sort() : [];
+  const itensVis = ehLista ? itens.filter(i => !cadsOcultos.has(i.caderno)) : itens;
+  const visPendentes = itensVis.filter(i => !efetivo(i));
+  const toggleCad = (c) => setCadsOcultos(s => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
+  const toggleSel = (it) => setSel(s => { const n = new Set(s); const k = keyIt(it); n.has(k) ? n.delete(k) : n.add(k); return n; });
+  const allSel = visPendentes.length > 0 && visPendentes.every(i => sel.has(keyIt(i)));
+  const toggleAll = () => setSel(allSel ? new Set() : new Set(visPendentes.map(keyIt)));
+  const marcarLote = () => { const alvos = visPendentes.filter(i => sel.has(keyIt(i))); if (!alvos.length) return; Promise.all(alvos.map(i => API.put('/precificacao/corrigir', { tipo: cfg.tipo, produto_id: i.produtoId, uni: i.uni || 0 }).catch(() => {}))).then(() => { setSel(new Set()); carregar(); }); };
 
   return (
     <div style={UI.page}>
@@ -89,17 +103,29 @@ export default function Precificacao() {
           <Kpi label="Itens no período" valor={num(itens.length)} sub={d.margemMin != null ? `margem < ${d.margemMin}%` : (cfg.label)} />
         </KpiGrid>
 
+        {ehLista && (cadernos.length > 0 || (gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {cadernos.length > 0 && <>
+            <b style={{ fontSize: 12.5 }}>Ocultar caderno:</b>
+            {cadernos.map(c => { const off = cadsOcultos.has(c); return <button key={c} onClick={() => toggleCad(c)} title={off ? 'oculto — clique p/ mostrar' : 'clique p/ ocultar'} style={{ ...UI.btn, cursor: 'pointer', fontSize: 11, padding: '3px 9px', ...(off ? { background: '#f1f5f9', color: '#94a3b8', textDecoration: 'line-through', borderColor: '#e2e8f0' } : { background: '#fef7e8', color: '#8a5a00', borderColor: '#f0ddb0' }) }}>📒 {c}</button>; })}
+            {cadsOcultos.size > 0 && <button onClick={() => setCadsOcultos(new Set())} style={{ ...UI.btn, cursor: 'pointer', fontSize: 11, padding: '3px 9px' }}>limpar</button>}
+            {cadsOcultos.size > 0 && <span style={{ fontSize: 11, color: CORES.suave }}>({itens.length - itensVis.length} ocultos)</span>}
+          </>}
+          {gestao && sel.size > 0 && <button onClick={marcarLote} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', background: CORES.marcaEsc, color: '#fff', borderColor: 'transparent', fontWeight: 700 }}>✓ Marcar {sel.size} selecionado(s) como corrigido</button>}
+        </div>}
+
         <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
           <table style={UI.tabela}>
             <thead><tr>
+              {ehLista && gestao && <th style={{ ...UI.th, width: 28 }}><input type="checkbox" checked={allSel} onChange={toggleAll} title="Selecionar todos os pendentes visíveis" /></th>}
               {(aba === 'comprado'
                 ? ['Produto', 'Entrada anterior', 'Entrada atual', 'Variação', '']
                 : ['Produto', 'Venda un.', 'Custo un.', aba === 'abaixo_custo' ? 'Perda (total)' : 'Margem', 'Origem (PBM/caderno)', '']).map((h, i) => <th key={h + i} style={i && i < 4 ? thR : UI.th}>{h}</th>)}
             </tr></thead>
             <tbody>
-              {itens.length === 0 && <tr><td colSpan={aba === 'comprado' ? 5 : 6} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum produto {aba === 'comprado' ? (dir === 'caro' ? 'comprado mais caro' : 'comprado mais barato') : aba === 'abaixo_custo' ? 'abaixo do custo' : 'abaixo da margem'} no período.</td></tr>}
-              {itens.map(it => { const cor = corrOf(it); const ok = efetivo(it); const volt = voltou(it); return (
+              {itensVis.length === 0 && <tr><td colSpan={(aba === 'comprado' ? 5 : 6) + (ehLista && gestao ? 1 : 0)} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum produto {aba === 'comprado' ? (dir === 'caro' ? 'comprado mais caro' : 'comprado mais barato') : aba === 'abaixo_custo' ? 'abaixo do custo' : 'abaixo da margem'} no período.</td></tr>}
+              {itensVis.map(it => { const cor = corrOf(it); const ok = efetivo(it); const volt = voltou(it); return (
                 <tr key={it.produtoId + ':' + (it.uni || 0)} style={{ background: ok ? '#f0fdf4' : volt ? '#fff7ed' : '#fff', opacity: ok ? .75 : 1 }}>
+                  {ehLista && gestao && <td style={{ ...UI.td, textAlign: 'center' }}>{!ok && <input type="checkbox" checked={sel.has(keyIt(it))} onChange={() => toggleSel(it)} />}</td>}
                   <td style={{ ...UI.td, fontWeight: 600 }}>{ok && '✓ '}{it.produto}
                     {(it.ean || it.loja || it.ultima || it.fornecedor) && <div style={{ fontSize: 10, color: CORES.fraco, fontWeight: 400 }}>{it.ean ? '🔖 ' + it.ean : ''}{it.loja ? ' · ' + it.loja : ''}{it.fornecedor ? ' · 🏭 ' + it.fornecedor : ''}{it.ultima ? ' · últ. ' + it.ultima : ''}</div>}
                     {ok && <div style={{ fontSize: 10.5, color: CORES.ok }}>corrigido por {cor.corrigido_por || '—'}</div>}
@@ -266,11 +292,17 @@ function Cadernos({ API, gestao, comps }) {
 function Cruzamento({ API }) {
   const [filiais, setFiliais] = useState([]); const [filialRef, setFilialRef] = useState('entrerios');
   const [d, setD] = useState(null); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(''); const [filtro, setFiltro] = useState('');
+  const [b64, setB64] = useState(''); const [arqNome, setArqNome] = useState(''); const [abertos, setAbertos] = useState([]); const [vinc, setVinc] = useState(''); const [salvoMsg, setSalvoMsg] = useState('');
   useEffect(() => { API.get('/precificacao/pesquisa/filiais').then(r => setFiliais(r.data.filiais || [])).catch(() => {}); }, [API]);
-  const onFile = e => { const f = e.target.files && e.target.files[0]; if (!f) return; setErro(''); setCarregando(true);
-    const fr = new FileReader(); fr.onload = () => { const b64 = String(fr.result).split(',')[1] || '';
-      API.post('/precificacao/pesquisa/cruzar', { base64: b64, filialRef }).then(r => { setD(r.data); setFiltro(''); }).catch(er => { setErro(er.response?.data?.erro || 'Erro ao ler a planilha.'); setD(null); }).finally(() => setCarregando(false));
+  const onFile = e => { const f = e.target.files && e.target.files[0]; if (!f) return; setErro(''); setCarregando(true); setSalvoMsg(''); setVinc('');
+    const fr = new FileReader(); fr.onload = () => { const b = String(fr.result).split(',')[1] || '';
+      API.post('/precificacao/pesquisa/cruzar', { base64: b, filialRef }).then(r => {
+        setD(r.data); setFiltro(''); setB64(b); setArqNome(f.name);
+        if (r.data && r.data.porCidade) API.get('/precificacao/pesquisa/envios').then(rr => setAbertos((rr.data.itens || []).filter(x => x.status === 'pesquisando'))).catch(() => setAbertos([]));
+      }).catch(er => { setErro(er.response?.data?.erro || 'Erro ao ler a planilha.'); setD(null); }).finally(() => setCarregando(false));
     }; fr.readAsDataURL(f); e.target.value = ''; };
+  const marcarDevolvido = () => { if (!vinc) return; API.post(`/precificacao/pesquisa/envios/${vinc}/devolver`, { devolutiva_nome: arqNome, devolutiva_b64: b64 }).then(() => setSalvoMsg('✅ Vinculado ao envio e marcado como Devolvido no controle.')).catch(er => setSalvoMsg('⚠️ ' + (er.response?.data?.erro || 'erro ao salvar'))); };
+  const salvarNovoRetorno = () => { API.post('/precificacao/pesquisa/envios/retorno', { devolutiva_nome: arqNome, devolutiva_b64: b64, cidades: (d.cidades || []).join(', ') }).then(() => setSalvoMsg('✅ Retorno registrado no controle de envios (Devolvido).')).catch(er => setSalvoMsg('⚠️ ' + (er.response?.data?.erro || 'erro ao salvar'))); };
   const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
   const pm = !!(d && d.porCidade);
   const itens = (d?.itens || []).filter(i => !filtro || i.status === filtro);
@@ -284,6 +316,18 @@ function Cruzamento({ API }) {
       {erro && <span style={{ fontSize: 12, color: CORES.alerta }}>⚠️ {erro}</span>}
       <span style={{ fontSize: 11.5, color: CORES.suave }}>Suba a planilha devolvida — o sistema detecta sozinho o formato da <b>Pricemet</b> (arquivo único com as cidades) e cruza com o preço atual do Alpha. A "filial" acima só vale pro formato antigo.</span>
     </div>
+    {d && pm && <div style={{ ...UI.card, background: '#f0fdf4', border: '1px solid #bbf7d0', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+      <b style={{ fontSize: 12.5 }}>📨 Retorno de pesquisa recebido.</b>
+      {salvoMsg ? <span style={{ fontSize: 12.5, color: salvoMsg[0] === '✅' ? CORES.ok : CORES.alerta, fontWeight: 600 }}>{salvoMsg}</span> : <>
+        <span style={{ fontSize: 11.5, color: CORES.suave }}>Salvar no controle de envios?</span>
+        {abertos.length > 0 && <>
+          <select value={vinc} onChange={e => setVinc(e.target.value)} style={UI.inp}><option value="">— vincular a um envio em aberto —</option>{abertos.map(a => <option key={a.id} value={a.id}>{a.titulo} (enviado {a.enviadoEm})</option>)}</select>
+          <button onClick={marcarDevolvido} disabled={!vinc} style={{ ...UI.btn, cursor: vinc ? 'pointer' : 'default', background: vinc ? CORES.marca : '#e5e7eb', color: vinc ? '#fff' : '#9ca3af', borderColor: 'transparent' }}>✅ Marcar este como devolvido</button>
+          <span style={{ fontSize: 11, color: CORES.suave }}>ou</span>
+        </>}
+        <button onClick={salvarNovoRetorno} style={{ ...UI.btn, cursor: 'pointer' }}>➕ Salvar como novo registro</button>
+      </>}
+    </div>}
     {d && pm && <AlertaPricemet d={d} />}
     {d && !pm && <>
       <KpiGrid>
