@@ -91,4 +91,31 @@ router.post('/cadernos/sincronizar', exigePerfil('Marketing', 'Gestor Geral', 'D
   catch (e) { res.status(502).json({ erro: e.message }); }
 });
 
+// ── Captação de leads em EVENTOS (crediário): capta nome/CPF/telefone/email e trabalha o contato. ──
+// GETs passam ?forcar=1 do front (lista viva, sem cache). Writes invalidam o prefixo 'crm' de qualquer jeito.
+const leads = require('../lib/eventoLeads');
+router.get('/leads', (req, res) => { try { res.json(leads.listar(req.usuario.empresa_id, { evento: req.query.evento, status: req.query.status, busca: req.query.busca })); } catch (e) { res.status(500).json({ erro: e.message }); } });
+router.get('/leads/eventos', (req, res) => { try { res.json({ eventos: leads.eventos(req.usuario.empresa_id) }); } catch (e) { res.status(500).json({ erro: e.message }); } });
+router.get('/leads/export', (req, res) => {
+  try {
+    const csv = leads.csv(req.usuario.empresa_id, { evento: req.query.evento, status: req.query.status, busca: req.query.busca });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="leads-captacao.csv"');
+    res.send(csv);
+  } catch (e) { res.status(400).json({ erro: e.message }); }
+});
+router.get('/leads/:id', (req, res) => { try { res.json(leads.detalhe(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(404).json({ erro: e.message }); } });
+router.get('/leads/:id/doc/:docId', (req, res) => {
+  try {
+    const d = leads.doc(req.usuario.empresa_id, req.params.id, req.params.docId);
+    res.setHeader('Content-Type', d.mime || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${(d.nome || 'documento').replace(/[^\w .-]/g, '_')}"`);
+    res.send(Buffer.from(String(d.dados).replace(/^data:.*;base64,/, ''), 'base64'));
+  } catch (e) { res.status(404).json({ erro: e.message }); }
+});
+router.post('/leads', (req, res) => { try { res.json(leads.criar(req.usuario.empresa_id, { ...(req.body || {}), usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.put('/leads/:id', (req, res) => { try { res.json(leads.atualizar(req.usuario.empresa_id, req.params.id, req.body || {})); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.post('/leads/:id/status', (req, res) => { try { res.json(leads.setStatus(req.usuario.empresa_id, req.params.id, (req.body || {}).status, req.usuario.nome || req.usuario.email)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.delete('/leads/:id', exigePerfil('Gestor Geral', 'Diretor Geral', 'Supervisor', 'Controladoria'), (req, res) => { try { res.json(leads.excluir(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+
 module.exports = router;

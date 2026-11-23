@@ -12,7 +12,10 @@ const ABAS = [
   ['sugestao', '🧾 Análise de sugestão'],
   ['rfv', '📊 Análise RFV'],
   ['fidelizacao', '💙 Fidelização'],
+  ['captacao', '📝 Captação (Eventos)'],
 ];
+const soDigCrm = s => String(s == null ? '' : s).replace(/\D/g, '');
+const fmtCpfCrm = c => c && c.length === 11 ? `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6, 9)}-${c.slice(9)}` : (c || '');
 const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
 const n0 = v => (Number(v) || 0).toLocaleString('pt-BR');
 const dataBr = s => { if (!s) return '—'; const d = new Date(String(s).replace(' ', 'T')); return isNaN(d) ? s : d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
@@ -57,6 +60,7 @@ export default function CRM() {
       {aba === 'sugestao' && <Sugestao />}
       {aba === 'rfv' && <Rfv />}
       {aba === 'fidelizacao' && <Fidelizacao />}
+      {aba === 'captacao' && <Captacao />}
     </div>
   );
 }
@@ -517,4 +521,107 @@ function EmBreve({ titulo, desc }) {
       <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 10 }}>Os dados vêm da integração do Trivio — já validada. Entra na próxima fatia.</div>
     </div>
   );
+}
+
+// ── Captação de leads em eventos (crediário): capta na hora + portal pro lead preencher ficha/docs ──
+const STL = { novo: { t: 'Novo', bg: '#fff7ed', c: '#b45309' }, contato: { t: 'Em contato', bg: '#eff6ff', c: '#2563eb' }, ficha: { t: 'Ficha enviada', bg: '#ecfdf5', c: '#15803d' }, fechado: { t: 'Fechado', bg: '#dcfce7', c: '#166534' }, descartado: { t: 'Descartado', bg: '#f1f5f9', c: '#94a3b8' } };
+function Captacao() {
+  const { API } = useAuth();
+  const card = { background: '#fff', border: '1px solid #e7edeb', borderRadius: 12, padding: 14, marginBottom: 12 };
+  const btn = { border: '1px solid #e3e8ea', borderRadius: 8, background: '#fff', padding: '6px 11px', fontSize: 12.5, cursor: 'pointer', fontWeight: 600 };
+  const btnP = { ...btn, background: '#0E7C5A', color: '#fff', borderColor: 'transparent' };
+  const [d, setD] = useState(null); const [eventos, setEventos] = useState([]);
+  const [fEvento, setFEvento] = useState(''); const [fStatus, setFStatus] = useState(''); const [busca, setBusca] = useState('');
+  const vazio = { evento: '', nome: '', cpf: '', telefone: '', email: '', obs: '' };
+  const [form, setForm] = useState(vazio); const [erro, setErro] = useState(''); const [busy, setBusy] = useState(false);
+  const [det, setDet] = useState(null); const [copiado, setCopiado] = useState(0);
+  const carregar = useCallback(() => {
+    API.get('/crm/leads', { params: { forcar: 1, evento: fEvento || undefined, status: fStatus || undefined, busca: busca || undefined } }).then(r => setD(r.data)).catch(() => setD({ itens: [], resumo: {} }));
+    API.get('/crm/leads/eventos', { params: { forcar: 1 } }).then(r => setEventos(r.data.eventos || [])).catch(() => {});
+  }, [API, fEvento, fStatus, busca]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const salvar = () => { if (!form.nome.trim()) { setErro('Informe o nome.'); return; } setBusy(true); setErro('');
+    API.post('/crm/leads', form).then(() => { setForm(f => ({ ...vazio, evento: f.evento })); carregar(); }).catch(e => setErro(e.response?.data?.erro || 'Erro ao salvar.')).finally(() => setBusy(false)); };
+  const mudar = (id, status) => API.post(`/crm/leads/${id}/status`, { status }).then(carregar).catch(() => {});
+  const excluir = id => { if (!window.confirm('Excluir este lead?')) return; API.delete(`/crm/leads/${id}`).then(carregar).catch(() => {}); };
+  const verFicha = id => API.get(`/crm/leads/${id}`, { params: { forcar: 1 } }).then(r => setDet(r.data)).catch(() => {});
+  const baixarDoc = (id, docId, nome) => API.get(`/crm/leads/${id}/doc/${docId}`, { responseType: 'blob' }).then(res => { const u = URL.createObjectURL(res.data); const a = document.createElement('a'); a.href = u; a.download = nome || 'documento'; a.click(); URL.revokeObjectURL(u); }).catch(() => {});
+  const exportar = () => API.get('/crm/leads/export', { params: { evento: fEvento || undefined, status: fStatus || undefined, busca: busca || undefined }, responseType: 'blob' }).then(res => { const u = URL.createObjectURL(res.data); const a = document.createElement('a'); a.href = u; a.download = 'leads-captacao.csv'; a.click(); URL.revokeObjectURL(u); }).catch(() => {});
+  const linkPortal = t => `${window.location.origin}/crediario?t=${t}`;
+  const copiar = (id, t) => { try { navigator.clipboard.writeText(linkPortal(t)); setCopiado(id); setTimeout(() => setCopiado(0), 1500); } catch { /* */ } };
+  const whats = it => { const tel = soDigCrm(it.telefone); const msg = encodeURIComponent(`Olá${it.nome ? ' ' + it.nome.split(' ')[0] : ''}! Para concluir seu crediário no Grupo Mutti, preencha seus dados e anexe os documentos neste link: ${linkPortal(it.token)}`); window.open(`https://wa.me/${tel ? '55' + tel : ''}?text=${msg}`, '_blank'); };
+  const itens = d?.itens || []; const R = d?.resumo || {};
+  const kpi = (lbl, v, c) => <div style={{ flex: '1 1 120px', background: '#fff', border: '1px solid #e7edeb', borderRadius: 10, padding: '10px 12px' }}><div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>{lbl}</div><div style={{ fontSize: 20, fontWeight: 800, color: c || '#0E7C5A' }}>{n0(v || 0)}</div></div>;
+
+  return (<div>
+    <div style={card}>
+      <b style={{ fontSize: 13.5 }}>➕ Captar no evento</b>
+      <p style={{ fontSize: 12, color: '#777', margin: '2px 0 10px' }}>Capte rápido o contato de quem tem interesse no crediário. Depois mande o link do portal pra pessoa preencher a ficha e anexar os documentos.</p>
+      <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Evento</div><input list="eventos-cap" value={form.evento} onChange={e => setForm({ ...form, evento: e.target.value })} placeholder="ex.: Feira Nov/26" style={{ ...inp, minWidth: 150 }} /><datalist id="eventos-cap">{eventos.map(ev => <option key={ev.evento} value={ev.evento} />)}</datalist></label>
+        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Nome *</div><input value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} style={{ ...inp, minWidth: 170 }} /></label>
+        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>CPF</div><input value={form.cpf} onChange={e => setForm({ ...form, cpf: e.target.value })} inputMode="numeric" style={{ ...inp, width: 150 }} /></label>
+        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Telefone</div><input value={form.telefone} onChange={e => setForm({ ...form, telefone: e.target.value })} inputMode="tel" style={{ ...inp, width: 150 }} /></label>
+        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>E-mail</div><input value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} style={{ ...inp, minWidth: 170 }} /></label>
+        <button onClick={salvar} disabled={busy} style={btnP}>{busy ? '…' : '+ Adicionar'}</button>
+      </div>
+      {erro && <div style={{ fontSize: 12.5, color: '#c0392b', marginTop: 8 }}>⚠️ {erro}</div>}
+    </div>
+
+    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+      {kpi('Total', R.total, '#334')}{kpi('Novos', R.novo, '#b45309')}{kpi('Em contato', R.contato, '#2563eb')}{kpi('Ficha enviada', R.ficha, '#15803d')}{kpi('Fechados', R.fechado, '#166534')}
+    </div>
+
+    <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <select value={fEvento} onChange={e => setFEvento(e.target.value)} style={inp}><option value="">Todos os eventos</option>{eventos.map(ev => <option key={ev.evento} value={ev.evento}>{ev.evento} ({ev.n})</option>)}</select>
+      {[['', 'Todos'], ['novo', 'Novos'], ['contato', 'Em contato'], ['ficha', 'Ficha enviada'], ['fechado', 'Fechados']].map(([k, l]) => <button key={k} onClick={() => setFStatus(k)} style={{ ...btn, ...(fStatus === k ? btnP : {}) }}>{l}</button>)}
+      <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔍 nome / CPF / telefone" style={{ ...inp, flex: '1 1 160px' }} />
+      <button onClick={exportar} style={{ ...btn, marginLeft: 'auto' }}>⬇️ Exportar CSV</button>
+    </div>
+
+    <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>{['Nome', 'Contato', 'Evento', 'Status', 'Ficha', 'Portal', 'Ações'].map(h => <th key={h} style={{ padding: '8px 10px' }}>{h}</th>)}</tr></thead>
+        <tbody>
+          {itens.length === 0 && <tr><td colSpan={7} style={{ padding: 16, color: '#94a3b8' }}>Nenhum lead ainda — capte no formulário acima.</td></tr>}
+          {itens.map(it => { const s = STL[it.status] || STL.novo; return (
+            <tr key={it.id} style={{ borderTop: '1px solid #f3f4f6' }}>
+              <td style={{ padding: '8px 10px', fontWeight: 600 }}>{it.nome}{it.obs ? <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 400 }}>{it.obs}</div> : ''}</td>
+              <td style={{ padding: '8px 10px', fontSize: 11.5, color: '#64748b' }}>{it.telefone ? '📞 ' + it.telefone : ''}{it.cpf ? <div>🪪 {fmtCpfCrm(it.cpf)}</div> : ''}{it.email ? <div>✉️ {it.email}</div> : ''}</td>
+              <td style={{ padding: '8px 10px', fontSize: 11.5, color: '#64748b' }}>{it.evento || '—'}</td>
+              <td style={{ padding: '8px 10px' }}><span style={{ background: s.bg, color: s.c, borderRadius: 999, padding: '2px 9px', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>{s.t}</span></td>
+              <td style={{ padding: '8px 10px' }}>{it.temFicha ? <button onClick={() => verFicha(it.id)} style={{ ...btn, padding: '3px 8px', fontSize: 11, color: '#15803d' }}>✅ ver ({it.qtdDocs} doc)</button> : <span style={{ fontSize: 11, color: '#cbd5e1' }}>—</span>}</td>
+              <td style={{ padding: '8px 10px' }}><div style={{ display: 'flex', gap: 4 }}>
+                <button onClick={() => copiar(it.id, it.token)} title="copiar link do portal" style={{ ...btn, padding: '3px 8px', fontSize: 11 }}>{copiado === it.id ? '✓ copiado' : '🔗 link'}</button>
+                {it.telefone && <button onClick={() => whats(it)} title="enviar por WhatsApp" style={{ ...btn, padding: '3px 8px', fontSize: 11, color: '#15803d' }}>🟢 wpp</button>}
+              </div></td>
+              <td style={{ padding: '8px 10px' }}><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {it.status !== 'contato' && it.status !== 'fechado' && <button onClick={() => mudar(it.id, 'contato')} style={{ ...btn, padding: '3px 7px', fontSize: 11 }}>em contato</button>}
+                {it.status !== 'fechado' && <button onClick={() => mudar(it.id, 'fechado')} style={{ ...btn, padding: '3px 7px', fontSize: 11, color: '#166534' }}>✓ fechado</button>}
+                {it.status !== 'descartado' && <button onClick={() => mudar(it.id, 'descartado')} style={{ ...btn, padding: '3px 7px', fontSize: 11, color: '#94a3b8' }}>descartar</button>}
+                <button onClick={() => excluir(it.id)} style={{ ...btn, padding: '3px 7px', fontSize: 11, color: '#c0392b' }}>🗑️</button>
+              </div></td>
+            </tr>); })}
+        </tbody>
+      </table>
+    </div>
+    <p style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Cada lead tem um <b>link de portal</b> (🔗/🟢 wpp) pra pessoa preencher a ficha do crediário e anexar os documentos. Quando ela envia, aparece <b>✅ Ficha enviada</b> e você vê os dados e baixa os documentos aqui.</p>
+
+    {det && <div onClick={() => setDet(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, padding: 14 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 14, padding: 18, width: 'min(640px,96vw)', maxHeight: '86vh', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}><b style={{ fontSize: 15 }}>Ficha — {det.nome}</b><button onClick={() => setDet(null)} style={{ ...btn, marginLeft: 'auto', padding: '3px 9px' }}>✕</button></div>
+        {det.fichaEm && <div style={{ fontSize: 11.5, color: '#94a3b8', marginBottom: 8 }}>Enviada em {dataBr(det.fichaEm)}</div>}
+        {det.ficha ? <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 12.5 }}>
+          {[['Nome', det.ficha.nome], ['CPF', fmtCpfCrm(soDigCrm(det.ficha.cpf))], ['RG', det.ficha.rg], ['Nascimento', det.ficha.nascimento], ['Telefone', det.ficha.telefone], ['E-mail', det.ficha.email], ['Profissão', det.ficha.profissao], ['Renda', det.ficha.renda ? 'R$ ' + det.ficha.renda : ''], ['Endereço', [det.ficha.rua, det.ficha.numero, det.ficha.bairro, det.ficha.cidade, det.ficha.uf].filter(Boolean).join(', ')], ['CEP', det.ficha.cep]].filter(x => x[1]).map(([k, v]) => <div key={k}><span style={{ color: '#94a3b8' }}>{k}: </span><b>{v}</b></div>)}
+        </div> : <div style={{ fontSize: 12.5, color: '#94a3b8' }}>Ficha ainda não preenchida.</div>}
+        {det.documentos && det.documentos.length > 0 && <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0E7C5A', marginBottom: 6 }}>Documentos ({det.documentos.length})</div>
+          <div style={{ display: 'grid', gap: 6 }}>{det.documentos.map(doc => <div key={doc.id} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f5f8f7', borderRadius: 8, padding: '7px 10px' }}>
+            <span>{(doc.mime || '').startsWith('image') ? '🖼️' : '📄'}</span><div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12, fontWeight: 600 }}>{doc.tipo || 'Documento'}</div><div style={{ fontSize: 10.5, color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{doc.nome}</div></div>
+            <button onClick={() => baixarDoc(det.id, doc.id, doc.nome)} style={{ ...btn, padding: '3px 9px', fontSize: 11 }}>⬇️ baixar</button>
+          </div>)}</div>
+        </div>}
+      </div>
+    </div>}
+  </div>);
 }

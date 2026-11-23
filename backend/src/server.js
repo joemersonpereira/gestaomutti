@@ -99,6 +99,7 @@ app.use('/api/pontorep', require('./routes/pontoRepp'));
 app.use('/api/estagios', require('./routes/estagios'));
 app.use('/api/estagio', require('./routes/estagioRh'));
 app.use('/api/publico', require('./routes/publico'));
+app.use('/api/credi', require('./routes/portalCrediario'));
 app.use('/api/portal', require('./routes/portalCaixa'));
 app.use('/api/suporte', require('./routes/suporte'));
 app.use('/api/controladoria', require('./routes/controladoria'));
