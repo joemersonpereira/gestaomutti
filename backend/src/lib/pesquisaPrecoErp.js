@@ -13,6 +13,15 @@ const FILIAIS = [
 ];
 const UNI_VENDA = 70423; // base de "venda und" p/ curva/mais-venda (Esplanada = loja referência de giro)
 
+// Cidade da pesquisa → unidade (loja Mutti de referência naquela cidade). A devolutiva da Pricemet vem
+// num arquivo ÚNICO com as 4 cidades juntas; cada cidade compara contra a NOSSA loja daquela cidade.
+const CIDADE_UNI = { 'esplanada': 70423, 'rio real': 70421, 'entre rios': 70424, 'inhambupe': 70418 };
+const normCity = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+// número BR ("1.234,56" / "R$ 92,99") → float; só positivos.
+const numBR = v => { if (v == null || v === '') return null; const n = Number(String(v).replace(/[^\d,.-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null; };
+// maior preço com terminação psicológica (,90/,99) ≤ v — p/ sugerir ficar no/abaixo do concorrente.
+const psico = v => { if (v == null) return null; const f = Math.floor(v), c = Math.round((v - f) * 100) / 100; if (c >= 0.99) return f + 0.99; if (c >= 0.90) return Math.round((f + 0.90) * 100) / 100; return Math.round(((f - 1) + 0.99) * 100) / 100; };
+
 async function produtosDaClassificacao(classificacaoId) {
   const rows = await erpQuery(`SELECT DISTINCT cp.produtoid FROM classificacaoproduto cp
     JOIN classificacao cc ON cc.id=cp.classificacaoid
@@ -109,6 +118,9 @@ async function cruzar(empresaId, { base64 = '', filialRef = 'entrerios' } = {}) 
   const XLSX = require('xlsx');
   if (!base64) throw new Error('Envie a planilha devolvida.');
   const wb = XLSX.read(Buffer.from(base64, 'base64'), { type: 'buffer' });
+  // Devolutiva da Pricemet? (arquivo único, formato longo com Cod_Barras + Preço Concorrente + Cidade).
+  const pm = acharPricemet(wb);
+  if (pm) return cruzarPricemet(empresaId, pm);
   const ws = wb.Sheets['Produtos'] || wb.Sheets[wb.SheetNames[0]];
   const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false });
   if (!aoa.length) return { ok: true, itens: [], concorrentes: [], resumo: {} };
@@ -141,6 +153,86 @@ async function cruzar(empresaId, { base64 = '', filialRef = 'entrerios' } = {}) 
     maisBarato: itens.filter(i => i.status === 'mais_barato').length, igual: itens.filter(i => i.status === 'igual').length,
     semConc: itens.filter(i => i.status === 'sem_conc').length, semNosso: itens.filter(i => i.nossoPreco == null).length };
   return { ok: true, concorrentes: concIdx.map(c => c.h), filialRef, itens, resumo };
+}
+
+// Detecta a devolutiva da Pricemet: procura, em qualquer aba, a linha de cabeçalho que tenha ao mesmo
+// tempo uma coluna de "barras" (EAN) e uma de "concorrente" (preço). Retorna {aoa, headerRow, H, L}.
+function acharPricemet(wb) {
+  const XLSX = require('xlsx');
+  for (const name of wb.SheetNames) {
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, blankrows: false });
+    for (let r = 0; r < Math.min(aoa.length, 25); r++) {
+      const row = (aoa[r] || []).map(c => String(c == null ? '' : c).toLowerCase());
+      if (row.some(c => c.includes('barras')) && row.some(c => c.includes('concorrente'))) {
+        const H = (aoa[r] || []).map(c => String(c == null ? '' : c).trim());
+        return { aoa, headerRow: r, H, L: H.map(h => h.toLowerCase()) };
+      }
+    }
+  }
+  return null;
+}
+
+// Cruza a devolutiva da Pricemet (formato longo, cidades no mesmo arquivo) × preço ATUAL do Alpha, POR
+// CIDADE (cada cidade compara contra a nossa loja daquela cidade). Gera o alerta só do que PRECISA
+// AJUSTAR = estamos MAIS CAROS que o menor concorrente. Mapeia colunas pelo NOME (não por posição fixa).
+async function cruzarPricemet(empresaId, pm) {
+  const { aoa, headerRow, L } = pm;
+  const find = pred => L.findIndex(pred);
+  const iEan = find(h => h.includes('barras'));
+  const iCod = find(h => h.includes('prod') && h.includes('cod'));
+  const iCid = find(h => h.includes('cidade'));
+  const iDesc = find(h => h.includes('descri'));
+  const iMutti = find(h => h.includes('mutti') || (h.includes('farma') && h.includes('pre')));
+  const iConc = find(h => h.includes('concorrente') && h.includes('pre') && !h.includes('2'));
+  const iConcNome = find(h => h.includes('nome') && h.includes('concorrente'));
+  const iLoc = find(h => h.includes('localizado') && (h.includes('foi') || h.includes('sim')));
+  if (iEan < 0 || iConc < 0) throw new Error('Não achei as colunas de EAN/Preço Concorrente na planilha da Pricemet.');
+
+  const agg = {}; const concSet = new Set(); const cidSet = new Set(); const eansAll = new Set();
+  for (const r of aoa.slice(headerRow + 1)) {
+    const ean = String(r[iEan] == null ? '' : r[iEan]).trim(); if (!ean) continue;
+    const cidade = iCid >= 0 ? String(r[iCid] == null ? '' : r[iCid]).trim() : '';
+    const loc = iLoc >= 0 ? normCity(r[iLoc]) : 'sim';
+    eansAll.add(ean); if (cidade) cidSet.add(cidade);
+    const key = ean + '|' + cidade;
+    const a = (agg[key] = agg[key] || { ean, cidade, codigo: iCod >= 0 ? (r[iCod] != null ? r[iCod] : null) : null, descricao: '', menorConc: null, menorConcNome: null, precoPesquisa: null });
+    if (!a.descricao && iDesc >= 0 && r[iDesc]) a.descricao = String(r[iDesc]).trim();
+    if (a.precoPesquisa == null && iMutti >= 0) { const m = numBR(r[iMutti]); if (m != null) a.precoPesquisa = m; }
+    const cp = numBR(r[iConc]);
+    if (cp != null && loc !== 'nao') {                    // só conta concorrente que foi localizado
+      if (a.menorConc == null || cp < a.menorConc) { a.menorConc = cp; a.menorConcNome = (iConcNome >= 0 ? String(r[iConcNome] || '').trim() : '') || a.menorConcNome; }
+      if (iConcNome >= 0 && r[iConcNome]) concSet.add(String(r[iConcNome]).trim());
+    }
+  }
+
+  // Preço ATUAL do Alpha por cidade (uma consulta por unidade envolvida), casando por EAN.
+  const eansArr = [...eansAll];
+  const unisDas = {}; for (const c of cidSet) unisDas[c] = CIDADE_UNI[normCity(c)] || UNI_VENDA;
+  const alphaByUni = {};
+  for (const uni of new Set(Object.values(unisDas))) alphaByUni[uni] = await precosPorEan(empresaId, eansArr, uni);
+
+  const itens = Object.values(agg).filter(a => a.menorConc != null).map(a => {
+    const uni = unisDas[a.cidade] || UNI_VENDA;
+    const al = alphaByUni[uni] && alphaByUni[uni][a.ean];
+    const nossoPreco = al ? al.preco : null;
+    let status = 'sem_nosso';
+    if (nossoPreco != null) status = nossoPreco > a.menorConc ? 'mais_caro' : nossoPreco < a.menorConc ? 'mais_barato' : 'igual';
+    const gap = nossoPreco != null ? Math.round((nossoPreco - a.menorConc) * 100) / 100 : null;
+    const gapPct = (nossoPreco != null && a.menorConc) ? Math.round((nossoPreco - a.menorConc) / a.menorConc * 1000) / 10 : null;
+    return { ean: a.ean, codigo: a.codigo, cidade: a.cidade, descricao: (a.descricao || (al ? al.descricao : '')).trim(),
+      nossoPreco, precoPesquisa: a.precoPesquisa, menorConc: a.menorConc, menorConcNome: a.menorConcNome,
+      gap, gapPct, status, sugerido: status === 'mais_caro' ? psico(a.menorConc) : null };
+  });
+  // ordena: os que precisam ajustar primeiro (mais caro), pelo maior gap %.
+  const ord = { mais_caro: 0, igual: 1, mais_barato: 2, sem_nosso: 3 };
+  itens.sort((a, b) => (ord[a.status] - ord[b.status]) || ((b.gapPct || 0) - (a.gapPct || 0)));
+  const resumo = { total: itens.length,
+    maisCaro: itens.filter(i => i.status === 'mais_caro').length,
+    maisBarato: itens.filter(i => i.status === 'mais_barato').length,
+    igual: itens.filter(i => i.status === 'igual').length,
+    semNosso: itens.filter(i => i.nossoPreco == null).length,
+    cidades: cidSet.size };
+  return { ok: true, porCidade: true, fonte: 'pricemet', cidades: [...cidSet].sort(), concorrentes: [...concSet].sort(), itens, resumo };
 }
 
 // Cadernos de oferta DO ALPHA (cadernooferta) — p/ escolher o nome do caderno (não digitar à mão).

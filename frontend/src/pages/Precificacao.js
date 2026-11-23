@@ -263,14 +263,15 @@ function Cadernos({ API, gestao, comps }) {
 // ── Fase 3: cruzamento do retorno da empresa × preço atual do Alpha ────────────────────────────────
 function Cruzamento({ API }) {
   const [filiais, setFiliais] = useState([]); const [filialRef, setFilialRef] = useState('entrerios');
-  const [d, setD] = useState(null); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(''); const [filtro, setFiltro] = useState('');
+  const [d, setD] = useState(null); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(''); const [filtro, setFiltro] = useState(''); const [cidadeF, setCidadeF] = useState('');
   useEffect(() => { API.get('/precificacao/pesquisa/filiais').then(r => setFiliais(r.data.filiais || [])).catch(() => {}); }, [API]);
   const onFile = e => { const f = e.target.files && e.target.files[0]; if (!f) return; setErro(''); setCarregando(true);
     const fr = new FileReader(); fr.onload = () => { const b64 = String(fr.result).split(',')[1] || '';
-      API.post('/precificacao/pesquisa/cruzar', { base64: b64, filialRef }).then(r => setD(r.data)).catch(er => { setErro(er.response?.data?.erro || 'Erro ao ler a planilha.'); setD(null); }).finally(() => setCarregando(false));
+      API.post('/precificacao/pesquisa/cruzar', { base64: b64, filialRef }).then(r => { setD(r.data); setCidadeF(''); setFiltro(r.data && r.data.porCidade ? 'mais_caro' : ''); }).catch(er => { setErro(er.response?.data?.erro || 'Erro ao ler a planilha.'); setD(null); }).finally(() => setCarregando(false));
     }; fr.readAsDataURL(f); e.target.value = ''; };
-  const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
-  const itens = (d?.itens || []).filter(i => !filtro || i.status === filtro);
+  const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : s === 'sem_nosso' ? { bg: '#fffbeb', c: '#B45309', t: 'Sem preço nosso' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
+  const pm = !!(d && d.porCidade);
+  const itens = (d?.itens || []).filter(i => (!filtro || i.status === filtro) && (!pm || !cidadeF || i.cidade === cidadeF));
   const conc = d?.concorrentes || [];
   return (<>
     <div style={{ ...UI.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -279,9 +280,42 @@ function Cruzamento({ API }) {
       <label style={{ ...UI.btn, cursor: 'pointer', background: CORES.marca, color: '#fff', borderColor: 'transparent' }}>⬆️ Subir planilha devolvida<input type="file" accept=".xlsx,.xls" onChange={onFile} style={{ display: 'none' }} /></label>
       {carregando && <span style={{ fontSize: 12, color: CORES.suave }}>⏳ lendo…</span>}
       {erro && <span style={{ fontSize: 12, color: CORES.alerta }}>⚠️ {erro}</span>}
-      <span style={{ fontSize: 11.5, color: CORES.suave }}>A empresa devolve a planilha com os preços dos concorrentes; o sistema cruza com o preço atual do Alpha.</span>
+      <span style={{ fontSize: 11.5, color: CORES.suave }}>Suba a planilha devolvida — o sistema detecta sozinho o formato da <b>Pricemet</b> (arquivo único com as cidades) e cruza com o preço atual do Alpha. A "filial" acima só vale pro formato antigo.</span>
     </div>
-    {d && <>
+    {d && pm && <>
+      <KpiGrid>
+        <Kpi label="Comparações" valor={num(d.resumo?.total || 0)} sub={(d.resumo?.cidades || 0) + ' cidade(s)'} />
+        <Kpi label="⚠️ Precisa ajustar" valor={num(d.resumo?.maisCaro || 0)} cor={(d.resumo?.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="estamos acima do concorrente" />
+        <Kpi label="Estamos mais baratos" valor={num(d.resumo?.maisBarato || 0)} cor={CORES.ok} />
+        <Kpi label="Preço igual" valor={num(d.resumo?.igual || 0)} cor="#2563eb" />
+      </KpiGrid>
+      <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <b style={{ fontSize: 12.5 }}>Filtrar:</b>
+        {[['mais_caro', '🔴 Precisa ajustar'], ['', 'Todos'], ['mais_barato', '🟢 Mais baratos'], ['igual', 'Igual']].map(([k, l]) => <button key={k} onClick={() => setFiltro(k)} style={{ ...UI.btn, cursor: 'pointer', ...(filtro === k ? { background: CORES.marca, color: '#fff', borderColor: 'transparent' } : {}) }}>{l}</button>)}
+        <label style={UI.fld}>Cidade<select value={cidadeF} onChange={e => setCidadeF(e.target.value)} style={UI.inp}><option value="">Todas</option>{(d.cidades || []).map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+        <span style={{ marginLeft: 'auto', fontSize: 11.5, color: CORES.suave }}>{(d.concorrentes || []).length} concorrente(s)</span>
+      </div>
+      <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
+        <table style={UI.tabela}><thead><tr>{['Produto', 'Cidade', 'Nosso preço', 'Pesquisa', 'Menor conc.', 'Concorrente', 'Gap', 'Sugerido', 'Status'].map((h, i) => <th key={h + i} style={(i >= 2 && i <= 4) || i === 6 || i === 7 ? thR : UI.th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {itens.length === 0 && <tr><td colSpan={9} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nada a ajustar neste filtro.</td></tr>}
+            {itens.map((i, k) => { const sc = stChip(i.status); return (
+              <tr key={k} style={{ background: i.status === 'mais_caro' ? '#fff7f7' : '#fff' }}>
+                <td style={{ ...UI.td, fontWeight: 600 }}>{i.descricao}<div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 400 }}>EAN {i.ean}</div></td>
+                <td style={UI.td}>{i.cidade}</td>
+                <td style={{ ...tdR, fontWeight: 700 }}>{i.nossoPreco != null ? brl(i.nossoPreco) : '—'}</td>
+                <td style={{ ...tdR, color: CORES.suave }}>{i.precoPesquisa != null ? brl(i.precoPesquisa) : '—'}</td>
+                <td style={{ ...tdR, fontWeight: 700, color: CORES.ok }}>{i.menorConc != null ? brl(i.menorConc) : '—'}</td>
+                <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{i.menorConcNome || '—'}</td>
+                <td style={{ ...tdR, fontWeight: 800, color: i.gap > 0 ? CORES.alerta : i.gap < 0 ? CORES.ok : CORES.suave }}>{i.gap != null ? (i.gap > 0 ? '+' : '') + brl(i.gap) + (i.gapPct != null ? ' (' + i.gapPct + '%)' : '') : '—'}</td>
+                <td style={{ ...tdR, fontWeight: 700, color: i.sugerido != null ? '#0d6b5e' : CORES.suave }}>{i.sugerido != null ? brl(i.sugerido) : '—'}</td>
+                <td style={UI.td}><span style={{ background: sc.bg, color: sc.c, borderRadius: 999, padding: '2px 9px', fontSize: 11.5, fontWeight: 700 }}>{sc.t}</span></td>
+              </tr>); })}
+          </tbody></table>
+      </div>
+      <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Devolutiva da <b>Pricemet</b> (arquivo único com as cidades). Cada cidade compara contra a <b>nossa loja daquela cidade</b>. <b>Nosso preço</b> = Alpha ao vivo; <b>Pesquisa</b> = o preço que o pesquisador anotou. <b>Precisa ajustar</b> = estamos acima do menor concorrente; o <b>Sugerido</b> já vem com terminação ,90/,99 no/abaixo do concorrente — é só uma referência, quem decide é você.</p>
+    </>}
+    {d && !pm && <>
       <KpiGrid>
         <Kpi label="Produtos cruzados" valor={num(d.resumo?.total || 0)} />
         <Kpi label="Estamos MAIS CAROS" valor={num(d.resumo?.maisCaro || 0)} cor={(d.resumo?.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="acima do menor concorrente" />
