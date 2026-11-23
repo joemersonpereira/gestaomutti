@@ -17,4 +17,15 @@ router.post('/publico/:token', (req, res) => {
   catch (e) { res.status(400).json({ erro: e.message }); }
 });
 
+// ── Link de captação PÚBLICO (sem login): o balcão do evento capta contatos sem ter conta. ──
+router.get('/captar/:token', (req, res) => {
+  const info = leads.captacaoInfo(req.params.token);
+  if (!info) return res.status(404).json({ erro: 'Link inválido.' });
+  res.json(info);
+});
+router.post('/captar/:token', (req, res) => {
+  try { res.status(201).json(leads.captarPublico(req.params.token, req.body || {})); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
+});
+
 module.exports = router;

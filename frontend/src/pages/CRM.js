@@ -12,7 +12,7 @@ const ABAS = [
   ['sugestao', '🧾 Análise de sugestão'],
   ['rfv', '📊 Análise RFV'],
   ['fidelizacao', '💙 Fidelização'],
-  ['captacao', '📝 Captação (Eventos)'],
+  ['captacao', '📝 Leads'],
 ];
 const soDigCrm = s => String(s == null ? '' : s).replace(/\D/g, '');
 const fmtCpfCrm = c => c && c.length === 11 ? `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6, 9)}-${c.slice(9)}` : (c || '');
@@ -525,6 +525,7 @@ function EmBreve({ titulo, desc }) {
 
 // ── Captação de leads em eventos (crediário): capta na hora + portal pro lead preencher ficha/docs ──
 const STL = { novo: { t: 'Novo', bg: '#fff7ed', c: '#b45309' }, contato: { t: 'Em contato', bg: '#eff6ff', c: '#2563eb' }, ficha: { t: 'Ficha enviada', bg: '#ecfdf5', c: '#15803d' }, fechado: { t: 'Fechado', bg: '#dcfce7', c: '#166534' }, descartado: { t: 'Descartado', bg: '#f1f5f9', c: '#94a3b8' } };
+const SERV = { crediario: 'Crediário', convenio: 'Convênio', outro: 'Outro' };
 function Captacao() {
   const { API } = useAuth();
   const card = { background: '#fff', border: '1px solid #e7edeb', borderRadius: 12, padding: 14, marginBottom: 12 };
@@ -532,16 +533,23 @@ function Captacao() {
   const btnP = { ...btn, background: '#0E7C5A', color: '#fff', borderColor: 'transparent' };
   const [d, setD] = useState(null); const [eventos, setEventos] = useState([]);
   const [fEvento, setFEvento] = useState(''); const [fStatus, setFStatus] = useState(''); const [busca, setBusca] = useState('');
-  const vazio = { evento: '', nome: '', cpf: '', telefone: '', email: '', obs: '' };
+  const vazio = { evento: '', nome: '', cpf: '', telefone: '', email: '', obs: '', servico: 'crediario' };
   const [form, setForm] = useState(vazio); const [erro, setErro] = useState(''); const [busy, setBusy] = useState(false);
   const [det, setDet] = useState(null); const [copiado, setCopiado] = useState(0);
+  const [links, setLinks] = useState([]); const [evLink, setEvLink] = useState(''); const [copLink, setCopLink] = useState(0);
+  const [sub, setSub] = useState('captacao');
   const carregar = useCallback(() => {
-    API.get('/crm/leads', { params: { forcar: 1, evento: fEvento || undefined, status: fStatus || undefined, busca: busca || undefined } }).then(r => setD(r.data)).catch(() => setD({ itens: [], resumo: {} }));
+    API.get('/crm/leads', { params: { forcar: 1 } }).then(r => setD(r.data)).catch(() => setD({ itens: [], resumo: {} }));
     API.get('/crm/leads/eventos', { params: { forcar: 1 } }).then(r => setEventos(r.data.eventos || [])).catch(() => {});
-  }, [API, fEvento, fStatus, busca]);
+    API.get('/crm/captacao-links', { params: { forcar: 1 } }).then(r => setLinks(r.data.links || [])).catch(() => {});
+  }, [API]);
+  const gerarLink = () => { if (!evLink.trim()) return; API.post('/crm/captacao-link', { evento: evLink.trim() }).then(() => { setEvLink(''); carregar(); }).catch(() => {}); };
+  const linkCaptar = t => `${window.location.origin}/captar?t=${t}`;
+  const copiarLink = (id, t) => { try { navigator.clipboard.writeText(linkCaptar(t)); setCopLink(id); setTimeout(() => setCopLink(0), 1500); } catch { /* */ } };
+  const encerrarLink = id => { if (!window.confirm('Encerrar este link de captação?')) return; API.post(`/crm/captacao-link/${id}/desativar`).then(carregar).catch(() => {}); };
   useEffect(() => { carregar(); }, [carregar]);
   const salvar = () => { if (!form.nome.trim()) { setErro('Informe o nome.'); return; } setBusy(true); setErro('');
-    API.post('/crm/leads', form).then(() => { setForm(f => ({ ...vazio, evento: f.evento })); carregar(); }).catch(e => setErro(e.response?.data?.erro || 'Erro ao salvar.')).finally(() => setBusy(false)); };
+    API.post('/crm/leads', form).then(() => { setForm(f => ({ ...vazio, evento: f.evento, servico: f.servico })); carregar(); }).catch(e => setErro(e.response?.data?.erro || 'Erro ao salvar.')).finally(() => setBusy(false)); };
   const mudar = (id, status) => API.post(`/crm/leads/${id}/status`, { status }).then(carregar).catch(() => {});
   const excluir = id => { if (!window.confirm('Excluir este lead?')) return; API.delete(`/crm/leads/${id}`).then(carregar).catch(() => {}); };
   const verFicha = id => API.get(`/crm/leads/${id}`, { params: { forcar: 1 } }).then(r => setDet(r.data)).catch(() => {});
@@ -549,46 +557,25 @@ function Captacao() {
   const exportar = () => API.get('/crm/leads/export', { params: { evento: fEvento || undefined, status: fStatus || undefined, busca: busca || undefined }, responseType: 'blob' }).then(res => { const u = URL.createObjectURL(res.data); const a = document.createElement('a'); a.href = u; a.download = 'leads-captacao.csv'; a.click(); URL.revokeObjectURL(u); }).catch(() => {});
   const linkPortal = t => `${window.location.origin}/crediario?t=${t}`;
   const copiar = (id, t) => { try { navigator.clipboard.writeText(linkPortal(t)); setCopiado(id); setTimeout(() => setCopiado(0), 1500); } catch { /* */ } };
-  const whats = it => { const tel = soDigCrm(it.telefone); const msg = encodeURIComponent(`Olá${it.nome ? ' ' + it.nome.split(' ')[0] : ''}! Para concluir seu crediário no Grupo Mutti, preencha seus dados e anexe os documentos neste link: ${linkPortal(it.token)}`); window.open(`https://wa.me/${tel ? '55' + tel : ''}?text=${msg}`, '_blank'); };
-  const itens = d?.itens || []; const R = d?.resumo || {};
+  const whats = it => { const tel = soDigCrm(it.telefone); const msg = encodeURIComponent(`Olá${it.nome ? ' ' + it.nome.split(' ')[0] : ''}! Para concluir seu ${SERV[it.servico] || 'cadastro'} no Grupo Mutti, preencha seus dados e anexe os documentos neste link: ${linkPortal(it.token)}`); window.open(`https://wa.me/${tel ? '55' + tel : ''}?text=${msg}`, '_blank'); };
+  const todos = d?.itens || []; const R = d?.resumo || {};
   const kpi = (lbl, v, c) => <div style={{ flex: '1 1 120px', background: '#fff', border: '1px solid #e7edeb', borderRadius: 10, padding: '10px 12px' }}><div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>{lbl}</div><div style={{ fontSize: 20, fontWeight: 800, color: c || '#0E7C5A' }}>{n0(v || 0)}</div></div>;
+  const pend = s => todos.filter(i => (i.servico || 'crediario') === s && i.status !== 'fechado' && i.status !== 'descartado');
+  const filtradosCapt = todos.filter(i => (!fEvento || i.evento === fEvento) && (!fStatus || i.status === fStatus) && (!busca || (i.nome + ' ' + (i.cpf || '') + ' ' + (i.telefone || '') + ' ' + (i.email || '')).toLowerCase().includes(busca.toLowerCase())));
+  const lista = sub === 'crediario' ? pend('crediario') : sub === 'convenio' ? pend('convenio') : filtradosCapt;
+  const SUBS = [['captacao', '📋 Captação'], ['crediario', '💳 Crediários pendentes'], ['convenio', '🤝 Convênios']];
 
-  return (<div>
-    <div style={card}>
-      <b style={{ fontSize: 13.5 }}>➕ Captar no evento</b>
-      <p style={{ fontSize: 12, color: '#777', margin: '2px 0 10px' }}>Capte rápido o contato de quem tem interesse no crediário. Depois mande o link do portal pra pessoa preencher a ficha e anexar os documentos.</p>
-      <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Evento</div><input list="eventos-cap" value={form.evento} onChange={e => setForm({ ...form, evento: e.target.value })} placeholder="ex.: Feira Nov/26" style={{ ...inp, minWidth: 150 }} /><datalist id="eventos-cap">{eventos.map(ev => <option key={ev.evento} value={ev.evento} />)}</datalist></label>
-        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Nome *</div><input value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} style={{ ...inp, minWidth: 170 }} /></label>
-        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>CPF</div><input value={form.cpf} onChange={e => setForm({ ...form, cpf: e.target.value })} inputMode="numeric" style={{ ...inp, width: 150 }} /></label>
-        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Telefone</div><input value={form.telefone} onChange={e => setForm({ ...form, telefone: e.target.value })} inputMode="tel" style={{ ...inp, width: 150 }} /></label>
-        <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>E-mail</div><input value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} style={{ ...inp, minWidth: 170 }} /></label>
-        <button onClick={salvar} disabled={busy} style={btnP}>{busy ? '…' : '+ Adicionar'}</button>
-      </div>
-      {erro && <div style={{ fontSize: 12.5, color: '#c0392b', marginTop: 8 }}>⚠️ {erro}</div>}
-    </div>
-
-    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-      {kpi('Total', R.total, '#334')}{kpi('Novos', R.novo, '#b45309')}{kpi('Em contato', R.contato, '#2563eb')}{kpi('Ficha enviada', R.ficha, '#15803d')}{kpi('Fechados', R.fechado, '#166534')}
-    </div>
-
-    <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      <select value={fEvento} onChange={e => setFEvento(e.target.value)} style={inp}><option value="">Todos os eventos</option>{eventos.map(ev => <option key={ev.evento} value={ev.evento}>{ev.evento} ({ev.n})</option>)}</select>
-      {[['', 'Todos'], ['novo', 'Novos'], ['contato', 'Em contato'], ['ficha', 'Ficha enviada'], ['fechado', 'Fechados']].map(([k, l]) => <button key={k} onClick={() => setFStatus(k)} style={{ ...btn, ...(fStatus === k ? btnP : {}) }}>{l}</button>)}
-      <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔍 nome / CPF / telefone" style={{ ...inp, flex: '1 1 160px' }} />
-      <button onClick={exportar} style={{ ...btn, marginLeft: 'auto' }}>⬇️ Exportar CSV</button>
-    </div>
-
+  const tabela = (dados, vazioMsg) => (
     <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-        <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>{['Nome', 'Contato', 'Evento', 'Status', 'Ficha', 'Portal', 'Ações'].map(h => <th key={h} style={{ padding: '8px 10px' }}>{h}</th>)}</tr></thead>
+        <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>{['Nome', 'Contato', 'Serviço · Evento', 'Status', 'Ficha', 'Portal', 'Ações'].map(h => <th key={h} style={{ padding: '8px 10px' }}>{h}</th>)}</tr></thead>
         <tbody>
-          {itens.length === 0 && <tr><td colSpan={7} style={{ padding: 16, color: '#94a3b8' }}>Nenhum lead ainda — capte no formulário acima.</td></tr>}
-          {itens.map(it => { const s = STL[it.status] || STL.novo; return (
+          {dados.length === 0 && <tr><td colSpan={7} style={{ padding: 16, color: '#94a3b8' }}>{vazioMsg}</td></tr>}
+          {dados.map(it => { const s = STL[it.status] || STL.novo; return (
             <tr key={it.id} style={{ borderTop: '1px solid #f3f4f6' }}>
               <td style={{ padding: '8px 10px', fontWeight: 600 }}>{it.nome}{it.obs ? <div style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 400 }}>{it.obs}</div> : ''}</td>
               <td style={{ padding: '8px 10px', fontSize: 11.5, color: '#64748b' }}>{it.telefone ? '📞 ' + it.telefone : ''}{it.cpf ? <div>🪪 {fmtCpfCrm(it.cpf)}</div> : ''}{it.email ? <div>✉️ {it.email}</div> : ''}</td>
-              <td style={{ padding: '8px 10px', fontSize: 11.5, color: '#64748b' }}>{it.evento || '—'}</td>
+              <td style={{ padding: '8px 10px', fontSize: 11.5, color: '#64748b' }}><span style={{ background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '1px 6px', fontWeight: 600 }}>{SERV[it.servico] || it.servico || 'Crediário'}</span>{it.evento ? <div style={{ marginTop: 2 }}>{it.evento}</div> : ''}</td>
               <td style={{ padding: '8px 10px' }}><span style={{ background: s.bg, color: s.c, borderRadius: 999, padding: '2px 9px', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>{s.t}</span></td>
               <td style={{ padding: '8px 10px' }}>{it.temFicha ? <button onClick={() => verFicha(it.id)} style={{ ...btn, padding: '3px 8px', fontSize: 11, color: '#15803d' }}>✅ ver ({it.qtdDocs} doc)</button> : <span style={{ fontSize: 11, color: '#cbd5e1' }}>—</span>}</td>
               <td style={{ padding: '8px 10px' }}><div style={{ display: 'flex', gap: 4 }}>
@@ -605,7 +592,69 @@ function Captacao() {
         </tbody>
       </table>
     </div>
-    <p style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Cada lead tem um <b>link de portal</b> (🔗/🟢 wpp) pra pessoa preencher a ficha do crediário e anexar os documentos. Quando ela envia, aparece <b>✅ Ficha enviada</b> e você vê os dados e baixa os documentos aqui.</p>
+  );
+
+  return (<div>
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+      {SUBS.map(([k, l]) => <button key={k} onClick={() => setSub(k)} style={{ ...btn, ...(sub === k ? btnP : {}) }}>{l}{k === 'crediario' ? ` (${pend('crediario').length})` : k === 'convenio' ? ` (${pend('convenio').length})` : ''}</button>)}
+    </div>
+
+    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+      {kpi('Total', R.total, '#334')}{kpi('Novos', R.novo, '#b45309')}{kpi('Em contato', R.contato, '#2563eb')}{kpi('Ficha enviada', R.ficha, '#15803d')}{kpi('Fechados', R.fechado, '#166534')}
+    </div>
+
+    {sub === 'captacao' && <>
+      <div style={card}>
+        <b style={{ fontSize: 13.5 }}>➕ Captar lead</b>
+        <p style={{ fontSize: 12, color: '#777', margin: '2px 0 10px' }}>Capte rápido o contato e escolha o serviço (crediário, convênio…). Depois mande o link do portal pra pessoa preencher a ficha e anexar os documentos.</p>
+        <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Serviço</div><select value={form.servico} onChange={e => setForm({ ...form, servico: e.target.value })} style={inp}><option value="crediario">Crediário</option><option value="convenio">Convênio</option><option value="outro">Outro</option></select></label>
+          <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Evento</div><input list="eventos-cap" value={form.evento} onChange={e => setForm({ ...form, evento: e.target.value })} placeholder="ex.: Feira Nov/26" style={{ ...inp, minWidth: 140 }} /><datalist id="eventos-cap">{eventos.map(ev => <option key={ev.evento} value={ev.evento} />)}</datalist></label>
+          <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Nome *</div><input value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} style={{ ...inp, minWidth: 160 }} /></label>
+          <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>CPF</div><input value={form.cpf} onChange={e => setForm({ ...form, cpf: e.target.value })} inputMode="numeric" style={{ ...inp, width: 140 }} /></label>
+          <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>Telefone</div><input value={form.telefone} onChange={e => setForm({ ...form, telefone: e.target.value })} inputMode="tel" style={{ ...inp, width: 140 }} /></label>
+          <label><div style={{ fontSize: 12, fontWeight: 600, marginBottom: 3 }}>E-mail</div><input value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} style={{ ...inp, minWidth: 160 }} /></label>
+          <button onClick={salvar} disabled={busy} style={btnP}>{busy ? '…' : '+ Adicionar'}</button>
+        </div>
+        {erro && <div style={{ fontSize: 12.5, color: '#c0392b', marginTop: 8 }}>⚠️ {erro}</div>}
+      </div>
+
+      <div style={card}>
+        <b style={{ fontSize: 13.5 }}>🔗 Link de captação (sem login)</b>
+        <p style={{ fontSize: 12, color: '#777', margin: '2px 0 10px' }}>Gere um link por evento pra equipe captar contatos no balcão <b>sem precisar logar</b> — é só abrir no celular/tablet.</p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input value={evLink} onChange={e => setEvLink(e.target.value)} list="eventos-cap" placeholder="Nome do evento" style={{ ...inp, minWidth: 180 }} />
+          <button onClick={gerarLink} style={btnP}>Gerar link</button>
+        </div>
+        {links.length > 0 && <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>{links.map(l => (
+          <div key={l.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: l.ativo ? '#f5f8f7' : '#f1f5f9', borderRadius: 8, padding: '7px 10px', opacity: l.ativo ? 1 : .6 }}>
+            <b style={{ fontSize: 12.5 }}>{l.evento}</b>
+            <span style={{ fontSize: 11, color: '#64748b' }}>{l.total} captado(s){l.ativo ? '' : ' · encerrado'}</span>
+            <span style={{ fontSize: 11, color: '#94a3b8', flex: '1 1 150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{linkCaptar(l.token)}</span>
+            {l.ativo && <button onClick={() => copiarLink(l.id, l.token)} style={{ ...btn, padding: '3px 8px', fontSize: 11 }}>{copLink === l.id ? '✓ copiado' : '🔗 copiar'}</button>}
+            {l.ativo && <button onClick={() => encerrarLink(l.id)} style={{ ...btn, padding: '3px 8px', fontSize: 11, color: '#c0392b' }}>encerrar</button>}
+          </div>))}</div>}
+      </div>
+
+      <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <select value={fEvento} onChange={e => setFEvento(e.target.value)} style={inp}><option value="">Todos os eventos</option>{eventos.map(ev => <option key={ev.evento} value={ev.evento}>{ev.evento} ({ev.n})</option>)}</select>
+        {[['', 'Todos'], ['novo', 'Novos'], ['contato', 'Em contato'], ['ficha', 'Ficha enviada'], ['fechado', 'Fechados']].map(([k, l]) => <button key={k} onClick={() => setFStatus(k)} style={{ ...btn, ...(fStatus === k ? btnP : {}) }}>{l}</button>)}
+        <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔍 nome / CPF / telefone" style={{ ...inp, flex: '1 1 160px' }} />
+        <button onClick={exportar} style={{ ...btn, marginLeft: 'auto' }}>⬇️ Exportar CSV</button>
+      </div>
+      {tabela(filtradosCapt, 'Nenhum lead ainda — capte no formulário acima.')}
+      <p style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Cada lead tem um <b>link de portal</b> (🔗/🟢 wpp) pra pessoa preencher a ficha e anexar os documentos. Quando ela envia, aparece <b>✅ Ficha enviada</b> e você vê os dados e baixa os documentos aqui.</p>
+    </>}
+
+    {sub === 'crediario' && <>
+      <p style={{ fontSize: 12.5, color: '#64748b', margin: '0 0 8px' }}>💳 Leads de <b>crediário</b> ainda em aberto (novo, em contato ou ficha enviada) — os que precisam ser trabalhados até fechar.</p>
+      {tabela(pend('crediario'), 'Nenhum crediário pendente. 🎉')}
+    </>}
+
+    {sub === 'convenio' && <>
+      <p style={{ fontSize: 12.5, color: '#64748b', margin: '0 0 8px' }}>🤝 Leads de <b>convênio</b> em aberto.</p>
+      {tabela(pend('convenio'), 'Nenhum convênio pendente.')}
+    </>}
 
     {det && <div onClick={() => setDet(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, padding: 14 }}>
       <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 14, padding: 18, width: 'min(640px,96vw)', maxHeight: '86vh', overflowY: 'auto' }}>

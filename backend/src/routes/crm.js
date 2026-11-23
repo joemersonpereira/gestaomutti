@@ -117,5 +117,9 @@ router.post('/leads', (req, res) => { try { res.json(leads.criar(req.usuario.emp
 router.put('/leads/:id', (req, res) => { try { res.json(leads.atualizar(req.usuario.empresa_id, req.params.id, req.body || {})); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/leads/:id/status', (req, res) => { try { res.json(leads.setStatus(req.usuario.empresa_id, req.params.id, (req.body || {}).status, req.usuario.nome || req.usuario.email)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.delete('/leads/:id', exigePerfil('Gestor Geral', 'Diretor Geral', 'Supervisor', 'Controladoria'), (req, res) => { try { res.json(leads.excluir(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+// Link de captação (sem login) por evento — a gestão gera e compartilha pro balcão.
+router.get('/captacao-links', (req, res) => { try { res.json({ links: leads.listarLinks(req.usuario.empresa_id) }); } catch (e) { res.status(500).json({ erro: e.message }); } });
+router.post('/captacao-link', (req, res) => { try { res.json(leads.linkCaptacao(req.usuario.empresa_id, { evento: (req.body || {}).evento, usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.post('/captacao-link/:id/desativar', (req, res) => { try { res.json(leads.desativarLink(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 
 module.exports = router;

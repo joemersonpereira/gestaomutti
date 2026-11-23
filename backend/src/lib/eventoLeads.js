@@ -137,4 +137,34 @@ function doc(empresaId, leadId, docId) {
   return d;
 }
 
-module.exports = { listar, buscar, criar, atualizar, setStatus, excluir, eventos, csv, publico, salvarFicha, detalhe, doc };
+// ── Link de captação PÚBLICO (sem login) por evento ──
+function linkCaptacao(empresaId, { evento = '', usuario = '' } = {}) {
+  const ev = String(evento || '').trim();
+  if (!ev) throw new Error('Informe o nome do evento.');
+  const ja = db.prepare('SELECT * FROM evento_captacao WHERE empresa_id=? AND evento=? AND ativo=1').get(empresaId, ev);
+  if (ja) return linkRow(ja);
+  const token = novoToken();
+  const info = db.prepare(`INSERT INTO evento_captacao (empresa_id, evento, token, criado_por) VALUES (?,?,?,?)`).run(empresaId, ev, token, usuario || null);
+  return linkRow(db.prepare('SELECT * FROM evento_captacao WHERE id=?').get(info.lastInsertRowid));
+}
+const linkRow = r => r ? ({ id: r.id, evento: r.evento, token: r.token, ativo: !!r.ativo, total: r.total || 0, criadoEm: r.criado_em }) : null;
+function listarLinks(empresaId) { return db.prepare('SELECT * FROM evento_captacao WHERE empresa_id=? ORDER BY ativo DESC, id DESC').all(empresaId).map(linkRow); }
+function desativarLink(empresaId, id) { db.prepare('UPDATE evento_captacao SET ativo=0 WHERE empresa_id=? AND id=?').run(empresaId, Number(id)); return { ok: true }; }
+
+function captacaoInfo(token) {
+  const r = db.prepare('SELECT evento, ativo FROM evento_captacao WHERE token=?').get(String(token || ''));
+  if (!r) return null;
+  return { evento: r.evento, ativo: !!r.ativo };
+}
+
+// Cria um lead a partir do link público (balcão do evento). Sem auth: valida só o token ativo.
+function captarPublico(token, { nome = '', cpf = '', telefone = '', email = '', obs = '' } = {}) {
+  const r = db.prepare('SELECT * FROM evento_captacao WHERE token=?').get(String(token || ''));
+  if (!r) throw new Error('Link inválido.');
+  if (!r.ativo) throw new Error('Este link de captação foi encerrado.');
+  const lead = criar(r.empresa_id, { evento: r.evento, nome, cpf, telefone, email, obs, usuario: 'captação (link)' });
+  db.prepare('UPDATE evento_captacao SET total=total+1 WHERE id=?').run(r.id);
+  return { ok: true, nome: lead.nome };
+}
+
+module.exports = { listar, buscar, criar, atualizar, setStatus, excluir, eventos, csv, publico, salvarFicha, detalhe, doc, linkCaptacao, listarLinks, desativarLink, captacaoInfo, captarPublico };

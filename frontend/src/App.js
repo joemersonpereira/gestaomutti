@@ -34,6 +34,7 @@ import AvaliarVendedor from './pages/AvaliarVendedor';
 import AvaliarAtendimento from './pages/AvaliarAtendimento';
 import AutoCadastro from './pages/AutoCadastro';
 import CrediarioPortal from './pages/CrediarioPortal';
+import CaptarLead from './pages/CaptarLead';
 import AssinarTermo from './pages/AssinarTermo';
 import PesquisaDesligamento from './pages/PesquisaDesligamento';
 import Desligamentos from './pages/Desligamentos';
@@ -549,6 +550,7 @@ export default function App() {
   if (window.location.pathname.startsWith('/assinar-termo')) return <AssinarTermo />;
   if (window.location.pathname.startsWith('/autocadastro')) return <AutoCadastro />;
   if (window.location.pathname.startsWith('/crediario')) return <CrediarioPortal />;
+  if (window.location.pathname.startsWith('/captar')) return <CaptarLead />;
   if (window.location.pathname.startsWith('/pesquisa-desligamento')) return <PesquisaDesligamento />;
   return (<AuthProvider><AppInner /></AuthProvider>);
 }
