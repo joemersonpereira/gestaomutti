@@ -12,6 +12,7 @@ const ABAS = [
   ['sugestao', '🧾 Análise de sugestão'],
   ['rfv', '📊 Análise RFV'],
   ['fidelizacao', '💙 Fidelização'],
+  ['identificacao', '📍 Identificação'],
   ['captacao', '📝 Leads'],
 ];
 const soDigCrm = s => String(s == null ? '' : s).replace(/\D/g, '');
@@ -60,6 +61,7 @@ export default function CRM() {
       {aba === 'sugestao' && <Sugestao />}
       {aba === 'rfv' && <Rfv />}
       {aba === 'fidelizacao' && <Fidelizacao />}
+      {aba === 'identificacao' && <Identificacao />}
       {aba === 'captacao' && <Captacao />}
     </div>
   );
@@ -521,6 +523,103 @@ function EmBreve({ titulo, desc }) {
       <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 10 }}>Os dados vêm da integração do Trivio — já validada. Entra na próxima fatia.</div>
     </div>
   );
+}
+
+// ── Vendas identificadas: % mensal + por vendedor (Trivio) + vendedor×cliente repetido (ERP) ──
+function Identificacao() {
+  const { API } = useAuth();
+  const card = { background: '#fff', border: '1px solid #e7edeb', borderRadius: 12, padding: 14, marginBottom: 12 };
+  const btn = { border: '1px solid #e3e8ea', borderRadius: 8, background: '#fff', padding: '6px 11px', fontSize: 12.5, cursor: 'pointer', fontWeight: 600 };
+  const btnP = { ...btn, background: '#0E7C5A', color: '#fff', borderColor: 'transparent' };
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const [de, setDe] = useState(hojeISO.slice(0, 8) + '01'); const [ate, setAte] = useState(hojeISO); const [min, setMin] = useState(20);
+  const [mensal, setMensal] = useState(null); const [vend, setVend] = useState(null); const [rep, setRep] = useState(null);
+  const [erro, setErro] = useState('');
+  const carregar = useCallback(() => {
+    setErro('');
+    API.get('/crm/identificacao/mensal', { params: { period: 7 } }).then(r => setMensal(r.data)).catch(() => setMensal({ meses: [] }));
+    API.get('/crm/identificacao/vendedores', { params: { de, ate } }).then(r => setVend(r.data)).catch(() => setVend({ data: [], summary: {} }));
+    API.get('/crm/identificacao/repetidos', { params: { de, ate, min } }).then(r => setRep(r.data)).catch(e => { setErro(e.response?.data?.erro || 'ERP indisponível'); setRep({ itens: [] }); });
+  }, [API, de, ate, min]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const S = vend?.summary || {}; const meses = mensal?.meses || [];
+  const corPct = p => p >= 95 ? '#c0392b' : p >= 85 ? '#166534' : p >= 70 ? '#0E7C5A' : '#b45309';
+  const itensRep = rep?.itens || [];
+  const vendedores = [...(vend?.data || [])].sort((a, b) => (b.percentIdentified || 0) - (a.percentIdentified || 0));
+  const kpi = (lbl, v, c, sub) => <div style={{ flex: '1 1 130px', ...card, margin: 0 }}><div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>{lbl}</div><div style={{ fontSize: 20, fontWeight: 800, color: c || '#0E7C5A' }}>{v}</div>{sub ? <div style={{ fontSize: 11, color: '#94a3b8' }}>{sub}</div> : ''}</div>;
+
+  return (<div>
+    <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <label style={{ fontSize: 12.5 }}>De <input type="date" value={de} onChange={e => setDe(e.target.value)} style={inp} /></label>
+      <label style={{ fontSize: 12.5 }}>Até <input type="date" value={ate} onChange={e => setAte(e.target.value)} style={inp} /></label>
+      <label style={{ fontSize: 12.5 }}>Mín. repetições <input type="number" value={min} onChange={e => setMin(e.target.value)} style={{ ...inp, width: 70 }} /></label>
+      <button onClick={carregar} style={btnP}>🔄 Atualizar</button>
+    </div>
+
+    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+      {kpi('Vendas no período', n0(S.totalQuantitySold || 0))}
+      {kpi('Identificadas', n0(S.totalQuantityIdentified || 0) + ' · ' + (S.totalPercentIdentified || 0) + '%', '#166534')}
+      {kpi('Não identificadas', n0(S.totalQuantityUnidentified || 0) + ' · ' + (S.totalPercentUnidentified || 0) + '%', '#b45309')}
+      {kpi('⚠️ Usam o próprio CPF', n0(rep?.resumo?.proprioCpf || 0), '#c0392b', 'vendedores se auto-identificando')}
+    </div>
+
+    <div style={card}>
+      <b style={{ fontSize: 13 }}>📈 Identificação por mês</b>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', height: 120, marginTop: 10 }}>
+        {meses.map(m => { const p = Math.round(m.percentageIdentified || 0); return (
+          <div key={m.key} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#0E7C5A' }}>{p}%</div>
+            <div style={{ width: '100%', maxWidth: 46, height: 80, background: '#eef2f1', borderRadius: 6, display: 'flex', alignItems: 'flex-end', overflow: 'hidden' }}>
+              <div style={{ width: '100%', height: p + '%', background: 'linear-gradient(#0E7C5A,#0b6e59)' }} /></div>
+            <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{m.description}</div>
+          </div>); })}
+        {meses.length === 0 && <span style={{ fontSize: 12, color: '#94a3b8' }}>Sem dados do Trivio.</span>}
+      </div>
+    </div>
+
+    <div style={card}>
+      <b style={{ fontSize: 13 }}>⚠️ Vendedor usando muito o mesmo cliente</b>
+      <p style={{ fontSize: 11.5, color: '#777', margin: '2px 0 10px' }}>Pares vendedor × cliente que mais se repetem no período (≥ {min}x). Linha vermelha = o vendedor usou o <b>próprio CPF</b>. Sinal de identificação "furada".</p>
+      {erro && <div style={{ fontSize: 12, color: '#c0392b', marginBottom: 8 }}>⚠️ {erro}</div>}
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+          <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>{['Vendedor', 'Cliente usado', 'CPF', 'Vezes', '% das vendas dele'].map((h, i) => <th key={h} style={{ padding: '7px 9px', textAlign: i >= 3 ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
+          <tbody>
+            {itensRep.length === 0 && <tr><td colSpan={5} style={{ padding: 14, color: '#94a3b8' }}>Nenhum par acima de {min}x no período.</td></tr>}
+            {itensRep.map((x, i) => (
+              <tr key={i} style={{ borderTop: '1px solid #f3f4f6', background: x.proprio ? '#fff5f5' : '#fff' }}>
+                <td style={{ padding: '7px 9px', fontWeight: 600 }}>{x.vendedor}</td>
+                <td style={{ padding: '7px 9px' }}>{x.cliente}{x.proprio && <span style={{ marginLeft: 6, fontSize: 10, background: '#fde2e2', color: '#c0392b', borderRadius: 6, padding: '1px 6px', fontWeight: 700 }}>PRÓPRIO CPF</span>}</td>
+                <td style={{ padding: '7px 9px', color: '#64748b' }}>{x.cpf || '—'}</td>
+                <td style={{ padding: '7px 9px', textAlign: 'right', fontWeight: 800, color: x.proprio ? '#c0392b' : '#334' }}>{n0(x.vezes)}</td>
+                <td style={{ padding: '7px 9px', textAlign: 'right', fontWeight: 700, color: x.pct >= 10 ? '#c0392b' : '#64748b' }}>{x.pct}%</td>
+              </tr>))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div style={card}>
+      <b style={{ fontSize: 13 }}>👤 Por vendedor — % identificado</b>
+      <p style={{ fontSize: 11.5, color: '#777', margin: '2px 0 10px' }}>% alto demais (≥95%, em vermelho) pode ser identificação forçada; muito baixo é oportunidade de cobrar.</p>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+          <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>{['Vendedor', 'Cód.', 'Vendas', 'Identif.', '% identificado'].map((h, i) => <th key={h} style={{ padding: '7px 9px', textAlign: i >= 2 ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
+          <tbody>
+            {vendedores.length === 0 && <tr><td colSpan={5} style={{ padding: 14, color: '#94a3b8' }}>Sem dados do Trivio no período.</td></tr>}
+            {vendedores.map((x, i) => (
+              <tr key={i} style={{ borderTop: '1px solid #f3f4f6' }}>
+                <td style={{ padding: '7px 9px', fontWeight: 600 }}>{x.userName}</td>
+                <td style={{ padding: '7px 9px', color: '#94a3b8' }}>{x.userErpId}</td>
+                <td style={{ padding: '7px 9px', textAlign: 'right' }}>{n0(x.quantitySold)}</td>
+                <td style={{ padding: '7px 9px', textAlign: 'right' }}>{n0(x.quantityIdentified)}</td>
+                <td style={{ padding: '7px 9px', textAlign: 'right', fontWeight: 800, color: corPct(x.percentIdentified || 0) }}>{x.percentIdentified}%</td>
+              </tr>))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>);
 }
 
 // ── Captação de leads em eventos (crediário): capta na hora + portal pro lead preencher ficha/docs ──

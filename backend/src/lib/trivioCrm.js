@@ -139,4 +139,20 @@ async function retencao({ periodType = 0, windowType = 2, merchantIds = '', merc
   return { erp: true, ...j };
 }
 
-module.exports = { habilitado, campanhasOverview, campanhaVendas, auditoriaEnvios, envioDetalhe, listarCampanhas, retencao, rfv, fidelizacao, sugestao, filipetas };
+// ── Vendas identificadas (monitoramento de operações) ──
+// Consolidação mensal: % de vendas com cliente identificado por mês. period = nº de meses (default 7).
+async function identificacaoMensal({ period = 7, merchantIds } = {}) {
+  if (!habilitado()) return { erp: false };
+  const qs = listQuery({ MerchantIds: merchantIds }) + '&period=' + (Number(period) || 7);
+  const j = await trivioGet('/api/v1/operationsmonitoring/sales/identifieds/consolidation', qs);
+  return { erp: true, meses: j.consolidatedSales || [], topClientes: j.topCustomers || null };
+}
+// Por vendedor/balconista: qtd vendida, % identificado × não identificado.
+async function identificacaoVendedores({ ini, fim, merchantId, size = 200 } = {}) {
+  if (!habilitado()) return { erp: false };
+  const qs = listQuery({ StartDate: ini, EndDate: fim, MerchantId: merchantId }, { size });
+  const j = await trivioGet('/api/v1/operationsmonitoring/sales/identifieds/sellers/analysis', qs);
+  return { erp: true, summary: j.summary || {}, data: j.data || [] };
+}
+
+module.exports = { habilitado, campanhasOverview, campanhaVendas, auditoriaEnvios, envioDetalhe, listarCampanhas, retencao, rfv, fidelizacao, sugestao, filipetas, identificacaoMensal, identificacaoVendedores };

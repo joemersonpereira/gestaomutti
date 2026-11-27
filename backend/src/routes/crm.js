@@ -122,4 +122,10 @@ router.get('/captacao-links', (req, res) => { try { res.json({ links: leads.list
 router.post('/captacao-link', (req, res) => { try { res.json(leads.linkCaptacao(req.usuario.empresa_id, { evento: (req.body || {}).evento, usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/captacao-link/:id/desativar', (req, res) => { try { res.json(leads.desativarLink(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 
+// ── Vendas identificadas (BI): % mensal + por vendedor (Trivio) + vendedor×cliente repetido (ERP). ──
+const idf = require('../lib/identificacaoErp');
+router.get('/identificacao/mensal', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoMensal({ period: req.query.period })); } catch (e) { res.status(502).json({ erro: e.message }); } });
+router.get('/identificacao/vendedores', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoVendedores({ ini: req.query.de, fim: req.query.ate })); } catch (e) { res.status(502).json({ erro: e.message }); } });
+router.get('/identificacao/repetidos', async (req, res) => { try { res.json(await idf.vendedorClienteRepetido(req.usuario.empresa_id, { ini: req.query.de, fim: req.query.ate, minVezes: req.query.min })); } catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); } });
+
 module.exports = router;
