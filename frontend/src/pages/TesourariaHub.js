@@ -39,13 +39,18 @@ export default function TesourariaHub() {
   useEffect(() => { const f = () => setWide(window.innerWidth >= 1120); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
   const setLat = v => { setLateral(v); try { localStorage.setItem('tes_lateral', v ? '1' : '0'); } catch (e) { } };
   const shift = ehGestao && lateral && wide ? 320 : 0;
+  const [copP, setCopP] = useState(false);
+  const linkPortal = `${window.location.origin}/portal-caixa`;
+  const copiarPortal = () => { try { navigator.clipboard.writeText(linkPortal); setCopP(true); setTimeout(() => setCopP(false), 1800); } catch { /* */ } };
   return (
     <div style={{ ...s.wrap, paddingRight: shift, transition: 'padding-right .18s' }}>
       <Banner emoji="🏦" titulo="Tesouraria" cor="roxo" sub={ehGestao ? 'Controle de caixa da gestão — fechamento do dia por loja junto com as apurações e o orçamento. Sem tarefa pro operador.' : 'Fechamento do dia — anexe os depósitos, despesas e recargas da sua loja e acompanhe os caixas e diferenças do dia.'} />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '0 0 12px' }}>
         <button onClick={() => setAba('fechamento')} style={{ ...s.atalho, ...(aba === 'fechamento' ? { borderColor: '#0E7C5A', color: '#0E7C5A', fontWeight: 700 } : {}) }}>📎 Anexar depósito / despesa</button>
         <button onClick={() => window.dispatchEvent(new CustomEvent('mutti-nav', { detail: 'meurh' }))} style={s.atalho} title="Operador vê as próprias diferenças de caixa em Meu RH">📉 Minhas diferenças de caixa</button>
+        {ehGestao && <button onClick={copiarPortal} style={{ ...s.atalho, ...(copP ? { borderColor: '#0E7C5A', color: '#0E7C5A', fontWeight: 700 } : {}) }} title="Link público por CPF: o caixa vê as diferenças dele; o gerente anexa depósitos/despesas da loja">{copP ? '✓ link copiado' : '🔗 Link do portal (CPF)'}</button>}
       </div>
+      {ehGestao && <div style={{ fontSize: 11.5, color: '#64748b', margin: '-6px 0 12px' }}>🔗 <b>Portal do caixa (sem login):</b> mande <a href={linkPortal} target="_blank" rel="noreferrer" style={{ color: '#0E7C5A' }}>{linkPortal}</a> — a pessoa entra pelo <b>CPF</b>: o <b>caixa</b> vê as diferenças dele e o <b>gerente</b> anexa os depósitos/despesas da loja.</div>}
       {abas.length > 1 && <div style={s.tabs}>
         {abas.map(([k, l]) => (
           <button key={k} onClick={() => setAba(k)} style={{ ...s.tab, ...(aba === k ? s.tabOn : {}) }}>{l}</button>
