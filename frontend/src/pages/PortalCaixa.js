@@ -101,10 +101,11 @@ function CaixaView({ resumo, Topo }) {
 
 function GerenteView({ token, sessao, Topo, trata, card }) {
   const hoje = new Date().toISOString().slice(0, 10);
-  const [data, setData] = useState(hoje); const [dia, setDia] = useState(null); const [ind, setInd] = useState(null);
+  const [data, setData] = useState(hoje); const [dia, setDia] = useState(null); const [ind, setInd] = useState(null); const [orc, setOrc] = useState(null);
   const [tipo, setTipo] = useState('deposito'); const [desc, setDesc] = useState(''); const [valor, setValor] = useState(''); const [arq, setArq] = useState(null);
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
-  const carregar = useCallback(() => { api('/caixas?data=' + data, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data, { token }).then(setInd).catch(() => setInd(null)); /* eslint-disable-next-line */ }, [token, data]);
+  const carregar = useCallback(() => { api('/caixas?data=' + data, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data, { token }).then(setInd).catch(() => setInd(null)); api('/orcamento?data=' + data, { token }).then(setOrc).catch(() => setOrc(null)); /* eslint-disable-next-line */ }, [token, data]);
+  const comprovarOrc = (mov, file) => { if (!file) return; if (file.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => api('/orcamento/comprovar', { method: 'POST', token, body: { ref_orcamento: mov.mov_id, data, descricao: mov.descricao, valor: mov.valor, plano_contas: mov.plano_contas, nome: file.name, tipo_mime: file.type, dados: String(fr.result) } }).then(() => { setMsg('✅ Comprovação anexada.'); carregar(); }).catch(e => setMsg('⚠️ ' + e.message)); fr.readAsDataURL(file); };
   useEffect(() => { carregar(); /* eslint-disable-next-line */ }, [data]);
   const pegarArq = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => setArq({ nome: f.name, mime: f.type, dados: String(fr.result) }); fr.readAsDataURL(f); };
   const anexar = async () => {
@@ -135,6 +136,26 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
         <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>🏅 Atendimento (top)</div>{ind.atendimento ? <><div style={{ fontWeight: 700, fontSize: 12.5 }}>{ind.atendimento.operador}</div><div style={{ fontSize: 11, color: '#475569' }}>{ind.atendimento.cupons} cupons · {brl(ind.atendimento.valor)}</div></> : <div style={{ color: '#94a3b8', fontSize: 12 }}>—</div>}</div>
       </div>
       <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Cancelamentos, estornos e erros de cartão são para acompanhamento — o detalhe fica com a gestão.</div>
+    </div></div>}
+
+    {orc && orc.erp && <div style={{ ...card }}><div style={{ padding: 16 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>💰 Orçamento da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>· mês atual</span></div>
+      {orc.resumo ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8 }}>
+        <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Verba (escritório)</div><div style={{ fontSize: 16, fontWeight: 800 }}>{brl(orc.resumo.verba)}</div></div>
+        <div style={{ background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Gasto</div><div style={{ fontSize: 16, fontWeight: 800, color: '#b45309' }}>{brl(orc.resumo.gasto)}</div></div>
+        <div style={{ background: orc.resumo.saldo < 0 ? '#fef2f2' : '#ecfdf5', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Saldo</div><div style={{ fontSize: 16, fontWeight: 800, color: orc.resumo.saldo < 0 ? '#c0392b' : '#15803d' }}>{brl(orc.resumo.saldo)}</div></div>
+        <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>% consumido</div><div style={{ fontSize: 16, fontWeight: 800, color: (orc.resumo.consumido || 0) >= 100 ? '#c0392b' : '#334' }}>{orc.resumo.consumido != null ? orc.resumo.consumido + '%' : '—'}</div></div>
+      </div> : <div style={{ fontSize: 12, color: '#94a3b8' }}>Esta loja não tem conta de orçamento no Alpha 7.</div>}
+      {orc.despesas && orc.despesas.length > 0 && <div style={{ marginTop: 12 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Despesas lançadas no Alpha 7 em {dataBr(data)} — comprove cada uma</div>
+        <div style={{ display: 'grid', gap: 6 }}>{orc.despesas.map(d => (
+          <div key={d.mov_id} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
+            <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{brl(d.valor)} · {d.descricao || d.plano_contas || 'Despesa do orçamento'}</div><div style={{ fontSize: 10.5, color: '#94a3b8' }}>{d.hora}{d.usuario ? ' · ' + d.usuario : ''}</div></div>
+            {d.comprovado ? <span style={{ fontSize: 11, color: '#15803d', fontWeight: 700 }}>✅ comprovado</span>
+              : <label style={{ ...bdark, padding: '6px 10px', fontSize: 12 }}>📷 comprovar<input type="file" accept="image/*,application/pdf" capture="environment" onChange={e => comprovarOrc(d, e.target.files && e.target.files[0])} style={{ display: 'none' }} /></label>}
+          </div>))}</div>
+      </div>}
+      <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Verba × gasto da conta "Orçamento" no Alpha 7 (não é o caixa do dia). O saldo aparece sempre, mesmo sem gasto.</div>
     </div></div>}
 
     <div style={{ ...card }}>

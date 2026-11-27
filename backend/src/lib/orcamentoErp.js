@@ -56,7 +56,7 @@ async function orcamentoDespesasDia(unis, { data } = {}) {
   const params = [unis, data];
   return erpQuery(`
     SELECT m.id::text AS mov_id, to_char(m.datahora,'YYYY-MM-DD') AS data,
-      to_char(m.datahora,'HH24:MI') AS hora, cc.unidadenegocioid AS loja_erp,
+      to_char(m.datahora,'HH24:MI') AS hora, cc.unidadenegocioid AS loja_erp, cc.nome AS conta,
       ABS(m.valor) AS valor, m.descricao, m.numerodocumento,
       COALESCE(pu.nome, u.login) AS usuario, pl.nome AS plano_contas
     ${BASE_FROM}

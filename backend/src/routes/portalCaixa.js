@@ -16,6 +16,9 @@ const { v4: uuid } = require('uuid');
 const { erpQuery, habilitado } = require('../db/erp');
 const tes = require('../lib/tesourariaErp');
 const cc = require('../lib/conciliacaoCartao');
+const orcErp = require('../lib/orcamentoErp');
+const { unisEmpresa } = require('../lib/escopoCompras');
+const ehContaAdm = nome => /\badm\b/i.test(String(nome || '')); // contas "ADM …" (e ESC) são do escritório
 const EMP = 'empresa-mutti-001';
 const soDig = s => String(s || '').replace(/\D/g, '');
 const GESTAO_FUNC = new Set(['func-gerente', 'func-subgerente', 'func-supervisor', 'func-coordenador', 'func-diretor']);
@@ -130,6 +133,45 @@ router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
       atendimento: top ? { operador: top.operador, cupons: top.cupons, valor: top.valor } : null,
     });
   } catch (e) { res.json({ data, loja_id: s.loja_id, erro: 'Indicadores indisponíveis.' }); }
+});
+
+// ── GERENTE: Orçamento da loja (verba × gasto × saldo do mês, SEMPRE visível) + despesas do Alpha 7
+// lançadas na conta "Orçamento - <loja>" pra comprovar. Exclui contas "ADM …" (essas são do escritório).
+router.get('/orcamento', exigePortal, soGerente, async (req, res) => {
+  const s = req.portal;
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
+  const unis = unisEmpresa(EMP, s.loja_id);
+  if (!habilitado() || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [] });
+  try {
+    const mesIni = data.slice(0, 8) + '01';
+    const [resumoAll, despAll] = await Promise.all([
+      orcErp.orcamentoResumo(unis, { de: mesIni, ate: data }).catch(() => []),
+      orcErp.orcamentoDespesasDia(unis, { data }).catch(() => []),
+    ]);
+    const resumo = (resumoAll || []).filter(r => !ehContaAdm(r.conta)).map(r => {
+      const verba = Number(r.verba) || 0, gasto = Number(r.gasto) || 0;
+      return { conta: r.conta, verba, gasto, saldo: Number(r.saldo) || 0, nGastos: Number(r.n_gastos) || 0, consumido: verba > 0 ? Math.round(gasto / verba * 100) : null };
+    })[0] || null;
+    const despesas = (despAll || []).filter(d => !ehContaAdm(d.conta));
+    const comp = {};
+    const ids = despesas.map(d => d.mov_id);
+    if (ids.length) db.prepare(`SELECT ref_orcamento FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND ref_orcamento IN (${ids.map(() => '?').join(',')})`).all(EMP, s.loja_id, ...ids).forEach(a => { comp[a.ref_orcamento] = true; });
+    res.json({ data, erp: true, resumo, despesas: despesas.map(d => ({ mov_id: d.mov_id, hora: d.hora, valor: Number(d.valor) || 0, descricao: d.descricao, plano_contas: d.plano_contas, usuario: d.usuario, comprovado: !!comp[d.mov_id] })) });
+  } catch (e) { res.json({ data, erp: false, resumo: null, despesas: [], erro: 'Orçamento indisponível.' }); }
+});
+// gerente comprova uma despesa lançada na conta Orçamento do Alpha 7 (anexa foto; vincula por ref_orcamento)
+router.post('/orcamento/comprovar', exigePortal, soGerente, (req, res) => {
+  const s = req.portal, b = req.body || {};
+  if (!b.ref_orcamento) return res.status(400).json({ erro: 'Falta a despesa do orçamento.' });
+  if (!b.dados) return res.status(400).json({ erro: 'Anexe a foto/arquivo.' });
+  if (db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND ref_orcamento=? LIMIT 1`).get(EMP, String(b.ref_orcamento))) return res.status(409).json({ erro: 'Essa despesa já tem comprovação.' });
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
+  const id = uuid();
+  db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,plano_contas,nome,tipo_mime,dados,origem,criado_por,ref_orcamento)
+    VALUES (?,?,?,?,'orcamento',?,?,?,?,?,?,?,?,?)`).run(id, EMP, s.loja_id || '', data,
+    b.descricao || 'Despesa do orçamento', b.valor != null && b.valor !== '' ? Number(b.valor) : null, b.plano_contas || null,
+    b.nome || 'comprovacao.jpg', b.tipo_mime || null, String(b.dados).slice(0, 8000000), 'portal', 'portal:' + s.nome, String(b.ref_orcamento));
+  res.status(201).json({ ok: true, id });
 });
 
 // gerente anexa um depósito / despesa / recarga da loja dele (mesma tabela do fechamento da gestão)

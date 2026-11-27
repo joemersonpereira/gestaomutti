@@ -2158,7 +2158,7 @@ function PosicaoEditModal({ API, p, onClose, onSaved }) {
 function LinhaPosicao({ p, API, gestao, carregar, onEdit }) {
   const ehFis = familiaDe(p) === 'fisico';
   const [unAberto, setUnAberto] = useState(false);
-  const temUnidades = ehFis && (p.quantidade || 0) > 1;
+  const temUnidades = (p.quantidade || 0) > 1;   // qualquer posição com +1 vaga pode nomear cada unidade (C1, C2…)
   const patch = campo => API.patch(`/trademkt/portal/espaco/${p.id}`, campo).then(carregar).catch(() => {});
   const replicar = () => { if (window.confirm(`Aplicar preço, vagas e mídia de "${p.espaco}" a TODAS as lojas que têm essa posição?`)) API.post(`/trademkt/portal/espaco/${p.id}/replicar`).then(r => { alert(`${r.data.atualizadas} loja(s) atualizada(s).`); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro.')); };
   const del = () => { if (window.confirm(`Remover a posição "${p.espaco}"?`)) API.delete(`/trademkt/portal/espaco/${p.id}`).then(carregar); };
