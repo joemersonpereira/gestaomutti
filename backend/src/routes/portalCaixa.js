@@ -78,7 +78,7 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
       const q = await tes.quebras(EMP, { ini: diasAtras(90), fim: hojeISO(), lojaId: s.loja_id || '' });
       diferencas = (q.quebras || []).filter(x => x.operadorId && uids.has(String(x.operadorId)))
         .map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, relevante: x.relevante, observacao: x.observacao, cobranca: x.cobranca?.status || null }));
-      diferencas.forEach(d => { if (d.tipo === 'falta') { resumoDif.faltas++; resumoDif.valorFalta += d.valor; } else { resumoDif.sobras++; resumoDif.valorSobra += d.valor; } });
+      diferencas.forEach(d => { if (d.tipo === 'falta') { resumoDif.faltas++; resumoDif.valorFalta += Math.abs(d.valor); } else { resumoDif.sobras++; resumoDif.valorSobra += Math.abs(d.valor); } });
       resumoDif.valorFalta = Math.round(resumoDif.valorFalta * 100) / 100; resumoDif.valorSobra = Math.round(resumoDif.valorSobra * 100) / 100;
     } catch (e) { /* ERP indisponível → mostra só pontos */ }
   }

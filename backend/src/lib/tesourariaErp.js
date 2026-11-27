@@ -1,6 +1,7 @@
 // tesourariaErp.js — dados de Tesouraria a partir do ERP + controle de cobrança de quebras (Mutti).
 //  • Quebras de caixa (sobra/falta) do operador: quebracaixa tipo 'A', cash (sem correção de cartão).
-//    valor < 0 = FALTA; valor > 0 = SOBRA. Acima do limiar (padrão R$5) entra p/ cobrança do operador.
+//    valor > 0 = FALTA (coberta por depósito de apuração); valor < 0 = SOBRA. Acima do limiar (padrão
+//    R$5) entra p/ cobrança do operador — SÓ falta. (O sinal do ERP é esse; confirmado pelos depósitos.)
 //  • Indicadores do SETOR (chefe de tesouraria, não do operador): cancelamentos, estornos, conciliação no prazo.
 //  • Cruzamento: operadores com sessão de caixa no dia (sessaocaixa) x quem o gerente informou no checklist.
 const db = require('../db/connection');
@@ -109,13 +110,15 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
   const resumo = vazioResumo();
   const quebras = rows.map(r => {
     const valor = Number(r.valor) || 0;
-    const tipo = valor < 0 ? 'falta' : 'sobra';
+    // ⚠️ No ERP (quebracaixa.valor) o sinal é: valor>0 = FALTA (faltou dinheiro — é coberto por DEPÓSITO
+    // de apuração, confirmado nos dados) e valor<0 = SOBRA. (Antes estava invertido e cobrava a sobra.)
+    const tipo = valor > 0 ? 'falta' : 'sobra';
     const relevante = Math.abs(valor) > cfg.limiar;   // acima do limiar = diferença que exige atenção/justificativa
     const acobrar = relevante && tipo === 'falta';    // cobrança monetária do operador só em FALTA
     const c = cobr.get(r.id);
     const loja = mapLoja.get(Number(r.unidade));
     resumo.total++;
-    if (tipo === 'falta') { resumo.faltas++; resumo.valorFalta += valor; } else { resumo.sobras++; resumo.valorSobra += valor; }
+    if (tipo === 'falta') { resumo.faltas++; resumo.valorFalta += Math.abs(valor); } else { resumo.sobras++; resumo.valorSobra += Math.abs(valor); }
     if (relevante) { resumo.relevantes++; if (tipo === 'sobra') resumo.sobrasRelevantes++; }
     if (acobrar) { resumo.acobrar++; resumo.valorAcobrar += Math.abs(valor); if (!c || c.status === 'pendente') resumo.pendentes++; }
     return {

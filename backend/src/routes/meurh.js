@@ -30,7 +30,7 @@ router.get('/minhas-diferencas', async (req, res) => {
     const diferencas = (q.quebras || []).filter(x => x.operadorId && uids.has(String(x.operadorId)))
       .map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, observacao: x.observacao }));
     const resumo = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 };
-    diferencas.forEach(d => { if (d.tipo === 'falta') { resumo.faltas++; resumo.valorFalta += d.valor; } else { resumo.sobras++; resumo.valorSobra += d.valor; } });
+    diferencas.forEach(d => { if (d.tipo === 'falta') { resumo.faltas++; resumo.valorFalta += Math.abs(d.valor); } else { resumo.sobras++; resumo.valorSobra += Math.abs(d.valor); } });
     resumo.valorFalta = Math.round(resumo.valorFalta * 100) / 100; resumo.valorSobra = Math.round(resumo.valorSobra * 100) / 100;
     res.json({ erpVinculado: true, diferencas, resumo });
   } catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }

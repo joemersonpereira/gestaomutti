@@ -93,7 +93,7 @@ function CaixaView({ resumo, Topo }) {
       : <div style={{ display: 'grid', gap: 6 }}>{d.map((x, i) => (
         <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
           <span style={{ fontSize: 16 }}>{x.tipo === 'falta' ? '🔻' : '🔺'}</span>
-          <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 13, color: x.tipo === 'falta' ? '#c0392b' : '#15803d' }}>{x.tipo === 'falta' ? 'Falta' : 'Sobra'} {brl(x.valor)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div></div>
+          <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 13, color: x.tipo === 'falta' ? '#c0392b' : '#15803d' }}>{x.tipo === 'falta' ? 'Falta' : 'Sobra'} {brl(Math.abs(x.valor))}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div></div>
           {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
         </div>))}</div>}
   </Topo>;
