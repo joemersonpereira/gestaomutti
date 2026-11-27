@@ -2053,6 +2053,43 @@ function FotoPonto({ API, item, gestao, onChange }) {
   );
 }
 
+// Unidades de um espaço-loja (Monitor 3 → C1, C2, C3): cada vaga com rótulo + foto própria.
+function UnidadesEspaco({ API, p, gestao }) {
+  const [uns, setUns] = useState(null);
+  const carregar = useCallback(() => API.get(`/trademkt/espaco-loja/${p.id}/unidades`).then(r => setUns(r.data.unidades || [])).catch(() => setUns([])), [API, p.id]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const salvarRotulo = (numero, rotulo) => API.put(`/trademkt/espaco-loja/${p.id}/unidades/${numero}`, { rotulo }).then(carregar).catch(() => {});
+  if (!uns) return <div style={{ padding: 8, fontSize: 12, color: '#888' }}>carregando unidades…</div>;
+  return (
+    <div style={{ padding: '8px 4px', background: '#fafcff' }}>
+      <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 6 }}>🏷️ Identifique cada uma das <b>{p.quantidade}</b> vagas com um nome (ex.: C1, C2, C3) e uma foto — pra saber qual gôndola/monitor é qual na loja.</div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        {uns.map(u => <UnidadeCard key={u.numero} API={API} p={p} u={u} gestao={gestao} onChange={carregar} salvarRotulo={salvarRotulo} />)}
+      </div>
+    </div>
+  );
+}
+function UnidadeCard({ API, p, u, gestao, onChange, salvarRotulo }) {
+  const [src, setSrc] = useState(null); const [rot, setRot] = useState(u.rotulo); const inputRef = useRef();
+  useEffect(() => { let v = true; if (u.tem_foto) API.get(`/trademkt/espaco-loja/${p.id}/unidades/${u.numero}/foto`).then(r => { if (v) setSrc(r.data.foto); }).catch(() => {}); else setSrc(null); return () => { v = false; }; }, [API, p.id, u.numero, u.tem_foto]);
+  const enviar = e => { const f = e.target.files && e.target.files[0]; if (!f) return; if (f.size > 3 * 1024 * 1024) { alert('Foto muito grande (máx 3MB).'); return; } const rd = new FileReader(); rd.onload = () => API.put(`/trademkt/espaco-loja/${p.id}/unidades/${u.numero}`, { foto: rd.result }).then(onChange).catch(err => alert(err.response?.data?.erro || 'Erro ao enviar foto.')); rd.readAsDataURL(f); };
+  const remover = () => API.put(`/trademkt/espaco-loja/${p.id}/unidades/${u.numero}`, { foto: null }).then(() => { setSrc(null); onChange(); });
+  return (
+    <div style={{ width: 118, border: '1px solid #e5eaf0', borderRadius: 10, padding: 8, background: '#fff', textAlign: 'center' }}>
+      <div style={{ width: '100%', height: 82, borderRadius: 8, background: '#f1f5f9', overflow: 'hidden', display: 'grid', placeItems: 'center', cursor: src ? 'zoom-in' : 'default' }} onClick={() => src && window.open(src, '_blank')}>
+        {src ? <img src={src} alt={rot} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <span style={{ fontSize: 22, opacity: .3 }}>📷</span>}
+      </div>
+      {gestao ? <input value={rot} onChange={e => setRot(e.target.value)} onBlur={() => rot !== u.rotulo && salvarRotulo(u.numero, rot)} placeholder={'C' + u.numero} style={{ width: '100%', textAlign: 'center', border: '1px solid #e3e8ea', borderRadius: 6, padding: '4px', fontSize: 12.5, fontWeight: 700, marginTop: 6, boxSizing: 'border-box' }} />
+        : <div style={{ fontWeight: 700, marginTop: 6 }}>{rot}</div>}
+      {gestao && <div style={{ display: 'flex', gap: 4, justifyContent: 'center', marginTop: 5 }}>
+        <button onClick={() => inputRef.current && inputRef.current.click()} style={{ ...s.mv, padding: '2px 7px' }}>{src ? '📷 trocar' : '📷 foto'}</button>
+        {src && <button onClick={remover} style={{ ...s.mv, padding: '2px 6px', color: '#B91C1C' }}>✕</button>}
+      </div>}
+      <input ref={inputRef} type="file" accept="image/*" capture="environment" onChange={enviar} style={{ display: 'none' }} />
+    </div>
+  );
+}
+
 // Edição completa de uma posição comercializável (tmkt_espaco_loja) — PATCH /portal/espaco/:id
 function PosicaoEditModal({ API, p, onClose, onSaved }) {
   const fam = familiaDe(p);
@@ -2120,10 +2157,12 @@ function PosicaoEditModal({ API, p, onClose, onSaved }) {
 
 function LinhaPosicao({ p, API, gestao, carregar, onEdit }) {
   const ehFis = familiaDe(p) === 'fisico';
+  const [unAberto, setUnAberto] = useState(false);
+  const temUnidades = ehFis && (p.quantidade || 0) > 1;
   const patch = campo => API.patch(`/trademkt/portal/espaco/${p.id}`, campo).then(carregar).catch(() => {});
   const replicar = () => { if (window.confirm(`Aplicar preço, vagas e mídia de "${p.espaco}" a TODAS as lojas que têm essa posição?`)) API.post(`/trademkt/portal/espaco/${p.id}/replicar`).then(r => { alert(`${r.data.atualizadas} loja(s) atualizada(s).`); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro.')); };
   const del = () => { if (window.confirm(`Remover a posição "${p.espaco}"?`)) API.delete(`/trademkt/portal/espaco/${p.id}`).then(carregar); };
-  return (
+  return (<>
     <tr style={{ borderTop: '1px solid #f2f2f2', opacity: p.disponivel ? 1 : .5 }}>
       <td style={s.td}><FotoPonto API={API} item={p} gestao={gestao} onChange={carregar} /></td>
       <td style={s.td}>{p.area}</td>
@@ -2135,12 +2174,14 @@ function LinhaPosicao({ p, API, gestao, carregar, onEdit }) {
       {gestao && <td style={s.tdR}><div style={{ display: 'flex', gap: 3, justifyContent: 'flex-end', alignItems: 'center' }}>
         <button onClick={() => patch({ disponivel: !p.disponivel })} title={p.disponivel ? 'no portal (clique p/ ocultar)' : 'oculto (clique p/ publicar)'} style={{ ...s.mv, padding: '3px 7px', color: p.disponivel ? '#1E874B' : '#bbb' }}>{p.disponivel ? '●' : '○'}</button>
         <button onClick={() => patch({ destaque: !p.destaque })} title="destaque no portal" style={{ ...s.mv, padding: '3px 7px', color: p.destaque ? '#B7791F' : '#ccc' }}>★</button>
+        {temUnidades && <button onClick={() => setUnAberto(v => !v)} title="identificar cada vaga (C1, C2…) com foto" style={{ ...s.mv, color: unAberto ? '#0E7C5A' : undefined }}>🏷️</button>}
         <button onClick={() => onEdit(p)} title="editar" style={s.mv}>✎</button>
         {ehFis && <button onClick={replicar} title="replicar a todas as lojas" style={s.mv}>⇊</button>}
         <button onClick={del} title="remover" style={s.mv}>✕</button>
       </div></td>}
     </tr>
-  );
+    {unAberto && temUnidades && <tr><td colSpan={gestao ? 8 : 7} style={{ padding: 0 }}><UnidadesEspaco API={API} p={p} gestao={gestao} /></td></tr>}
+  </>);
 }
 
 function GrupoLojaPosicoes({ local, arr, API, gestao, carregar, onEdit, aberto, toggle }) {

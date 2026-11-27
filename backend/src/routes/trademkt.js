@@ -1156,6 +1156,41 @@ router.put('/espaco-loja/:id/foto', exigePerfil(...GESTAO), (req, res) => {
   db.prepare('UPDATE tmkt_espaco_loja SET foto=? WHERE id=? AND empresa_id=?').run(foto || null, req.params.id, req.usuario.empresa_id);
   res.json({ ok: true });
 });
+// Unidades do espaço-loja (Monitor 3 → C1, C2, C3): cada uma com rótulo + foto própria. Lista 1..quantidade
+// mesclando as já salvas (rótulo default C1..CN). A foto é grande → servida separada, não vai na lista.
+router.get('/espaco-loja/:id/unidades', (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const el = db.prepare('SELECT quantidade FROM tmkt_espaco_loja WHERE id=? AND empresa_id=?').get(req.params.id, emp);
+  if (!el) return res.status(404).json({ erro: 'Não encontrado.' });
+  const byNum = {};
+  db.prepare('SELECT id, numero, rotulo, (foto IS NOT NULL) tem_foto FROM tmkt_espaco_loja_unidade WHERE espaco_loja_id=? AND empresa_id=?').all(req.params.id, emp).forEach(u => { byNum[u.numero] = u; });
+  const q = Math.max(1, Number(el.quantidade) || 1);
+  const unidades = [];
+  for (let n = 1; n <= q; n++) { const u = byNum[n]; unidades.push({ numero: n, id: u ? u.id : null, rotulo: (u && u.rotulo) || ('C' + n), tem_foto: !!(u && u.tem_foto) }); }
+  res.json({ unidades });
+});
+router.get('/espaco-loja/:id/unidades/:numero/foto', (req, res) => {
+  const r = db.prepare('SELECT foto FROM tmkt_espaco_loja_unidade WHERE espaco_loja_id=? AND numero=? AND empresa_id=?').get(req.params.id, Number(req.params.numero), req.usuario.empresa_id);
+  res.json({ foto: (r && r.foto) || null });
+});
+router.put('/espaco-loja/:id/unidades/:numero', exigePerfil(...GESTAO), (req, res) => {
+  const emp = req.usuario.empresa_id, b = req.body || {};
+  if (!db.prepare('SELECT 1 FROM tmkt_espaco_loja WHERE id=? AND empresa_id=?').get(req.params.id, emp)) return res.status(404).json({ erro: 'Não encontrado.' });
+  const numero = Math.max(1, Number(req.params.numero) || 1);
+  if (b.foto && !/^data:image\/(png|jpeg|jpg|webp);base64,/.test(b.foto)) return res.status(400).json({ erro: 'Envie uma imagem.' });
+  const ex = db.prepare('SELECT id FROM tmkt_espaco_loja_unidade WHERE espaco_loja_id=? AND numero=?').get(req.params.id, numero);
+  if (ex) {
+    const sets = [], vals = [];
+    if ('rotulo' in b) { sets.push('rotulo=?'); vals.push((b.rotulo || '').toString().slice(0, 40) || null); }
+    if ('foto' in b) { sets.push('foto=?'); vals.push(b.foto || null); }
+    if (sets.length) db.prepare(`UPDATE tmkt_espaco_loja_unidade SET ${sets.join(',')} WHERE id=?`).run(...vals, ex.id);
+    return res.json({ ok: true, id: ex.id });
+  }
+  const id = uuid();
+  db.prepare(`INSERT INTO tmkt_espaco_loja_unidade (id,empresa_id,espaco_loja_id,numero,rotulo,foto,criado_em) VALUES (?,?,?,?,?,?,datetime('now'))`)
+    .run(id, emp, req.params.id, numero, (b.rotulo || '').toString().slice(0, 40) || ('C' + numero), b.foto || null);
+  res.json({ ok: true, id });
+});
 router.post('/espaco-loja', exigePerfil(...GESTAO), (req, res) => {
   const b = req.body; if (!b.loja_nome || !b.espaco) return res.status(400).json({ erro: 'Informe loja e espaço.' });
   const id = uuid();
