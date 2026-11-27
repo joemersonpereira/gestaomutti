@@ -15,6 +15,7 @@ const db = require('../db/connection');
 const { v4: uuid } = require('uuid');
 const { erpQuery, habilitado } = require('../db/erp');
 const tes = require('../lib/tesourariaErp');
+const cc = require('../lib/conciliacaoCartao');
 const EMP = 'empresa-mutti-001';
 const soDig = s => String(s || '').replace(/\D/g, '');
 const GESTAO_FUNC = new Set(['func-gerente', 'func-subgerente', 'func-supervisor', 'func-coordenador', 'func-diretor']);
@@ -105,6 +106,31 @@ function anexosDoDia(lojaId, data) {
     WHERE empresa_id=? AND loja_id=? AND data=? ORDER BY criado_em DESC`).all(EMP, lojaId || '', data);
   return rows.map(r => ({ id: r.id, tipo: r.tipo, descricao: r.descricao, valor: r.valor, nome: r.nome, tem_foto: !!r.tipo_mime, criado_em: r.criado_em }));
 }
+
+// ── GERENTE: indicadores do dia da loja (cancelamentos, estornos, erros de cartão, atendimento top) ──
+// Mesmos dados da tela de gestão (/tesouraria/loja-painel), escopados na loja do gerente.
+router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
+  const s = req.portal;
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
+  if (!habilitado()) return res.json({ data, loja_id: s.loja_id, erp: false });
+  try {
+    const nada = () => null;
+    const [ind, canc, corr, cup] = await Promise.all([
+      Promise.resolve().then(() => tes.indicadoresSetor(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
+      Promise.resolve().then(() => tes.cancelamentos(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
+      Promise.resolve().then(() => cc.correcoes(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
+      Promise.resolve().then(() => tes.cuponsPorOperador(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
+    ]);
+    const top = (cup && cup.operadores && cup.operadores[0]) || null;
+    res.json({
+      data, loja_id: s.loja_id,
+      cancelamentos: { qtd: (ind && ind.cancelamentos && ind.cancelamentos.qtd) || (canc && canc.resumo && canc.resumo.total) || 0, taxa: (ind && ind.cancelamentos && ind.cancelamentos.taxa) != null ? ind.cancelamentos.taxa : null, fora: (canc && canc.resumo && canc.resumo.fora) || 0, valorFora: (canc && canc.resumo && canc.resumo.valorFora) || 0 },
+      estornos: { qtd: (ind && ind.estornos && ind.estornos.qtd) || 0, taxa: (ind && ind.estornos && ind.estornos.taxa) != null ? ind.estornos.taxa : null },
+      cartaoErros: { qtd: (corr && corr.total) || 0, trocaDeForma: (corr && corr.trocaDeForma) || 0 },
+      atendimento: top ? { operador: top.operador, cupons: top.cupons, valor: top.valor } : null,
+    });
+  } catch (e) { res.json({ data, loja_id: s.loja_id, erro: 'Indicadores indisponíveis.' }); }
+});
 
 // gerente anexa um depósito / despesa / recarga da loja dele (mesma tabela do fechamento da gestão)
 router.post('/anexo', exigePortal, soGerente, (req, res) => {

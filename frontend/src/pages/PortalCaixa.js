@@ -101,10 +101,10 @@ function CaixaView({ resumo, Topo }) {
 
 function GerenteView({ token, sessao, Topo, trata, card }) {
   const hoje = new Date().toISOString().slice(0, 10);
-  const [data, setData] = useState(hoje); const [dia, setDia] = useState(null);
+  const [data, setData] = useState(hoje); const [dia, setDia] = useState(null); const [ind, setInd] = useState(null);
   const [tipo, setTipo] = useState('deposito'); const [desc, setDesc] = useState(''); const [valor, setValor] = useState(''); const [arq, setArq] = useState(null);
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
-  const carregar = useCallback(() => { api('/caixas?data=' + data, { token }).then(setDia).catch(trata); /* eslint-disable-next-line */ }, [token, data]);
+  const carregar = useCallback(() => { api('/caixas?data=' + data, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data, { token }).then(setInd).catch(() => setInd(null)); /* eslint-disable-next-line */ }, [token, data]);
   useEffect(() => { carregar(); /* eslint-disable-next-line */ }, [data]);
   const pegarArq = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => setArq({ nome: f.name, mime: f.type, dados: String(fr.result) }); fr.readAsDataURL(f); };
   const anexar = async () => {
@@ -125,6 +125,17 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
         {R.diferencaTotal != null && <div style={{ flex: '1 1 110px', background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Diferença</div><div style={{ fontSize: 18, fontWeight: 800, color: '#b45309' }}>{brl(R.diferencaTotal)}</div></div>}
       </div>}
     </Topo>
+
+    {ind && (ind.cancelamentos || ind.cartaoErros) && <div style={{ ...card }}><div style={{ padding: 16 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>📊 Indicadores do dia</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 8 }}>
+        <div style={{ background: '#fef2f2', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>🚫 Cancelamentos</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.cancelamentos.qtd}{ind.cancelamentos.taxa != null ? <span style={{ fontSize: 12, color: '#94a3b8' }}> · {ind.cancelamentos.taxa}%</span> : ''}</div>{ind.cancelamentos.fora > 0 && <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 700 }}>⏰ {ind.cancelamentos.fora} fora do horário{ind.cancelamentos.valorFora ? ' · ' + brl(ind.cancelamentos.valorFora) : ''}</div>}</div>
+        <div style={{ background: '#eff6ff', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>↩️ Estornos</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.estornos.qtd}{ind.estornos.taxa != null ? <span style={{ fontSize: 12, color: '#94a3b8' }}> · {ind.estornos.taxa}%</span> : ''}</div></div>
+        <div style={{ background: '#fffbeb', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>💳 Erros de cartão</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.cartaoErros.qtd}</div>{ind.cartaoErros.trocaDeForma > 0 && <div style={{ fontSize: 11, color: '#b45309' }}>{ind.cartaoErros.trocaDeForma} troca de forma</div>}</div>
+        <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>🏅 Atendimento (top)</div>{ind.atendimento ? <><div style={{ fontWeight: 700, fontSize: 12.5 }}>{ind.atendimento.operador}</div><div style={{ fontSize: 11, color: '#475569' }}>{ind.atendimento.cupons} cupons · {brl(ind.atendimento.valor)}</div></> : <div style={{ color: '#94a3b8', fontSize: 12 }}>—</div>}</div>
+      </div>
+      <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Cancelamentos, estornos e erros de cartão são para acompanhamento — o detalhe fica com a gestão.</div>
+    </div></div>}
 
     <div style={{ ...card }}>
       <div style={{ padding: 16 }}>

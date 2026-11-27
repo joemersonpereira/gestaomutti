@@ -300,9 +300,9 @@ export default function TesourariaCaixa({ embed } = {}) {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 14, alignItems: 'start' }}>
-        <Secao titulo="💰 Depósitos" tipo="deposito" lista={depositos} deposito col />
-        <Secao titulo="📱 Recargas" tipo="recarga" lista={recargas} col />
-        <Secao titulo="🧾 Despesas" tipo="despesa" lista={despesas} temPlano col />
+        {Secao({ titulo: '💰 Depósitos', tipo: 'deposito', lista: depositos, deposito: true, col: true })}
+        {Secao({ titulo: '📱 Recargas', tipo: 'recarga', lista: recargas, col: true })}
+        {Secao({ titulo: '🧾 Despesas', tipo: 'despesa', lista: despesas, temPlano: true, col: true })}
       </div>
       <datalist id="planosTesDL">{planos.map(p => <option key={p.id} value={p.nome} />)}</datalist>
 
@@ -360,7 +360,7 @@ export default function TesourariaCaixa({ embed } = {}) {
         <div style={s.card}><div style={{ fontWeight: 700, marginBottom: 2 }}>🧾 Despesas lançadas no Alpha 7</div><div style={{ color: '#94a3b8', fontSize: 12.5 }}>Nenhuma despesa lançada na conta Orçamento desta loja neste dia.</div></div>
       )}
 
-      {loja && <Secao titulo="💳 Lançar gasto avulso (fora do Alpha 7)" tipo="orcamento" lista={orcamentos} temPlano />}
+      {loja && Secao({ titulo: '💳 Lançar gasto avulso (fora do Alpha 7)', tipo: 'orcamento', lista: orcamentos, temPlano: true })}
 
       {pasta && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }} onClick={() => setPasta(null)}>
