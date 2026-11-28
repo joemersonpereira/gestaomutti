@@ -275,7 +275,9 @@ async function orcamentoCompra(empresaId, { ano, mes, lojaId, compradorId } = {}
     else if (sameYear) { const p = proj[k]; venda = p.valor; real = p.real; parcial = !!p.parcial; realizadoParcial = p.parcial ? Math.round(p.realizado) : null; diaParcial = p.parcial ? p.dia : null; diasMes = p.parcial ? p.dias : null; }
     // Ano seguinte sem meta (ex.: comprador, que não tem meta de venda própria): projeta pelo MESMO mês
     // do ano atual (ano passado × crescimento) ou, na falta, pela média recente — para não zerar o mês.
-    else { const anoAnt = cur[k] > 0 ? cur[k] : mediaRecente; venda = anoAnt * Math.pow(1 + gMeta, ano2 - ano); }
+    // Guarda contra mês-lixo do ERP: se o mesmo mês deste ano está vazio/incompleto (bem abaixo da média
+    // recente — ex.: jan/2026 só tem R$ 7 porque o ERP começou em 13/jan), usa a média recente, não o lixo.
+    else { const anoAnt = (mediaRecente > 0 && cur[k] < mediaRecente * 0.3) ? mediaRecente : cur[k]; venda = anoAnt * Math.pow(1 + gMeta, ano2 - ano); }
     const orc = cmvUsado != null ? Math.round(venda * cmvUsado / 100) : 0;
     linhas.push({
       mes: MESES[k], mesNum, ano: ano2, real, parcial, realizadoParcial, diaParcial, diasMes,

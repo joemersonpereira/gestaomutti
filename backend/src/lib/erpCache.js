@@ -26,19 +26,19 @@ function chaveDe(base, empresaId, q) {
   return `${base}|${empresaId}|${qs}`;
 }
 
-// SERVE-STALE: sempre devolve o que está salvo (abre na hora), mesmo "velho" — só marca `stale`.
-// Recalcular é decisão do usuário (?forcar=1) ou de uma escrita que invalida. Assim, toda vez que
-// abrir o sistema a tela aparece instantânea, sem recarregar tudo do ERP.
+// Política (igual ao cabeçalho): período FECHADO (mês passado) → serve o salvo pra sempre, abre na
+// hora. Período VOLÁTIL (inclui o mês atual, ou sem marco de data) → o salvo vale no máximo TTL_MIN;
+// depois disso recalcula (devolve null), para o mês corrente NÃO ficar congelado no dia em que foi
+// calculado pela 1ª vez. ?forcar=1 ignora o cache sempre. (Projeção do mês muda todo dia: não pode servir velha.)
 function ler(base, empresaId, q) {
   if ((q || {}).forcar === '1') return null;
   const row = db.prepare('SELECT payload, atualizado_em FROM erp_cache WHERE chave=?').get(chaveDe(base, empresaId, q));
   if (!row) return null;
-  let stale = false;
   if (periodoVolatil(q)) {
     const idadeMin = (Date.now() - new Date(row.atualizado_em.replace(' ', 'T') + 'Z').getTime()) / 60000;
-    stale = idadeMin > TTL_MIN; // passou do TTL: ainda serve, mas marca que pode estar desatualizado
+    if (idadeMin > TTL_MIN) return null; // volátil e vencido (> TTL): recalcula em vez de servir velho
   }
-  try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em, stale }; } catch { return null; }
+  try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em, stale: false }; } catch { return null; }
 }
 
 function gravar(base, empresaId, q, payload) {
