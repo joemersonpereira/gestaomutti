@@ -269,9 +269,12 @@ async function orcamentoCompra(empresaId, { ano, mes, lojaId, compradorId } = {}
     const ano2 = dt.getFullYear(), k = dt.getMonth(), mesNum = k + 1;   // k = mês (0..11) do ano2
     const sameYear = ano2 === ano;
     const metaV = metaVenda[`${ano2}-${pad2(mesNum)}`];
-    // venda projetada do mês: META da rede (se houver) → projeção do próprio ano → 0 (ano futuro sem meta)
+    // O MÊS CORRENTE sempre segue o run-rate de HOJE (o que realmente já vendeu ÷ dias × dias do mês),
+    // mesmo que exista meta cadastrada — a meta congela num valor fixo e a projeção do mês em andamento
+    // tem que acompanhar o dia de hoje. Meses FUTUROS: META da rede (se houver) → projeção do ano → ano passado×cresc.
+    const ehCorrente = ano2 === hoje.getFullYear() && mesNum === hoje.getMonth() + 1;
     let venda = 0, real = false, parcial = false, realizadoParcial = null, diaParcial = null, diasMes = null;
-    if (metaV != null) { venda = metaV; }
+    if (metaV != null && !ehCorrente) { venda = metaV; }
     else if (sameYear) { const p = proj[k]; venda = p.valor; real = p.real; parcial = !!p.parcial; realizadoParcial = p.parcial ? Math.round(p.realizado) : null; diaParcial = p.parcial ? p.dia : null; diasMes = p.parcial ? p.dias : null; }
     // Ano seguinte sem meta (ex.: comprador, que não tem meta de venda própria): projeta pelo MESMO mês
     // do ano atual (ano passado × crescimento) ou, na falta, pela média recente — para não zerar o mês.
@@ -282,7 +285,7 @@ async function orcamentoCompra(empresaId, { ano, mes, lojaId, compradorId } = {}
     linhas.push({
       mes: MESES[k], mesNum, ano: ano2, real, parcial, realizadoParcial, diaParcial, diasMes,
       anoPassado: sameYear ? (prev[k] || 0) : 0, projecao: Math.round(venda),
-      orcamento: cmvUsado != null ? orc : null, viaMeta: metaV != null,
+      orcamento: cmvUsado != null ? orc : null, viaMeta: metaV != null && !ehCorrente,
     });
     const comp = comprometido.get(`${ano2}-${mesNum}`) || { valor: 0, contas: 0 };
     const aporteFeira = sameYear ? aporteFeiraMes(k) : 0;                   // verba da feira aportada NESTE mês (compra antecipada)
@@ -297,7 +300,7 @@ async function orcamentoCompra(empresaId, { ano, mes, lojaId, compradorId } = {}
     const ap = sameYear ? aprovMap[mesNum] : null;
     fluxo.push({
       mes: MESES[k], mesNum, ano: ano2,
-      projecao: Math.round(venda), viaMeta: metaV != null,
+      projecao: Math.round(venda), viaMeta: metaV != null && !ehCorrente,
       orcamento: orc, orcamentoAjustado: Math.round(orcAjustado),
       carryEntrada: Math.round(carryEntrada), desejado: Math.round(desejado),
       comprometido: comp.valor, contas: comp.contas,
