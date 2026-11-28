@@ -699,9 +699,9 @@ function QuebrasErp({ API, soControle }) {
                 {q.tipo === 'falta' ? '▼ falta ' : '▲ sobra '}{brl(Math.abs(q.valor))}{q.relevante ? <span style={{ fontSize: 10, marginLeft: 4, color: '#B7791F' }}>●</span> : ''}
               </td>
               <td style={s.td}>{soControle
-                ? (q.cobranca?.status === 'perdoado'
-                    ? (() => { const obs = q.cobranca?.observacao || ''; const semP = obs.startsWith('[sem pontos]'); const comP = obs.startsWith('[com pontos]'); const just = obs.replace(/^\[(sem|com) pontos\]\s*/, ''); const dt = q.cobranca?.resolvidoEm ? String(q.cobranca.resolvidoEm).slice(0, 10) : ''; return <span style={{ color: '#15803d', fontWeight: 700, fontSize: 11.5 }} title={just}>✅ perdoado{semP ? ' · s/ pontos' : comP ? ' · c/ pontos' : ''}{dt ? ' · ' + dBR(dt) : ''}{just ? ' ⓘ' : ''}</span>; })()
-                    : <span style={{ color: '#bbb' }}>—</span>)
+                ? (q.valorApurado != null
+                    ? <span style={{ fontWeight: 700, fontSize: 11.5, color: q.valorApurado === 0 ? '#15803d' : '#334' }} title={q.justificativaErp || ''}>{brl(q.valorApurado)}{q.valorApurado === 0 ? ' · ok' : ''}{q.justificativaErp ? ' ⓘ' : ''}</span>
+                    : <span style={{ color: '#bbb' }} title="o gerente ainda não apurou esta diferença">—</span>)
                 : <><span style={{ color: cor, fontWeight: 700, fontSize: 11.5 }}>{lab}</span>{q.cobranca?.valorCobrado > 0 ? <span style={{ color: '#888' }}> · {brl(q.cobranca.valorCobrado)}</span> : ''}</>}</td>
               <td style={s.td}>{q.avulso
                 ? <button onClick={() => removerAv(q)} style={{ ...s.actGray, color: '#b91c1c' }}>🗑 remover</button>

@@ -124,7 +124,7 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
     return {
       id: r.id, data: r.data, valor, tipo, acobrar, relevante,
       origem: (Number(r.deposito_correcao) || 0) > 0 ? 'sangria' : r.origem_cod === 'C' ? 'sangria' : (r.correcao_cartao || r.origem_cod === 'D') ? 'correcao_cartao' : 'fechamento',
-      depositoCorrecao: round(r.deposito_correcao || 0), valorApurado: round(r.valor_apurado || 0), justificativaErp: r.justificativa_apur || '',
+      depositoCorrecao: round(r.deposito_correcao || 0), valorApurado: (r.valor_apurado != null ? round(r.valor_apurado) : null), justificativaErp: r.justificativa_apur || '',
       operadorId: r.operador_id, operador: (r.operador || r.login || '—').trim(), login: r.login,
       lojaId: loja?.id || null, loja: loja?.nome || ('Unid. ' + r.unidade),
       observacao: r.observacao || '', erpStatus: r.status,

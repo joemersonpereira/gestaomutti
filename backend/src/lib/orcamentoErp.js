@@ -16,19 +16,22 @@ function periodo(params, de, ate, alias = 'm.datahora') {
   return w;
 }
 
-// Resumo por conta orçamentária (loja): verba, gasto, saldo, nº de gastos.
+// Resumo por conta orçamentária (loja): verba e gasto DO PERÍODO (mês), mas SALDO = all-time (soma de
+// TODOS os movimentos da conta) — é assim que o Alpha 7 mostra o "Saldo" da conta, então bate com o ERP.
+// (O saldoinicial NÃO entra — conferido: o Saldo do ERP é a soma dos movimentos.) Sem HAVING: conta sem
+// gasto no mês ainda aparece com o saldo.
 async function orcamentoResumo(unis, { de, ate } = {}) {
-  const params = [unis]; let w = `cc.unidadenegocioid = ANY($1::bigint[])` + periodo(params, de, ate);
+  const params = [unis];
+  const pf = periodo(params, de, ate); // período aplicado SÓ em verba/gasto/n_gastos (via FILTER)
   return erpQuery(`
     SELECT cc.id AS conta_id, cc.nome AS conta, cc.unidadenegocioid AS loja_erp,
-      COALESCE(SUM(m.valor) FILTER (WHERE tm.credito),0) AS verba,
-      COALESCE(ABS(SUM(m.valor) FILTER (WHERE NOT tm.credito)),0) AS gasto,
+      COALESCE(SUM(m.valor) FILTER (WHERE tm.credito${pf}),0) AS verba,
+      COALESCE(ABS(SUM(m.valor) FILTER (WHERE NOT tm.credito${pf})),0) AS gasto,
       COALESCE(SUM(m.valor),0) AS saldo,
-      COUNT(*) FILTER (WHERE NOT tm.credito) AS n_gastos
+      COUNT(*) FILTER (WHERE NOT tm.credito${pf}) AS n_gastos
     ${BASE_FROM}
-    WHERE ${w}
+    WHERE cc.unidadenegocioid = ANY($1::bigint[])
     GROUP BY cc.id, cc.nome, cc.unidadenegocioid
-    HAVING COUNT(*) > 0
     ORDER BY cc.nome`, params);
 }
 
