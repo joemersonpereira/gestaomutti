@@ -15,6 +15,7 @@ const db = require('../db/connection');
 const { v4: uuid } = require('uuid');
 const { erpQuery, habilitado } = require('../db/erp');
 const tes = require('../lib/tesourariaErp');
+const cpontos = require('../lib/caixaPontos');
 const cc = require('../lib/conciliacaoCartao');
 const orcErp = require('../lib/orcamentoErp');
 const { unisEmpresa } = require('../lib/escopoCompras');
@@ -83,21 +84,39 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
   const lanc = db.prepare(`SELECT tipo, descricao, pontos, competencia, criado_em FROM pontos_lancamentos
     WHERE empresa_id=? AND colaborador_id=? ORDER BY criado_em DESC LIMIT 60`).all(EMP, s.colaborador_id);
   const saldo = db.prepare(`SELECT COALESCE(SUM(pontos),0) saldo FROM pontos_lancamentos WHERE empresa_id=? AND colaborador_id=?`).get(EMP, s.colaborador_id).saldo;
-  // diferenças de caixa do operador (quebras da loja filtradas pelo erp_uid), últimos 90 dias
-  let diferencas = [], resumoDif = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 };
+  // diferenças de caixa do operador em TODAS as lojas (a pessoa roda em várias) — filtradas pelo erp_uid.
+  // Filtros opcionais: de/ate (período) e lojas (CSV de loja_id, múltipla). Default = mês atual.
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  const fim = re.test(req.query.ate || '') ? req.query.ate : hojeISO();
+  const ini = re.test(req.query.de || '') ? req.query.de : (hojeISO().slice(0, 8) + '01');
+  const lojasSel = new Set(String(req.query.lojas || '').split(',').map(x => x.trim()).filter(Boolean));
+  let diferencas = [], resumoDif = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 }, lojasOperou = [];
   const uids = new Set(String(s.erp_uid || '').split(',').filter(Boolean));
   if (uids.size && habilitado()) {
     try {
-      const q = await tes.quebras(EMP, { ini: diasAtras(90), fim: hojeISO(), lojaId: s.loja_id || '' });
-      diferencas = (q.quebras || []).filter(x => x.operadorId && uids.has(String(x.operadorId)))
-        .map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, relevante: x.relevante, observacao: x.observacao, cobranca: x.cobranca?.status || null }));
+      const q = await tes.quebras(EMP, { ini, fim, lojaId: '' }); // TODAS as lojas
+      let rows = (q.quebras || []).filter(x => x.operadorId && uids.has(String(x.operadorId)));
+      const lm = {}; rows.forEach(x => { if (x.lojaId) lm[x.lojaId] = x.loja; });
+      lojasOperou = Object.entries(lm).map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome));
+      if (lojasSel.size) rows = rows.filter(x => x.lojaId && lojasSel.has(x.lojaId));
+      diferencas = rows.map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, lojaId: x.lojaId, relevante: x.relevante, valorApurado: x.valorApurado, observacao: x.observacao, cobranca: x.cobranca?.status || null }));
       diferencas.forEach(d => { if (d.tipo === 'falta') { resumoDif.faltas++; resumoDif.valorFalta += Math.abs(d.valor); } else { resumoDif.sobras++; resumoDif.valorSobra += Math.abs(d.valor); } });
       resumoDif.valorFalta = Math.round(resumoDif.valorFalta * 100) / 100; resumoDif.valorSobra = Math.round(resumoDif.valorSobra * 100) / 100;
     } catch (e) { /* ERP indisponível → mostra só pontos */ }
   }
-  res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id,
+  res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim },
     pontos: { saldo, lancamentos: lanc },
-    diferencas, resumoDif, erpVinculado: uids.size > 0 });
+    diferencas, resumoDif, lojasOperou, erpVinculado: uids.size > 0 });
+});
+
+// CAIXA: pontos do Caixa Destaque que EU fiz num dia (engine), inclui ajustes manuais. Sob demanda.
+router.get('/meu-pontos-dia', exigePortal, async (req, res) => {
+  const s = req.portal;
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : null;
+  if (!data) return res.status(400).json({ erro: 'Informe a data.' });
+  if (!habilitado()) return res.json({ ok: false, erro: 'ERP indisponível.' });
+  try { res.json(await cpontos.pontosDoDia(EMP, { operador: s.nome, data })); }
+  catch (e) { res.status(502).json({ erro: e.message }); }
 });
 
 // ── GERENTE: caixas da loja no dia + anexos ──

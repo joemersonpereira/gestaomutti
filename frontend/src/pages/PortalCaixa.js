@@ -73,29 +73,74 @@ function PortalLogado({ token, sessao, setSessao, onExpira, onSair, card, wrap }
       {erro && <div style={{ ...card, padding: 12, color: '#c0392b' }}>⚠️ {erro}</div>}
       {papel === 'gerente'
         ? <GerenteView token={token} sessao={sessao} Topo={Topo} trata={trata} card={card} />
-        : <CaixaView resumo={resumo} Topo={Topo} />}
+        : <CaixaView resumo={resumo} token={token} Topo={Topo} />}
     </div>
   );
 }
 
-function CaixaView({ resumo, Topo }) {
-  if (!resumo) return <Topo>Carregando…</Topo>;
-  const d = resumo.diferencas || []; const rd = resumo.resumoDif || {};
+function CaixaView({ resumo: resumo0, token, Topo }) {
+  const [r, setR] = useState(resumo0);
+  const [de, setDe] = useState(resumo0?.periodo?.ini || '');
+  const [ate, setAte] = useState(resumo0?.periodo?.fim || '');
+  const [lojasSel, setLojasSel] = useState([]);
+  const [pts, setPts] = useState({});
+  useEffect(() => { setR(resumo0); if (resumo0?.periodo) { setDe(resumo0.periodo.ini); setAte(resumo0.periodo.fim); } }, [resumo0]);
+  const carregar = useCallback(() => {
+    const qs = new URLSearchParams(); if (de) qs.set('de', de); if (ate) qs.set('ate', ate); if (lojasSel.length) qs.set('lojas', lojasSel.join(','));
+    api('/meu-resumo?' + qs.toString(), { token }).then(setR).catch(() => {}); setPts({});
+  }, [token, de, ate, lojasSel]);
+  const toggleLoja = (id) => setLojasSel(ls => ls.includes(id) ? ls.filter(x => x !== id) : [...ls, id]);
+  const verPontos = (data) => {
+    if (pts[data] && !pts[data].erro) { setPts(p => ({ ...p, [data]: { ...p[data], open: !p[data].open } })); return; }
+    setPts(p => ({ ...p, [data]: { loading: true, open: true } }));
+    api('/meu-pontos-dia?data=' + data, { token }).then(res => setPts(p => ({ ...p, [data]: { loading: false, open: true, total: res.total, criterios: res.criterios || [] } }))).catch(() => setPts(p => ({ ...p, [data]: { loading: false, open: true, erro: true } })));
+  };
+  if (!r) return <Topo>Carregando…</Topo>;
+  const d = r.diferencas || []; const rd = r.resumoDif || {}; const lojas = r.lojasOperou || [];
+  const chip = (on) => ({ fontSize: 12, borderRadius: 999, padding: '4px 11px', cursor: 'pointer', border: '1px solid ' + (on ? MARCA : '#d7dee0'), background: on ? MARCA : '#fff', color: on ? '#fff' : '#334', fontWeight: 600 });
   return <Topo>
-    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-      <div style={{ flex: '1 1 130px', background: '#f5f8f7', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Meus pontos</div><div style={{ fontSize: 22, fontWeight: 800, color: MARCA }}>{resumo.pontos?.saldo || 0}</div></div>
-      <div style={{ flex: '1 1 130px', background: '#fef2f2', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Faltas (90d)</div><div style={{ fontSize: 22, fontWeight: 800, color: '#c0392b' }}>{brl(rd.valorFalta || 0)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{rd.faltas || 0}x</div></div>
-      <div style={{ flex: '1 1 130px', background: '#ecfdf5', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Sobras (90d)</div><div style={{ fontSize: 22, fontWeight: 800, color: '#15803d' }}>{brl(rd.valorSobra || 0)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{rd.sobras || 0}x</div></div>
+    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+      <div style={{ flex: '1 1 110px', background: '#f5f8f7', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Meus pontos</div><div style={{ fontSize: 22, fontWeight: 800, color: MARCA }}>{r.pontos?.saldo || 0}</div></div>
+      <div style={{ flex: '1 1 110px', background: '#fef2f2', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Faltas (período)</div><div style={{ fontSize: 22, fontWeight: 800, color: '#c0392b' }}>{brl(rd.valorFalta || 0)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{rd.faltas || 0}x</div></div>
+      <div style={{ flex: '1 1 110px', background: '#ecfdf5', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Sobras (período)</div><div style={{ fontSize: 22, fontWeight: 800, color: '#15803d' }}>{brl(rd.valorSobra || 0)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{rd.sobras || 0}x</div></div>
     </div>
-    <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Minhas diferenças de caixa</div>
-    {!resumo.erpVinculado && <div style={{ fontSize: 12, color: '#b45309', background: '#fff7ed', borderRadius: 8, padding: 10, marginBottom: 8 }}>Seu usuário ainda não está vinculado ao caixa do sistema — por isso só os pontos aparecem. Fale com a Tesouraria.</div>}
-    {d.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Nenhuma diferença nos últimos 90 dias. 👏</div>
-      : <div style={{ display: 'grid', gap: 6 }}>{d.map((x, i) => (
-        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
-          <span style={{ fontSize: 16 }}>{x.tipo === 'falta' ? '🔻' : '🔺'}</span>
-          <div style={{ flex: 1 }}><div style={{ fontWeight: 700, fontSize: 13, color: x.tipo === 'falta' ? '#c0392b' : '#15803d' }}>{x.tipo === 'falta' ? 'Falta' : 'Sobra'} {brl(Math.abs(x.valor))}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div></div>
-          {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
-        </div>))}</div>}
+    {/* filtros: data + loja (múltipla) */}
+    <div style={{ background: '#f8fafc', borderRadius: 10, padding: 10, marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>De<br /><input type="date" value={de} onChange={e => setDe(e.target.value)} style={{ ...inp, width: 150, padding: '8px 10px', fontSize: 13.5 }} /></label>
+        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Até<br /><input type="date" value={ate} onChange={e => setAte(e.target.value)} style={{ ...inp, width: 150, padding: '8px 10px', fontSize: 13.5 }} /></label>
+        <button onClick={carregar} style={{ background: MARCA, color: '#fff', border: 'none', borderRadius: 10, padding: '9px 14px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>Aplicar</button>
+      </div>
+      {lojas.length > 1 && <div style={{ marginTop: 10 }}>
+        <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, marginBottom: 5 }}>Lojas (escolha uma ou mais — vazio = todas)</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{lojas.map(l => <span key={l.id} onClick={() => toggleLoja(l.id)} style={chip(lojasSel.includes(l.id))}>{l.nome}</span>)}</div>
+      </div>}
+    </div>
+    <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Minhas diferenças de caixa (todas as lojas)</div>
+    {!r.erpVinculado && <div style={{ fontSize: 12, color: '#b45309', background: '#fff7ed', borderRadius: 8, padding: 10, marginBottom: 8 }}>Seu usuário ainda não está vinculado ao caixa do sistema — por isso só os pontos aparecem. Fale com a Tesouraria.</div>}
+    {d.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Nenhuma diferença no período. 👏</div>
+      : <div style={{ display: 'grid', gap: 6 }}>{d.map((x, i) => {
+        const pt = pts[x.data];
+        return <div key={i} style={{ background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 16 }}>{x.tipo === 'falta' ? '🔻' : '🔺'}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 700, fontSize: 13, color: x.tipo === 'falta' ? '#c0392b' : '#15803d' }}>{x.tipo === 'falta' ? 'Falta' : 'Sobra'} {brl(Math.abs(x.valor))}
+                {x.valorApurado != null && <span style={{ fontSize: 11, fontWeight: 700, color: x.valorApurado === 0 ? '#15803d' : '#334', marginLeft: 8 }}>· apuração {brl(x.valorApurado)}{x.valorApurado === 0 ? ' ✓' : ''}</span>}
+              </div>
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div>
+            </div>
+            {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
+            <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐ pts do dia</button>
+          </div>
+          {pt?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb', fontSize: 12 }}>
+            {pt.loading ? <span style={{ color: '#94a3b8' }}>calculando…</span> : pt.erro ? <span style={{ color: '#c0392b' }}>indisponível</span> : <>
+              <b style={{ color: '#7A4FB0' }}>{pt.total ?? 0} pts</b> no Caixa Destaque neste dia
+              {pt.criterios?.length > 0 && <div style={{ marginTop: 4 }}>{pt.criterios.map(c => <div key={c.chave} style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: '#64748b' }}>{c.label}</span><span style={{ fontWeight: 700, color: c.pontos < 0 ? '#c0392b' : '#15803d' }}>{c.pontos > 0 ? '+' : ''}{c.pontos}</span></div>)}</div>}
+            </>}
+          </div>}
+        </div>;
+      })}</div>}
   </Topo>;
 }
 
