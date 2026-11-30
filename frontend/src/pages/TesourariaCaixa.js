@@ -316,12 +316,10 @@ export default function TesourariaCaixa({ embed } = {}) {
         <div style={s.card}>
           <div style={{ fontWeight: 700, marginBottom: 8 }}>💰 Orçamento da loja <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 12 }}>— mês atual</span></div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <div style={ind.box}><div style={ind.lab}>Verba (crédito escritório)</div><div style={{ ...ind.val, color: '#0f172a' }}>{brl(orc.total.verba)}</div></div>
-            <div style={ind.box}><div style={ind.lab}>Gasto (gerente)</div><div style={{ ...ind.val, color: '#b45309' }}>{brl(orc.total.gasto)}</div></div>
-            <div style={ind.box}><div style={ind.lab}>Saldo</div><div style={{ ...ind.val, color: (orc.total.saldo >= 0 ? '#15803d' : '#b91c1c') }}>{brl(orc.total.saldo)}</div></div>
-            <div style={ind.box}><div style={ind.lab}>% consumido</div><div style={{ ...ind.val, color: '#334' }}>{orc.total.verba > 0 ? Math.round((orc.total.gasto / orc.total.verba) * 100) + '%' : '—'}</div></div>
+            <div style={ind.box}><div style={ind.lab}>Verba (saldo no ERP)</div><div style={{ ...ind.val, color: (orc.total.saldo >= 0 ? '#15803d' : '#b91c1c') }}>{brl(orc.total.saldo)}</div></div>
+            <div style={ind.box}><div style={ind.lab}>Gasto no mês (gerente)</div><div style={{ ...ind.val, color: '#b45309' }}>{brl(orc.total.gasto)}</div></div>
           </div>
-          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Verba × gasto do Alpha 7 (não tem a ver com o caixa do dia). O escritório confere o fiscal e cruza com o Alpha 7 na aba <b>Orçamento loja</b>.</div>
+          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Verba = saldo informado no ERP da conta "Orçamento" da loja (não tem a ver com o caixa do dia). O escritório confere o fiscal e cruza com o Alpha 7 na aba <b>Orçamento loja</b>.</div>
         </div>
       )}
       {/* Despesas que o gerente lançou na conta Orçamento do Alpha 7 NESTE dia → anexar a comprovação de cada uma. */}

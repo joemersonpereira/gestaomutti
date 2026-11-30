@@ -30,6 +30,15 @@ function ehGerente(c) {
   const fn = String(c.funcao_nome || '').toLowerCase();
   return /geren|supervis|coorden|diretor|l[ií]der/.test(fn);
 }
+// Allowlist configurável (tesouraria_config 'portal_gerente_cpfs' = CSV de CPFs): tratados como gerente
+// no portal da loja base deles (ex.: Weleson, Tesouraria, p/ ver o Orçamento da loja). Joe 2026-11-30.
+function gerentePorConfig(cpf) {
+  try {
+    const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_gerente_cpfs'").get(EMP);
+    if (!r) return false;
+    return String(r.valor || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean).includes(soDig(cpf));
+  } catch (e) { return false; }
+}
 
 // ── ACESSO: entra por CPF. Acha o colaborador ativo, define o papel e emite um token de sessão. ──
 router.post('/acesso', async (req, res) => {
@@ -39,7 +48,7 @@ router.post('/acesso', async (req, res) => {
       FROM colaboradores c LEFT JOIN lojas l ON l.id=c.loja_id LEFT JOIN funcoes f ON f.id=c.funcao_id
       WHERE c.empresa_id=? AND replace(replace(replace(COALESCE(c.cpf,''),'.',''),'-',''),' ','')=? AND COALESCE(c.ativo,1)=1`).get(EMP, cpf);
   if (!colab) return res.status(403).json({ erro: 'CPF não encontrado entre os colaboradores ativos. Procure o RH.' });
-  const papel = ehGerente(colab) ? 'gerente' : 'caixa';
+  const papel = (ehGerente(colab) || gerentePorConfig(cpf)) ? 'gerente' : 'caixa';
   // usuario(s) do ERP com esse CPF → p/ filtrar as diferenças de caixa do operador
   let erpUids = [];
   if (habilitado()) {

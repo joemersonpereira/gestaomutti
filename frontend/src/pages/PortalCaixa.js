@@ -141,10 +141,8 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     {orc && orc.erp && <div style={{ ...card }}><div style={{ padding: 16 }}>
       <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>💰 Orçamento da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>· mês atual</span></div>
       {orc.resumo ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8 }}>
-        <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Verba (escritório)</div><div style={{ fontSize: 16, fontWeight: 800 }}>{brl(orc.resumo.verba)}</div></div>
-        <div style={{ background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Gasto</div><div style={{ fontSize: 16, fontWeight: 800, color: '#b45309' }}>{brl(orc.resumo.gasto)}</div></div>
-        <div style={{ background: orc.resumo.saldo < 0 ? '#fef2f2' : '#ecfdf5', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Saldo</div><div style={{ fontSize: 16, fontWeight: 800, color: orc.resumo.saldo < 0 ? '#c0392b' : '#15803d' }}>{brl(orc.resumo.saldo)}</div></div>
-        <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>% consumido</div><div style={{ fontSize: 16, fontWeight: 800, color: (orc.resumo.consumido || 0) >= 100 ? '#c0392b' : '#334' }}>{orc.resumo.consumido != null ? orc.resumo.consumido + '%' : '—'}</div></div>
+        <div style={{ background: orc.resumo.saldo < 0 ? '#fef2f2' : '#ecfdf5', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Verba (saldo no ERP)</div><div style={{ fontSize: 16, fontWeight: 800, color: orc.resumo.saldo < 0 ? '#c0392b' : '#15803d' }}>{brl(orc.resumo.saldo)}</div></div>
+        <div style={{ background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Gasto do mês</div><div style={{ fontSize: 16, fontWeight: 800, color: '#b45309' }}>{brl(orc.resumo.gasto)}</div></div>
       </div> : <div style={{ fontSize: 12, color: '#94a3b8' }}>Esta loja não tem conta de orçamento no Alpha 7.</div>}
       {orc.despesas && orc.despesas.length > 0 && <div style={{ marginTop: 12 }}>
         <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Despesas lançadas no Alpha 7 em {dataBr(data)} — comprove cada uma</div>
@@ -155,7 +153,7 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
               : <label style={{ ...bdark, padding: '6px 10px', fontSize: 12 }}>📷 comprovar<input type="file" accept="image/*,application/pdf" capture="environment" onChange={e => comprovarOrc(d, e.target.files && e.target.files[0])} style={{ display: 'none' }} /></label>}
           </div>))}</div>
       </div>}
-      <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Verba × gasto da conta "Orçamento" no Alpha 7 (não é o caixa do dia). O saldo aparece sempre, mesmo sem gasto.</div>
+      <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Verba = saldo informado no ERP da conta "Orçamento" da loja (não é o caixa do dia). Aparece sempre, mesmo sem gasto no mês.</div>
     </div></div>}
 
     <div style={{ ...card }}>
