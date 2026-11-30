@@ -47,6 +47,20 @@ function setConfig(empresaId, { limiar, pontosTopOperador, pontosDescontoQuebra,
   return getConfig(empresaId);
 }
 
+// MOTIVOS da diferença (cadastráveis) — aparecem ao perdoar/pagar p/ a gestão escolher o porquê.
+// Joe 2026-11-30. Guardados em tesouraria_config 'motivos_diferenca' (JSON). Default se não cadastrado.
+const MOTIVOS_PADRAO = ['Erro de sangria', 'Esquecimento de sangria', 'Troco errado', 'Mexeram no caixa', 'Diferença de fechamento', 'Sem causa identificada'];
+function getMotivos(empresaId) {
+  try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='motivos_diferenca'").get(empresaId); if (r) { const a = JSON.parse(r.valor); if (Array.isArray(a) && a.length) return a.map(String); } } catch (e) { /* default */ }
+  return MOTIVOS_PADRAO.slice();
+}
+function setMotivos(empresaId, motivos) {
+  const arr = (Array.isArray(motivos) ? motivos : []).map(m => String(m).trim()).filter(Boolean).slice(0, 40);
+  db.prepare(`INSERT INTO tesouraria_config (empresa_id,chave,valor) VALUES (?, 'motivos_diferenca', ?)
+    ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, JSON.stringify(arr));
+  return getMotivos(empresaId);
+}
+
 // Liga a cobrança da quebra ao LEDGER DE PONTOS (gamificação): "só pontuar" desconta pontos do operador.
 // Idempotente por ref = quebra-pontos:<quebraId>. Se sair de 'pontuado', remove o desconto.
 async function aplicarPontosQuebra(empresaId, quebra, status, usuarioId) {
@@ -583,4 +597,4 @@ function setSaldoBanco(empresaId, { conta_id, conta_nome, loja_erp, data_concili
   return { ok: true };
 }
 
-module.exports = { getConfig, setConfig, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };
+module.exports = { getConfig, setConfig, getMotivos, setMotivos, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };

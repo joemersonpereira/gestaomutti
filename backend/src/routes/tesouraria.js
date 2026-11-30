@@ -49,6 +49,11 @@ router.get('/lojas', (req, res) => res.json({ lojas: lojasDoUsuario(req) }));
 
 router.get('/config', soGestao, (req, res) => res.json(t.getConfig(req.usuario.empresa_id)));
 router.post('/config', soDiretoriaMeta, (req, res) => res.json(t.setConfig(req.usuario.empresa_id, { limiar: req.body.limiar, pontosTopOperador: req.body.pontosTopOperador, pontosDescontoQuebra: req.body.pontosDescontoQuebra, pontosCaixaZerado: req.body.pontosCaixaZerado, escalaNotaCaixa: req.body.escalaNotaCaixa })));
+// Motivos cadastráveis da diferença (aparecem ao perdoar/pagar).
+router.get('/motivos', soGestao, (req, res) => res.json({ motivos: t.getMotivos(req.usuario.empresa_id) }));
+router.put('/motivos', soGestao, (req, res) => { try { res.json({ motivos: t.setMotivos(req.usuario.empresa_id, req.body.motivos) }); } catch (e) { res.status(400).json({ erro: e.message }); } });
+// Pontos do Caixa Destaque de um operador NUM dia (p/ mostrar na aba Diferenças + ajuste manual).
+router.get('/pontos/dia', soGestao, async (req, res) => { try { res.json(await cpontos.pontosDoDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data, lojaId: req.query.loja || null })); } catch (e) { res.status(502).json({ erro: e.message }); } });
 
 // ── Caixa Destaque por PONTOS — critérios CONFIGURÁVEIS (Joe 2026-11-11). tipo auto=sai do ERP/ponto; manual=lançamento avulso. ──
 const _pontosMin = (emp) => { try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='pontos_minimo_premiacao'").get(emp); return r ? (Number(r.valor) || 0) : 30; } catch (e) { return 30; } };

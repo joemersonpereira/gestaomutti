@@ -350,4 +350,14 @@ async function rankingComCache(emp, { ano, tri, lojaId, forcar, ini, fim } = {})
   return { ...r, cache: { salvo: false, atualizado_em: row ? row.atualizado_em : null } };
 }
 
-module.exports = { rankingPontos, rankingComCache, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };
+// Pontos do Caixa Destaque de UM operador NUM dia (mesma engine do ranking, janela = o dia). Joe 2026-11-30.
+// Usado na aba Diferenças p/ mostrar quantos pontos a pessoa fez naquele dia (e permitir ajuste manual).
+async function pontosDoDia(emp, { operador, data, lojaId } = {}) {
+  if (!operador || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || ''))) return { ok: false, erro: 'Informe operador e data.' };
+  const r = await rankingPontos(emp, { ini: String(data), fim: String(data), lojaId: lojaId || null });
+  const alvo = String(operador).trim().toLowerCase();
+  const o = (r.ranking || []).find(x => (x.operador || '').trim().toLowerCase() === alvo);
+  return { ok: true, data, operador, total: o ? o.total : 0, criterios: o ? o.criterios : [], encontrado: !!o };
+}
+
+module.exports = { rankingPontos, rankingComCache, pontosDoDia, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };
