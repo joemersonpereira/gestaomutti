@@ -215,6 +215,10 @@ function CaixaDestaquePontos({ API }) {
   const agora = new Date();
   const [ano, setAno] = useState(agora.getFullYear());
   const [tri, setTri] = useState(Math.floor(agora.getMonth() / 3) + 1);
+  // modo 'ciclo' (período do ciclo) OU 'livre' (intervalo de/até escolhido). Joe 2026-11-30.
+  const [modo, setModo] = useState('ciclo');
+  const [pIni, setPIni] = useState(new Date(agora.getFullYear(), agora.getMonth(), 1).toISOString().slice(0, 10));
+  const [pFim, setPFim] = useState(agora.toISOString().slice(0, 10));
   const [d, setD] = useState(null);
   const [regras, setRegras] = useState([]);
   const [lanc, setLanc] = useState([]);
@@ -229,9 +233,10 @@ function CaixaDestaquePontos({ API }) {
   const [msg, setMsg] = useState('');
   const carregar = useCallback((forcar) => {
     setCarreg(true);
-    API.get(`/tesouraria/pontos/ranking?ano=${ano}&tri=${tri}` + (loja ? `&loja=${loja}` : '') + (forcar ? '&forcar=1' : '')).then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false));
+    const livre = modo === 'livre' && pIni && pFim;
+    API.get(`/tesouraria/pontos/ranking?ano=${ano}&tri=${tri}` + (loja ? `&loja=${loja}` : '') + (livre ? `&ini=${pIni}&fim=${pFim}` : '') + (forcar ? '&forcar=1' : '')).then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false));
     API.get(`/tesouraria/pontos/lancamentos?ano=${ano}&tri=${tri}`).then(r => setLanc(r.data.lancamentos || [])).catch(() => setLanc([]));
-  }, [API, ano, tri, loja]);
+  }, [API, ano, tri, loja, modo, pIni, pFim]);
   useEffect(() => { carregar(); }, [carregar]);
   const atualizar = () => carregar(true);
   const carregarCiclo = useCallback(() => API.get('/tesouraria/pontos/ciclo').then(r => { setCiclo(r.data); if (r.data.atual) { setAno(r.data.atual.ano); setTri(r.data.atual.periodo); } }).catch(() => {}), [API]);
@@ -255,7 +260,12 @@ function CaixaDestaquePontos({ API }) {
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 12, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, padding: 12 }}>
         <label style={cd.lab}>Ano<input type="number" value={ano} onChange={e => setAno(e.target.value)} style={{ ...cd.inp, width: 90 }} /></label>
-        <label style={cd.lab}>Período<select value={tri} onChange={e => setTri(Number(e.target.value))} style={cd.inp}>{Array.from({ length: ciclo.periodos || 4 }, (_, i) => i + 1).map(q => <option key={q} value={q}>{q}º{ciclo.meses === 3 ? ' tri' : ciclo.meses === 1 ? ' mês' : ciclo.meses === 6 ? ' sem' : ciclo.meses === 12 ? ' (ano)' : ''}</option>)}</select></label>
+        <label style={cd.lab}>Período<select value={modo === 'livre' ? 'livre' : String(tri)} onChange={e => { const v = e.target.value; if (v === 'livre') setModo('livre'); else { setModo('ciclo'); setTri(Number(v)); } }} style={cd.inp}>
+          {Array.from({ length: ciclo.periodos || 4 }, (_, i) => i + 1).map(q => <option key={q} value={q}>{q}º{ciclo.meses === 3 ? ' tri' : ciclo.meses === 1 ? ' mês' : ciclo.meses === 6 ? ' sem' : ciclo.meses === 12 ? ' (ano)' : ''}</option>)}
+          <option value="livre">Personalizado (De/Até)</option>
+        </select></label>
+        {modo === 'livre' && <><label style={cd.lab}>De<input type="date" value={pIni} onChange={e => setPIni(e.target.value)} style={cd.inp} /></label>
+        <label style={cd.lab}>Até<input type="date" value={pFim} onChange={e => setPFim(e.target.value)} style={cd.inp} /></label></>}
         <label style={cd.lab}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={cd.inp}><option value="">Todas</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
         <label style={cd.lab}>🔍 Buscar nome<input value={busca} onChange={e => setBusca(e.target.value)} style={{ ...cd.inp, minWidth: 180 }} placeholder="operador" /></label>
         {d?.ciclo && <span style={{ fontSize: 12, color: '#64748b' }}>Apuração <b>{d.ciclo.label}</b> · ganha com ≥ <b>{d.minimo}</b> pts</span>}

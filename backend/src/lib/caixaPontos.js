@@ -105,11 +105,16 @@ function faixaDiferenca(valorAbs) {
   return 'dif_acima100';
 }
 
-async function rankingPontos(emp, { ano, tri, lojaId } = {}) {
+async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg } = {}) {
   const atual = periodoAtual(emp);
   ano = Number(ano) || atual.ano;
   tri = Number(tri) || atual.periodo;             // "tri" agora = índice do período do ciclo configurado
-  const { ini, fim, meses, diaCorte, periodos } = periodoRange(emp, ano, tri);
+  const pr = periodoRange(emp, ano, tri);
+  // Data LIVRE (de/até): quando ini/fim vêm válidos, usa o intervalo escolhido no lugar do período do ciclo.
+  const usaRange = /^\d{4}-\d{2}-\d{2}$/.test(String(iniArg || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(fimArg || ''));
+  const ini = usaRange ? String(iniArg) : pr.ini;
+  const fim = usaRange ? String(fimArg) : pr.fim;
+  const { meses, diaCorte, periodos } = pr;
   const reg = regrasMapa(emp);
   const min = minimo(emp);
   const pts = ch => (reg[ch] && reg[ch].ativo !== 0 ? Number(reg[ch].pontos) || 0 : 0);
@@ -259,7 +264,9 @@ async function rankingPontos(emp, { ano, tri, lojaId } = {}) {
     criterios: Object.values(o.criterios).sort((a, b) => a.pontos - b.pontos),
   })).sort((a, b) => (b.desclassificado ? -1 : 1) - (a.desclassificado ? -1 : 1) || b.total - a.total);
 
-  return { ok: true, ano, tri, periodo: { ini, fim }, ciclo: { meses, diaCorte, periodos, label: periodoLabel(emp, ano, tri) }, minimo: min, ranking };
+  const brD = sdt => sdt.slice(8, 10) + '/' + sdt.slice(5, 7);
+  const label = usaRange ? `${brD(ini)} a ${brD(fim)}/${fim.slice(0, 4)} (personalizado)` : periodoLabel(emp, ano, tri);
+  return { ok: true, ano, tri, personalizado: usaRange, periodo: { ini, fim }, ciclo: { meses, diaCorte, periodos, label }, minimo: min, ranking };
 }
 
 // Planilha de ponto do mês (Tangerino): entrada/saída por colaborador por dia + atraso vs horário padrão.
@@ -321,7 +328,11 @@ function rankingSnapshot(emp, ano, periodo, lojaId) {
   if (!row || !row.payload) return null;
   try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em }; } catch (e) { return null; }
 }
-async function rankingComCache(emp, { ano, tri, lojaId, forcar } = {}) {
+async function rankingComCache(emp, { ano, tri, lojaId, forcar, ini, fim } = {}) {
+  // Data livre (de/até) não entra no cache de ciclo (senão sobrescreveria o snapshot do período): calcula direto.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(ini || '')) && /^\d{4}-\d{2}-\d{2}$/.test(String(fim || ''))) {
+    return rankingPontos(emp, { ano, tri, lojaId: lojaId || null, ini, fim });
+  }
   const atual = periodoAtual(emp);
   ano = Number(ano) || atual.ano;
   tri = Number(tri) || atual.periodo;

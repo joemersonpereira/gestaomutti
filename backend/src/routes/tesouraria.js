@@ -79,7 +79,7 @@ router.get('/colaboradores-nomes', soGestao, (req, res) => {
 
 // Ranking de pontos (Caixa Destaque) — trimestral, com o critério de cada ponto.
 router.get('/pontos/ranking', soGestao, async (req, res) => {
-  try { res.json(await cpontos.rankingComCache(req.usuario.empresa_id, { ano: req.query.ano, tri: req.query.tri, lojaId: req.query.loja || null, forcar: req.query.forcar === '1' })); }
+  try { res.json(await cpontos.rankingComCache(req.usuario.empresa_id, { ano: req.query.ano, tri: req.query.tri, lojaId: req.query.loja || null, forcar: req.query.forcar === '1', ini: req.query.ini, fim: req.query.fim })); }
   catch (e) { res.status(502).json({ erro: e.message }); }
 });
 router.get('/pontos/lancamentos', soGestao, (req, res) => res.json(cpontos.listarLancamentos(req.usuario.empresa_id, { ano: req.query.ano, tri: req.query.tri })));
