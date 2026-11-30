@@ -4,6 +4,8 @@ const express = require('express');
 const router = express.Router();
 const { auth, exigePerfil } = require('../middleware/auth');
 const esc = require('../lib/escalaTrabalho');
+const gen = require('../lib/escalaGerador');
+const al = require('../lib/escalaAlertas');
 
 router.use(auth);
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'RH', 'Supervisor', 'Gerente', 'Subgerente'];
@@ -36,5 +38,23 @@ router.delete('/feriados/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () 
 // regras (parâmetros editáveis)
 router.get('/regras', (req, res) => ok(res, () => ({ regras: esc.getRegra(emp(req)) })));
 router.put('/regras', exigePerfil(...GESTAO), (req, res) => ok(res, () => ({ regras: esc.salvarRegra(emp(req), req.body) })));
+
+// ── grade: gerar / ler / alertas / ajuste manual / previsão de férias ─────────────────────
+const CAM = (req, k) => req.query[k] || (req.body && req.body[k]);
+const alvo = req => ({ cidade: CAM(req, 'cidade'), ano: Number(CAM(req, 'ano')), mes: Number(CAM(req, 'mes')) });
+
+router.post('/gerar', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const a = alvo(req); if (!a.cidade || !a.ano || !a.mes) throw new Error('cidade, ano e mês são obrigatórios');
+  return gen.gerar(emp(req), a.cidade, a.ano, a.mes, { iteracoes: Number(req.body.iteracoes) || undefined, manterManuais: req.body.manterManuais !== false });
+}));
+router.get('/grade', (req, res) => ok(res, () => {
+  const a = alvo(req); const g = gen.carregarGrade(emp(req), a.cidade, a.ano, a.mes);
+  return g ? { temGrade: true, gerado_em: g.gerado_em, ...g.payload } : { temGrade: false };
+}));
+router.get('/alertas', (req, res) => ok(res, () => { const a = alvo(req); return al.alertas(emp(req), a.cidade, a.ano, a.mes); }));
+router.put('/grade/ajuste', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const a = alvo(req); return gen.ajusteManual(emp(req), a.cidade, a.ano, a.mes, req.body);
+}));
+router.get('/previsao-ferias', (req, res) => ok(res, () => al.previsaoFerias(emp(req), req.query.cidade, Number(req.query.ano))));
 
 module.exports = router;
