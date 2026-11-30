@@ -30,6 +30,7 @@ app.use('/api/colaboradores', require('./routes/colaboradores'));
 app.use('/api/folgas', require('./routes/folgas'));
 app.use('/api/assinaturas', require('./routes/assinaturas'));
 app.use('/api/escala', require('./routes/escala'));
+app.use('/api/escala-trabalho', require('./routes/escalaTrabalho'));
 app.use('/api/ocorrencias', require('./routes/ocorrencias'));
 app.use('/api/operacional', require('./routes/operacional'));
 app.use('/api/pilares', require('./routes/pilares'));
