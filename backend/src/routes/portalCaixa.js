@@ -18,7 +18,7 @@ const tes = require('../lib/tesourariaErp');
 const cpontos = require('../lib/caixaPontos');
 const cc = require('../lib/conciliacaoCartao');
 const orcErp = require('../lib/orcamentoErp');
-const { unisEmpresa } = require('../lib/escopoCompras');
+const { unisEmpresa, lojasEmpresa } = require('../lib/escopoCompras');
 const ehContaAdm = nome => /\badm\b/i.test(String(nome || '')); // contas "ADM …" (e ESC) são do escritório
 const EMP = 'empresa-mutti-001';
 const soDig = s => String(s || '').replace(/\D/g, '');
@@ -43,14 +43,33 @@ function gerentePorConfig(cpf) {
 // Mapa CPF->loja_id dos RESPONSÁVEIS de loja (tesouraria_config 'portal_responsaveis' = JSON). O
 // responsável acessa o portal detalhado (papel gerente) SEMPRE escopado na loja pela qual responde —
 // esse vínculo SOBREPÕE o loja_id do cadastro (há responsável cadastrado no escritório/outra loja).
-function responsavelLoja(cpf) {
+// Lojas que um RESPONSÁVEL pode ver (config portal_responsaveis). Valor por CPF pode ser:
+//   string (seed 419) | { loja, nome } (1 loja) | { lojas:[ids]|['*'], nome } (várias/todas).
+// '*' = todas as lojas da empresa. fallbackLoja = loja do cadastro (gerente por função/allowlist).
+function lojasResponsavel(cpf, fallbackLoja) {
+  let ids = [];
   try {
     const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_responsaveis'").get(EMP);
-    if (!r || !r.valor) return null;
-    const mapa = JSON.parse(r.valor) || {};
-    const v = mapa[soDig(cpf)];                 // valor pode ser string (seed) ou { loja, nome } (cadastro)
-    return v == null ? null : (typeof v === 'string' ? v : (v.loja || null));
-  } catch (e) { return null; }
+    if (r && r.valor) {
+      const v = (JSON.parse(r.valor) || {})[soDig(cpf)];
+      if (v) ids = typeof v === 'string' ? [v] : (Array.isArray(v.lojas) ? v.lojas : (v.loja ? [v.loja] : []));
+    }
+  } catch (e) { /* */ }
+  const todas = lojasEmpresa(EMP);
+  if (ids.includes('*') || ids.includes('todas')) ids = todas.map(l => l.id);
+  if (!ids.length && fallbackLoja) ids = [fallbackLoja];
+  const nome = {}; todas.forEach(l => { nome[l.id] = l.nome; });
+  return [...new Set(ids)].filter(id => nome[id]).map(id => ({ id, nome: nome[id] }));
+}
+// 1ª loja do mapa (p/ papel e loja_id default da sessão). null se o CPF não for responsável no mapa.
+function responsavelLoja(cpf) { const l = lojasResponsavel(cpf, null); return l.length ? l[0].id : null; }
+// lojas que ESTE acesso (gerente/responsável) pode ver no portal, e a loja ATUAL escolhida (?loja= / body.loja).
+function gerenteLojas(req) { return lojasResponsavel(req.portal.cpf, req.portal.loja_id); }
+function gerenteLojaAtual(req) {
+  const ls = gerenteLojas(req);
+  const q = (req.query && req.query.loja) || (req.body && req.body.loja);
+  if (q && ls.some(l => l.id === q)) return q;
+  return ls[0] ? ls[0].id : (req.portal.loja_id || null);
 }
 
 // ── ACESSO: entra por CPF. Acha o colaborador ativo, define o papel e emite um token de sessão. ──
@@ -61,11 +80,12 @@ router.post('/acesso', async (req, res) => {
       FROM colaboradores c LEFT JOIN lojas l ON l.id=c.loja_id LEFT JOIN funcoes f ON f.id=c.funcao_id
       WHERE c.empresa_id=? AND replace(replace(replace(COALESCE(c.cpf,''),'.',''),'-',''),' ','')=? AND COALESCE(c.ativo,1)=1`).get(EMP, cpf);
   if (!colab) return res.status(403).json({ erro: 'CPF não encontrado entre os colaboradores ativos. Procure o RH.' });
-  const lojaResp = responsavelLoja(cpf); // loja_id pela qual responde (null se não for responsável cadastrado)
+  const lojaResp = responsavelLoja(cpf); // 1ª loja do mapa (null se o CPF não for responsável cadastrado)
   const papel = (ehGerente(colab) || gerentePorConfig(cpf) || lojaResp) ? 'gerente' : 'caixa';
-  // Responsável => trava na loja do MAPA (sobrepõe o cadastro). Senão, usa a loja do cadastro.
-  const lojaIdSessao = lojaResp || colab.loja_id || null;
-  const lojaNomeSessao = lojaResp ? ((db.prepare('SELECT nome FROM lojas WHERE id=? AND empresa_id=?').get(lojaResp, EMP) || {}).nome || colab.loja_nome) : colab.loja_nome;
+  // Lojas que o gerente/responsável pode ver: várias/todas (mapa) ou, no fallback, a loja do cadastro.
+  const lojasAcesso = papel === 'gerente' ? lojasResponsavel(cpf, colab.loja_id) : [];
+  const lojaIdSessao = (lojasAcesso[0] && lojasAcesso[0].id) || colab.loja_id || null; // loja DEFAULT (1ª)
+  const lojaNomeSessao = (lojasAcesso[0] && lojasAcesso[0].nome) || colab.loja_nome || null;
   // usuario(s) do ERP com esse CPF → p/ filtrar as diferenças de caixa do operador
   let erpUids = [];
   if (habilitado()) {
@@ -78,7 +98,7 @@ router.post('/acesso', async (req, res) => {
   const token = uuid().replace(/-/g, '');
   db.prepare(`INSERT INTO portal_caixa_sessao (token, empresa_id, colaborador_id, cpf, nome, papel, loja_id, erp_uid)
     VALUES (?,?,?,?,?,?,?,?)`).run(token, EMP, colab.id, cpf, colab.nome, papel, lojaIdSessao, erpUids.join(','));
-  res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: lojaNomeSessao || null, loja_id: lojaIdSessao || null, funcao: colab.funcao_nome || null });
+  res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: lojaNomeSessao || null, loja_id: lojaIdSessao || null, lojas: lojasAcesso, funcao: colab.funcao_nome || null });
 });
 
 // middleware: exige uma sessão de portal válida (token emitido em /acesso)
@@ -162,18 +182,20 @@ router.get('/meu-pontos-dia', exigePortal, async (req, res) => {
 router.get('/caixas', exigePortal, soGerente, async (req, res) => {
   const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
+  const lojas = gerenteLojas(req);          // lojas que este responsável pode ver (1, várias ou todas)
+  const lojaAtual = gerenteLojaAtual(req);  // a escolhida (?loja=) ou a 1ª
   let sessoes = [], resumo = null, pessoal = [];
-  // SEMPRE escopado na loja do gerente/responsável. Sem loja_id NÃO cai para "todas as lojas"
-  // (unisEmpresa('') devolveria tudo) — melhor mostrar vazio + aviso do que vazar diferenças de outra loja.
-  if (habilitado() && s.loja_id) {
-    try { const c = await tes.conferenciaCaixa(EMP, { data, lojaId: s.loja_id }); if (c.ok) { sessoes = c.sessoes || []; resumo = c.resumo; } }
+  // SEMPRE escopado na loja ATUAL. Sem loja NÃO cai para "todas" (unisEmpresa('') devolveria tudo) —
+  // melhor mostrar vazio + aviso do que vazar diferenças de outra loja.
+  if (habilitado() && lojaAtual) {
+    try { const c = await tes.conferenciaCaixa(EMP, { data, lojaId: lojaAtual }); if (c.ok) { sessoes = c.sessoes || []; resumo = c.resumo; } }
     catch (e) { /* ERP fora do ar */ }
     // PESSOAL DO DIA: cada operador que operou caixa no dia, com a diferença (quebra de CASH) e os pontos
-    // do Caixa Destaque do próprio dia — a mesma apuração da gestão, escopada na loja do gerente.
+    // do Caixa Destaque do próprio dia — a mesma apuração da gestão, escopada na loja atual.
     try {
       const [q, rk] = await Promise.all([
-        tes.quebras(EMP, { ini: data, fim: data, lojaId: s.loja_id }).catch(() => ({ quebras: [] })),
-        cpontos.rankingPontos(EMP, { ini: data, fim: data, lojaId: s.loja_id }).catch(() => ({ ranking: [] })),
+        tes.quebras(EMP, { ini: data, fim: data, lojaId: lojaAtual }).catch(() => ({ quebras: [] })),
+        cpontos.rankingPontos(EMP, { ini: data, fim: data, lojaId: lojaAtual }).catch(() => ({ ranking: [] })),
       ]);
       const norm = x => String(x || '').trim().toLowerCase();
       const difByOp = new Map(); // só diferença de CASH (ignora correção de cartão)
@@ -190,8 +212,9 @@ router.get('/caixas', exigePortal, soGerente, async (req, res) => {
         .sort((a, b) => b.pontos - a.pontos || a.operador.localeCompare(b.operador));
     } catch (e) { /* ERP fora: segue sem o pessoal */ }
   }
-  const anx = anexosDoDia(s.loja_id, data);
-  res.json({ ok: true, data, loja_id: s.loja_id, semLoja: !s.loja_id, sessoes, resumo, pessoal, anexos: anx });
+  const anx = anexosDoDia(lojaAtual, data);
+  const lojaNome = (lojas.find(l => l.id === lojaAtual) || {}).nome || null;
+  res.json({ ok: true, data, loja_id: lojaAtual, loja_nome: lojaNome, lojas, semLoja: !lojaAtual, sessoes, resumo, pessoal, anexos: anx });
 });
 
 function anexosDoDia(lojaId, data) {
@@ -203,35 +226,35 @@ function anexosDoDia(lojaId, data) {
 // ── GERENTE: indicadores do dia da loja (cancelamentos, estornos, erros de cartão, atendimento top) ──
 // Mesmos dados da tela de gestão (/tesouraria/loja-painel), escopados na loja do gerente.
 router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
-  const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
-  if (!habilitado() || !s.loja_id) return res.json({ data, loja_id: s.loja_id, erp: false, semLoja: !s.loja_id }); // sem loja = sem indicadores (nunca todas)
+  const lojaAtual = gerenteLojaAtual(req);
+  if (!habilitado() || !lojaAtual) return res.json({ data, loja_id: lojaAtual, erp: false, semLoja: !lojaAtual }); // sem loja = sem indicadores (nunca todas)
   try {
     const nada = () => null;
     const [ind, canc, corr, cup] = await Promise.all([
-      Promise.resolve().then(() => tes.indicadoresSetor(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
-      Promise.resolve().then(() => tes.cancelamentos(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
-      Promise.resolve().then(() => cc.correcoes(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
-      Promise.resolve().then(() => tes.cuponsPorOperador(EMP, { ini: data, fim: data, lojaId: s.loja_id })).catch(nada),
+      Promise.resolve().then(() => tes.indicadoresSetor(EMP, { ini: data, fim: data, lojaId: lojaAtual })).catch(nada),
+      Promise.resolve().then(() => tes.cancelamentos(EMP, { ini: data, fim: data, lojaId: lojaAtual })).catch(nada),
+      Promise.resolve().then(() => cc.correcoes(EMP, { ini: data, fim: data, lojaId: lojaAtual })).catch(nada),
+      Promise.resolve().then(() => tes.cuponsPorOperador(EMP, { ini: data, fim: data, lojaId: lojaAtual })).catch(nada),
     ]);
     const top = (cup && cup.operadores && cup.operadores[0]) || null;
     res.json({
-      data, loja_id: s.loja_id,
+      data, loja_id: lojaAtual,
       cancelamentos: { qtd: (ind && ind.cancelamentos && ind.cancelamentos.qtd) || (canc && canc.resumo && canc.resumo.total) || 0, taxa: (ind && ind.cancelamentos && ind.cancelamentos.taxa) != null ? ind.cancelamentos.taxa : null, fora: (canc && canc.resumo && canc.resumo.fora) || 0, valorFora: (canc && canc.resumo && canc.resumo.valorFora) || 0 },
       estornos: { qtd: (ind && ind.estornos && ind.estornos.qtd) || 0, taxa: (ind && ind.estornos && ind.estornos.taxa) != null ? ind.estornos.taxa : null },
       cartaoErros: { qtd: (corr && corr.total) || 0, trocaDeForma: (corr && corr.trocaDeForma) || 0 },
       atendimento: top ? { operador: top.operador, cupons: top.cupons, valor: top.valor } : null,
     });
-  } catch (e) { res.json({ data, loja_id: s.loja_id, erro: 'Indicadores indisponíveis.' }); }
+  } catch (e) { res.json({ data, loja_id: lojaAtual, erro: 'Indicadores indisponíveis.' }); }
 });
 
 // ── GERENTE: Orçamento da loja (verba × gasto × saldo do mês, SEMPRE visível) + despesas do Alpha 7
 // lançadas na conta "Orçamento - <loja>" pra comprovar. Exclui contas "ADM …" (essas são do escritório).
 router.get('/orcamento', exigePortal, soGerente, async (req, res) => {
-  const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
-  const unis = s.loja_id ? unisEmpresa(EMP, s.loja_id) : []; // sem loja_id NÃO busca todas as lojas
-  if (!habilitado() || !s.loja_id || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [], semLoja: !s.loja_id });
+  const lojaAtual = gerenteLojaAtual(req);
+  const unis = lojaAtual ? unisEmpresa(EMP, lojaAtual) : []; // sem loja NÃO busca todas as lojas
+  if (!habilitado() || !lojaAtual || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [], semLoja: !lojaAtual });
   try {
     const mesIni = data.slice(0, 8) + '01';
     const [resumoAll, despAll] = await Promise.all([
@@ -245,20 +268,21 @@ router.get('/orcamento', exigePortal, soGerente, async (req, res) => {
     const despesas = (despAll || []).filter(d => !ehContaAdm(d.conta));
     const comp = {};
     const ids = despesas.map(d => d.mov_id);
-    if (ids.length) db.prepare(`SELECT ref_orcamento FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND ref_orcamento IN (${ids.map(() => '?').join(',')})`).all(EMP, s.loja_id, ...ids).forEach(a => { comp[a.ref_orcamento] = true; });
+    if (ids.length) db.prepare(`SELECT ref_orcamento FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND ref_orcamento IN (${ids.map(() => '?').join(',')})`).all(EMP, lojaAtual, ...ids).forEach(a => { comp[a.ref_orcamento] = true; });
     res.json({ data, erp: true, resumo, despesas: despesas.map(d => ({ mov_id: d.mov_id, hora: d.hora, valor: Number(d.valor) || 0, descricao: d.descricao, plano_contas: d.plano_contas, usuario: d.usuario, comprovado: !!comp[d.mov_id] })) });
   } catch (e) { res.json({ data, erp: false, resumo: null, despesas: [], erro: 'Orçamento indisponível.' }); }
 });
 // gerente comprova uma despesa lançada na conta Orçamento do Alpha 7 (anexa foto; vincula por ref_orcamento)
 router.post('/orcamento/comprovar', exigePortal, soGerente, (req, res) => {
   const s = req.portal, b = req.body || {};
+  const lojaAtual = gerenteLojaAtual(req); // loja escolhida (body.loja), validada contra as do responsável
   if (!b.ref_orcamento) return res.status(400).json({ erro: 'Falta a despesa do orçamento.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe a foto/arquivo.' });
   if (db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND ref_orcamento=? LIMIT 1`).get(EMP, String(b.ref_orcamento))) return res.status(409).json({ erro: 'Essa despesa já tem comprovação.' });
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,plano_contas,nome,tipo_mime,dados,origem,criado_por,ref_orcamento)
-    VALUES (?,?,?,?,'orcamento',?,?,?,?,?,?,?,?,?)`).run(id, EMP, s.loja_id || '', data,
+    VALUES (?,?,?,?,'orcamento',?,?,?,?,?,?,?,?,?)`).run(id, EMP, lojaAtual || '', data,
     b.descricao || 'Despesa do orçamento', b.valor != null && b.valor !== '' ? Number(b.valor) : null, b.plano_contas || null,
     b.nome || 'comprovacao.jpg', b.tipo_mime || null, String(b.dados).slice(0, 8000000), 'portal', 'portal:' + s.nome, String(b.ref_orcamento));
   res.status(201).json({ ok: true, id });
@@ -267,26 +291,34 @@ router.post('/orcamento/comprovar', exigePortal, soGerente, (req, res) => {
 // gerente anexa um depósito / despesa / recarga da loja dele (mesma tabela do fechamento da gestão)
 router.post('/anexo', exigePortal, soGerente, (req, res) => {
   const s = req.portal; const b = req.body || {};
+  const lojaAtual = gerenteLojaAtual(req); // loja escolhida (body.loja), validada contra as do responsável
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
   if (!['deposito', 'despesa', 'recarga'].includes(b.tipo)) return res.status(400).json({ erro: 'Tipo inválido.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe o arquivo/foto.' });
   const ROT = { deposito: 'depósito', despesa: 'despesa', recarga: 'recarga' };
   if (b.tipo !== 'despesa') { // despesa pode ter várias no dia; depósito/recarga só uma
-    const ja = db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND data=? AND tipo=? LIMIT 1`).get(EMP, s.loja_id || '', data, b.tipo);
+    const ja = db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND data=? AND tipo=? LIMIT 1`).get(EMP, lojaAtual || '', data, b.tipo);
     if (ja) return res.status(409).json({ erro: `Já existe ${ROT[b.tipo]} anexado para esta loja em ${data.split('-').reverse().join('/')}. Exclua o anterior para anexar outro.` });
   }
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,nome,tipo_mime,dados,origem,criado_por)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, EMP, s.loja_id || '', data, b.tipo, b.descricao || null, b.valor != null && b.valor !== '' ? Number(b.valor) : null,
+    .run(id, EMP, lojaAtual || '', data, b.tipo, b.descricao || null, b.valor != null && b.valor !== '' ? Number(b.valor) : null,
       b.nome || (b.tipo + '.jpg'), b.tipo_mime || null, String(b.dados).slice(0, 8000000), 'portal', 'portal:' + s.nome);
   res.status(201).json({ ok: true, id });
 });
 
+// valida que o anexo é de ALGUMA loja que este responsável pode ver (não só da loja atual).
+function anexoDoEscopo(req, id) {
+  const a = db.prepare('SELECT loja_id FROM tesouraria_anexo WHERE id=? AND empresa_id=?').get(id, EMP);
+  if (!a) return null;
+  const lojas = gerenteLojas(req).map(l => l.id);
+  return lojas.includes(String(a.loja_id || '')) ? a : false;
+}
 router.delete('/anexo/:id', exigePortal, soGerente, (req, res) => {
-  // só apaga anexo da PRÓPRIA loja
-  const a = db.prepare('SELECT loja_id FROM tesouraria_anexo WHERE id=? AND empresa_id=?').get(req.params.id, EMP);
-  if (!a || String(a.loja_id || '') !== String(req.portal.loja_id || '')) return res.status(403).json({ erro: 'Anexo de outra loja.' });
+  const a = anexoDoEscopo(req, req.params.id);
+  if (a === false) return res.status(403).json({ erro: 'Anexo de outra loja.' });
+  if (!a) return res.status(404).json({ erro: 'Anexo não encontrado.' });
   db.prepare('DELETE FROM tesouraria_anexo WHERE id=? AND empresa_id=?').run(req.params.id, EMP);
   res.json({ ok: true });
 });
@@ -294,7 +326,8 @@ router.delete('/anexo/:id', exigePortal, soGerente, (req, res) => {
 // visualizar o anexo (gerente, só da própria loja)
 router.get('/anexo/:id/arquivo', exigePortal, soGerente, (req, res) => {
   const a = db.prepare('SELECT loja_id, nome, tipo_mime, dados FROM tesouraria_anexo WHERE id=? AND empresa_id=?').get(req.params.id, EMP);
-  if (!a || String(a.loja_id || '') !== String(req.portal.loja_id || '')) return res.status(404).end();
+  const lojas = gerenteLojas(req).map(l => l.id);
+  if (!a || !lojas.includes(String(a.loja_id || ''))) return res.status(404).end();
   if (!a.dados) return res.status(404).end();
   res.setHeader('Content-Type', a.tipo_mime || 'application/octet-stream');
   res.end(Buffer.from(String(a.dados).replace(/^data:[^,]+,/, ''), 'base64'));

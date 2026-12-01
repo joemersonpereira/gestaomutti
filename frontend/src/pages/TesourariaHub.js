@@ -219,7 +219,8 @@ function ResponsaveisPortal({ API }) {
   const [lojas, setLojas] = useState([]);
   const [cpf, setCpf] = useState('');
   const [nome, setNome] = useState('');
-  const [loja, setLoja] = useState('');
+  const [lojasSel, setLojasSel] = useState([]);
+  const [todas, setTodas] = useState(false);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const carregar = useCallback(() => {
@@ -229,46 +230,50 @@ function ResponsaveisPortal({ API }) {
   const soDig = v => String(v || '').replace(/\D/g, '');
   const fmtCpf = c => { const d = soDig(c); return d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : c; };
   const inpS = { border: '1px solid #cbd5e1', borderRadius: 7, padding: '8px 10px', fontSize: 13.5 };
-  const adicionar = () => {
+  const chip = (on) => ({ fontSize: 12.5, borderRadius: 999, padding: '6px 12px', cursor: 'pointer', border: '1px solid ' + (on ? '#0d6b5e' : '#d7dee0'), background: on ? '#0d6b5e' : '#fff', color: on ? '#fff' : '#334', fontWeight: 600 });
+  const toggleLoja = id => { setTodas(false); setLojasSel(ls => ls.includes(id) ? ls.filter(x => x !== id) : [...ls, id]); };
+  const marcarTodas = () => setTodas(t => { const nv = !t; if (nv) setLojasSel([]); return nv; });
+  const limpar = () => { setCpf(''); setNome(''); setLojasSel([]); setTodas(false); };
+  const salvar = () => {
     const d = soDig(cpf);
     if (d.length !== 11) { setMsg('⚠️ CPF precisa de 11 dígitos.'); return; }
-    if (!loja) { setMsg('⚠️ Escolha a loja.'); return; }
+    if (!todas && !lojasSel.length) { setMsg('⚠️ Escolha pelo menos uma loja (ou marque Todas).'); return; }
     setBusy(true); setMsg('');
-    API.post('/tesouraria/portal-responsaveis', { cpf: d, nome, loja_id: loja })
-      .then(r => { setMsg(r.data.noCadastro ? '✅ Salvo. ⚠️ Esse CPF ainda não está no cadastro de colaboradores — avise o RH (o login só funciona depois disso).' : '✅ Responsável salvo.'); setCpf(''); setNome(''); setLoja(''); carregar(); setTimeout(() => setMsg(''), 6000); })
+    API.post('/tesouraria/portal-responsaveis', { cpf: d, nome, lojas: lojasSel, todas })
+      .then(r => { setMsg(r.data.noCadastro ? '✅ Salvo. ⚠️ Esse CPF ainda não está no cadastro de colaboradores — avise o RH (o login só funciona depois disso).' : '✅ Responsável salvo.'); limpar(); carregar(); setTimeout(() => setMsg(''), 6000); })
       .catch(e => setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro ao salvar.')))
       .finally(() => setBusy(false));
   };
+  const editar = (r) => { setCpf(fmtCpf(r.cpf)); setNome(r.nome || ''); setTodas(!!r.todas); setLojasSel(r.todas ? [] : (r.lojas || []).map(l => l.id)); setMsg('✏️ Editando ' + (r.nome || fmtCpf(r.cpf)) + ' — ajuste as lojas e clique Salvar.'); };
   const remover = (r) => { if (!window.confirm(`Tirar ${r.nome || fmtCpf(r.cpf)} dos responsáveis do portal?`)) return; API.delete('/tesouraria/portal-responsaveis/' + soDig(r.cpf)).then(() => carregar()).catch(() => {}); };
-  const porLoja = {}; resp.forEach(r => { (porLoja[r.loja_nome] = porLoja[r.loja_nome] || []).push(r); });
   return (
     <div style={{ maxWidth: 820, margin: '0 auto' }}>
       <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: 16 }}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>🔑 Responsáveis do portal (acesso detalhado)</div>
         <p style={{ fontSize: 12.5, color: '#64748b', margin: '0 0 12px' }}>
-          Quem está aqui acessa o <b>link do portal (CPF)</b> e vê a visão <b>detalhada da loja</b> — caixas do dia, diferenças e pontos do pessoal — <b>travado na loja escolhida</b>. Informe <b>CPF</b>, <b>nome</b> e <b>loja</b>. (Quem não está aqui entra como caixa e vê só o que é dele.)
+          Quem está aqui acessa o <b>link do portal (CPF)</b> e vê a visão <b>detalhada da loja</b> — caixas do dia, diferenças e pontos. Pode responder por <b>uma, várias ou todas</b> as lojas; com mais de uma, ele escolhe a loja lá no portal. Informe <b>CPF</b>, <b>nome</b> e marque as <b>lojas</b>. (Quem não está aqui entra como caixa e vê só o que é dele.)
         </p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
           <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>CPF<br /><input value={cpf} onChange={e => setCpf(e.target.value)} placeholder="000.000.000-00" inputMode="numeric" style={{ ...inpS, width: 150 }} /></label>
           <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Nome<br /><input value={nome} onChange={e => setNome(e.target.value)} placeholder="(opcional — puxa do cadastro)" style={{ ...inpS, width: 230 }} /></label>
-          <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Loja<br /><select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...inpS, width: 190 }}><option value="">Escolha…</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
-          <button onClick={adicionar} disabled={busy} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', background: '#0d6b5e', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>{busy ? '…' : '➕ Adicionar'}</button>
+          <button onClick={salvar} disabled={busy} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', background: '#0d6b5e', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>{busy ? '…' : '💾 Salvar'}</button>
         </div>
-        {msg && <div style={{ fontSize: 12.5, fontWeight: 600, color: msg.startsWith('⚠️') ? '#b91c1c' : '#15803d', marginBottom: 10 }}>{msg}</div>}
+        <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, marginBottom: 6 }}>Lojas que ele responde {!todas && lojasSel.length > 0 && <span style={{ color: '#0d6b5e' }}>· {lojasSel.length} selecionada{lojasSel.length > 1 ? 's' : ''}</span>}</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+          <span onClick={marcarTodas} style={chip(todas)}>🌐 Todas as lojas</span>
+          {lojas.map(l => <span key={l.id} onClick={() => toggleLoja(l.id)} style={chip(!todas && lojasSel.includes(l.id))}>{l.nome}</span>)}
+        </div>
+        {msg && <div style={{ fontSize: 12.5, fontWeight: 600, color: msg.startsWith('⚠️') ? '#b91c1c' : (msg.startsWith('✏️') ? '#b45309' : '#15803d'), marginBottom: 10 }}>{msg}</div>}
         {resp.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Nenhum responsável cadastrado ainda.</div>
-          : Object.entries(porLoja).map(([lj, rs]) => (
-            <div key={lj} style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: 12, fontWeight: 800, color: '#0d6b5e', margin: '6px 0 4px' }}>{lj} <span style={{ color: '#94a3b8', fontWeight: 600 }}>· {rs.length}</span></div>
-              <div style={{ display: 'grid', gap: 6 }}>{rs.map(r => (
-                <div key={r.cpf} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>{r.nome || '(sem nome)'}{r.noCadastro && <span style={{ fontSize: 11, color: '#b45309', fontWeight: 700, marginLeft: 8 }} title="Esse CPF ainda não está no cadastro de colaboradores ativos — o login só funciona depois que o RH cadastrar.">⚠️ fora do cadastro</span>}</div>
-                    <div style={{ fontSize: 11, color: '#94a3b8' }}>{fmtCpf(r.cpf)}</div>
-                  </div>
-                  <button onClick={() => remover(r)} title="Tirar dos responsáveis" style={{ border: 'none', background: 'none', color: '#c0392b', fontSize: 16, cursor: 'pointer' }}>✕</button>
-                </div>))}</div>
-            </div>
-          ))}
+          : <div style={{ display: 'grid', gap: 6 }}>{resp.map(r => (
+            <div key={r.cpf} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>{r.nome || '(sem nome)'}{r.noCadastro && <span style={{ fontSize: 11, color: '#b45309', fontWeight: 700, marginLeft: 8 }} title="Esse CPF ainda não está no cadastro de colaboradores ativos — o login só funciona depois que o RH cadastrar.">⚠️ fora do cadastro</span>}</div>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{fmtCpf(r.cpf)} · {r.todas ? <b style={{ color: '#0d6b5e' }}>🌐 Todas as lojas</b> : ((r.lojas || []).map(l => l.nome).join(', ') || '—')}</div>
+              </div>
+              <button onClick={() => editar(r)} title="Editar lojas" style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 9px', fontSize: 12, cursor: 'pointer', fontWeight: 700, color: '#0d6b5e' }}>✏️</button>
+              <button onClick={() => remover(r)} title="Tirar dos responsáveis" style={{ border: 'none', background: 'none', color: '#c0392b', fontSize: 16, cursor: 'pointer' }}>✕</button>
+            </div>))}</div>}
       </div>
     </div>
   );

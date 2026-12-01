@@ -72,26 +72,40 @@ function _nomeColabPorCpf(emp, cpf) {
   const c = db.prepare("SELECT nome FROM colaboradores WHERE empresa_id=? AND replace(replace(replace(COALESCE(cpf,''),'.',''),'-',''),' ','')=? AND COALESCE(ativo,1)=1").get(emp, cpf);
   return c ? c.nome : null;
 }
+// extrai os loja_ids de um valor do mapa (string | {loja} | {lojas:[...]|['*']}); '*'/'todas' = todas.
+function _lojasDoValor(v, todasIds) {
+  let ids = typeof v === 'string' ? [v] : (Array.isArray(v && v.lojas) ? v.lojas : (v && v.loja ? [v.loja] : []));
+  const todas = ids.includes('*') || ids.includes('todas');
+  if (todas) ids = todasIds.slice();
+  return { ids: [...new Set(ids)], todas };
+}
 router.get('/portal-responsaveis', soGestao, (req, res) => {
   const emp = req.usuario.empresa_id;
   const mapa = _lerResponsaveis(emp);
   const lojas = lojasEmpresa(emp); const nomeLoja = id => (lojas.find(l => l.id === id) || {}).nome || id;
+  const todasIds = lojas.map(l => l.id);
   const lista = Object.entries(mapa).map(([cpf, v]) => {
-    const loja_id = typeof v === 'string' ? v : (v && v.loja) || null;
+    const { ids, todas } = _lojasDoValor(v, todasIds);
     const nomeCad = _nomeColabPorCpf(emp, cpf);
     const nome = (typeof v === 'object' && v && v.nome) ? v.nome : (nomeCad || '');
-    return { cpf, nome, loja_id, loja_nome: nomeLoja(loja_id), noCadastro: !nomeCad };
-  }).sort((a, b) => (a.loja_nome || '').localeCompare(b.loja_nome || '') || (a.nome || '').localeCompare(b.nome || ''));
+    return { cpf, nome, todas, lojas: ids.filter(id => todasIds.includes(id)).map(id => ({ id, nome: nomeLoja(id) })), noCadastro: !nomeCad };
+  }).sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
   res.json({ responsaveis: lista, lojas });
 });
 router.post('/portal-responsaveis', soGestao, (req, res) => {
   const emp = req.usuario.empresa_id; const b = req.body || {};
   const cpf = _soDig(b.cpf);
   if (cpf.length !== 11) return res.status(400).json({ erro: 'CPF inválido (11 dígitos).' });
-  if (!b.loja_id || !lojasEmpresa(emp).some(l => l.id === b.loja_id)) return res.status(400).json({ erro: 'Escolha uma loja válida.' });
+  const todasIds = lojasEmpresa(emp).map(l => l.id);
+  let lojasReq = Array.isArray(b.lojas) ? b.lojas : (b.loja_id ? [b.loja_id] : []); // aceita array OU 1 loja (legado)
+  if (b.todas) lojasReq = ['*'];
+  else {
+    lojasReq = [...new Set(lojasReq.filter(id => todasIds.includes(id)))];
+    if (!lojasReq.length) return res.status(400).json({ erro: 'Escolha pelo menos uma loja (ou marque Todas).' });
+  }
   const mapa = _lerResponsaveis(emp);
   const nome = String(b.nome || '').trim() || _nomeColabPorCpf(emp, cpf) || '';
-  mapa[cpf] = { loja: b.loja_id, nome };
+  mapa[cpf] = { lojas: lojasReq, nome };
   _salvarResponsaveis(emp, mapa);
   res.json({ ok: true, cpf, noCadastro: !_nomeColabPorCpf(emp, cpf) });
 });

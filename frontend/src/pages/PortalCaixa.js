@@ -148,16 +148,22 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
 function GerenteView({ token, sessao, Topo, trata, card }) {
   const hoje = new Date().toISOString().slice(0, 10);
   const [data, setData] = useState(hoje); const [dia, setDia] = useState(null); const [ind, setInd] = useState(null); const [orc, setOrc] = useState(null);
+  const [lojaSel, setLojaSel] = useState(sessao?.loja_id || ''); // loja atual escolhida
   const [tipo, setTipo] = useState('deposito'); const [desc, setDesc] = useState(''); const [valor, setValor] = useState(''); const [arq, setArq] = useState(null);
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
-  const carregar = useCallback(() => { api('/caixas?data=' + data, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data, { token }).then(setInd).catch(() => setInd(null)); api('/orcamento?data=' + data, { token }).then(setOrc).catch(() => setOrc(null)); /* eslint-disable-next-line */ }, [token, data]);
-  const comprovarOrc = (mov, file) => { if (!file) return; if (file.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => api('/orcamento/comprovar', { method: 'POST', token, body: { ref_orcamento: mov.mov_id, data, descricao: mov.descricao, valor: mov.valor, plano_contas: mov.plano_contas, nome: file.name, tipo_mime: file.type, dados: String(fr.result) } }).then(() => { setMsg('✅ Comprovação anexada.'); carregar(); }).catch(e => setMsg('⚠️ ' + e.message)); fr.readAsDataURL(file); };
-  useEffect(() => { carregar(); /* eslint-disable-next-line */ }, [data]);
+  // lojas que ESTE responsável pode ver: do login (sessao.lojas) ou do /caixas (dia.lojas, sempre presente).
+  const lojasAcesso = (dia && dia.lojas && dia.lojas.length) ? dia.lojas : (sessao?.lojas || []);
+  const lojaQS = lojaSel ? '&loja=' + encodeURIComponent(lojaSel) : '';
+  // na recarga a loja pode vir vazia; assim que o /caixas responde, fixa a loja atual no seletor.
+  useEffect(() => { if (!lojaSel && dia?.loja_id) setLojaSel(dia.loja_id); /* eslint-disable-next-line */ }, [dia]);
+  const carregar = useCallback(() => { api('/caixas?data=' + data + lojaQS, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data + lojaQS, { token }).then(setInd).catch(() => setInd(null)); api('/orcamento?data=' + data + lojaQS, { token }).then(setOrc).catch(() => setOrc(null)); /* eslint-disable-next-line */ }, [token, data, lojaQS]);
+  const comprovarOrc = (mov, file) => { if (!file) return; if (file.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => api('/orcamento/comprovar', { method: 'POST', token, body: { ref_orcamento: mov.mov_id, data, loja: lojaSel, descricao: mov.descricao, valor: mov.valor, plano_contas: mov.plano_contas, nome: file.name, tipo_mime: file.type, dados: String(fr.result) } }).then(() => { setMsg('✅ Comprovação anexada.'); carregar(); }).catch(e => setMsg('⚠️ ' + e.message)); fr.readAsDataURL(file); };
+  useEffect(() => { carregar(); /* eslint-disable-next-line */ }, [data, lojaSel]);
   const pegarArq = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => setArq({ nome: f.name, mime: f.type, dados: String(fr.result) }); fr.readAsDataURL(f); };
   const anexar = async () => {
     if (!arq) { setMsg('Anexe a foto/arquivo.'); return; }
     setBusy(true); setMsg('');
-    try { await api('/anexo', { method: 'POST', token, body: { data, tipo, descricao: desc, valor, nome: arq.nome, tipo_mime: arq.mime, dados: arq.dados } }); setArq(null); setDesc(''); setValor(''); setMsg('✅ Anexado!'); carregar(); }
+    try { await api('/anexo', { method: 'POST', token, body: { data, loja: lojaSel, tipo, descricao: desc, valor, nome: arq.nome, tipo_mime: arq.mime, dados: arq.dados } }); setArq(null); setDesc(''); setValor(''); setMsg('✅ Anexado!'); carregar(); }
     catch (e) { setMsg('⚠️ ' + e.message); } finally { setBusy(false); }
   };
   const excluir = async id => { if (!window.confirm('Excluir este anexo?')) return; try { await api('/anexo/' + id, { method: 'DELETE', token }); carregar(); } catch (e) { trata(e); } };
@@ -166,7 +172,11 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
   const TIPO = { deposito: '🏦 Depósito', despesa: '🧾 Despesa', recarga: '📲 Recarga' };
   return <>
     <Topo>
-      <label style={{ fontSize: 12.5, fontWeight: 600 }}>Dia <input type="date" value={data} onChange={e => setData(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <label style={{ fontSize: 12.5, fontWeight: 600 }}>Dia <input type="date" value={data} onChange={e => setData(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
+        {lojasAcesso.length > 1 && <label style={{ fontSize: 12.5, fontWeight: 600 }}>Loja <select value={lojaSel} onChange={e => setLojaSel(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }}>{lojasAcesso.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>}
+      </div>
+      {lojasAcesso.length > 1 && dia?.loja_nome && <div style={{ fontSize: 11, color: '#64748b', marginTop: 6 }}>Mostrando <b>{dia.loja_nome}</b> — você responde por {lojasAcesso.length} lojas.</div>}
       {R && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
         <div style={{ flex: '1 1 110px', background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Caixas</div><div style={{ fontSize: 18, fontWeight: 800 }}>{R.total ?? R.sessoes ?? (dia.sessoes || []).length}</div></div>
         {R.diferencaTotal != null && <div style={{ flex: '1 1 110px', background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Diferença</div><div style={{ fontSize: 18, fontWeight: 800, color: '#b45309' }}>{brl(R.diferencaTotal)}</div></div>}
