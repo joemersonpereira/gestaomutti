@@ -131,7 +131,7 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
               <div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div>
             </div>
             {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
-            {(() => { if (x.origem === 'correcao_cartao') return null; const p = pontosDif(x.valorApurado != null ? x.valorApurado : x.valor); return p != null ? <span style={{ fontSize: 12, fontWeight: 800, color: p < 0 ? '#c0392b' : '#15803d', whiteSpace: 'nowrap' }} title="pontos desta diferença">{p > 0 ? '+' : ''}{p}pt</span> : null; })()}
+            {x.origem !== 'correcao_cartao' && x.pontosDia != null && <span style={{ fontSize: 12, fontWeight: 800, color: x.pontosDia < 0 ? '#c0392b' : x.pontosDia > 0 ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }} title="pontos do dia (líquido: automático + manual)">{x.pontosDia > 0 ? '+' : ''}{x.pontosDia}pt</span>}
             <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐</button>
           </div>
           {pt?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb', fontSize: 12 }}>

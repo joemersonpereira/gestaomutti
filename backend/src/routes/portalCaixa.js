@@ -119,6 +119,14 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
       pontosPeriodo = o ? o.total : 0;
     } catch (e) { /* */ }
   }
+  // LÍQUIDO por dia (automático das diferenças pelo apurado + manual lançado) — mesma info da gestão.
+  if (regrasAuto && diferencas.length) {
+    const pd = v => { const a = Math.abs(Number(v) || 0); return a <= regrasAuto.limiar ? regrasAuto.acerto : a <= 30 ? regrasAuto.ate30 : a <= 100 ? regrasAuto.de30a100 : regrasAuto.acima100; };
+    const autoByDay = {}, manByDay = {};
+    diferencas.forEach(d => { if (d.origem === 'correcao_cartao') return; autoByDay[d.data] = (autoByDay[d.data] || 0) + pd(d.valorApurado != null ? d.valorApurado : d.valor); });
+    try { db.prepare(`SELECT data, SUM(pontos) pontos FROM caixa_pontos_lancamento WHERE empresa_id=? AND operador_nome=? AND data>=? AND data<=? GROUP BY data`).all(EMP, opNome || s.nome, ini, fim).forEach(r => { manByDay[r.data] = Number(r.pontos) || 0; }); } catch (e) { /* */ }
+    diferencas.forEach(d => { d.pontosDia = d.origem === 'correcao_cartao' ? null : (autoByDay[d.data] || 0) + (manByDay[d.data] || 0); });
+  }
   res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim },
     pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
     diferencas, resumoDif, diferencaCobrar, pontosPeriodo, regrasAuto, lojasOperou, erpVinculado: uids.size > 0 });
