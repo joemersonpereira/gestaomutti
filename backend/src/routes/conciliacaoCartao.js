@@ -85,6 +85,9 @@ router.post('/lojas-texto', wrap(req => cc.salvarLojaTexto(req.usuario.empresa_i
 
 // tratativa da divergência (o que a Tesouraria fez com ela)
 router.post('/tratativa', wrap(req => cc.marcarTratativa(req.usuario.empresa_id, { ...req.body, usuarioId: req.usuario.id })));
+
+// "Resolver manual" na aba Vendas a conferir: tira da lista a venda que nunca vai cruzar (ou desfaz)
+router.post('/resolver-manual', wrap(req => cc.resolverManual(req.usuario.empresa_id, { ...req.body, usuarioId: req.usuario.id })));
 // remaneja a transação para a loja certa (maquininha numa loja, venda lançada em outra)
 router.post('/remanejar', wrap(req => cc.remanejarLoja(req.usuario.empresa_id, { ...req.body, usuarioId: req.usuario.id })));
 // liga várias pontas de uma vez (sugestão de casamento por diferença de dias, autorizada pelo usuário)

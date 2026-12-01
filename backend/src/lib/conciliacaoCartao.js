@@ -487,6 +487,15 @@ async function pendentesPorOperadora(empresaId, { ini, fim, lojaId, grupo, conf 
     const m = /:(\d+)$/.exec(r.ref || ''); if (m) ligadosManual.add(Number(m[1]));
   }
 
+  // Vendas que o Joe marcou "resolver manual": venda de cartão do ERP que NUNCA vai cruzar com
+  // relatório nem EDI (venda de teste, estorno fora do arquivo, maquininha antiga sem relatório…).
+  // Saem de "a conferir" e viram conferidas, com o selo "resolvido manual" e a opção de desfazer.
+  // ref = 'SO_ERP|resolvida:<tituloId>' (um por crId). obs guarda o motivo digitado.
+  const resolvidosManual = new Map();
+  for (const r of db.prepare("SELECT ref, obs FROM conc_tratativa WHERE empresa_id=? AND status='resolvida'").all(empresaId)) {
+    const m = /:(\d+)$/.exec(r.ref || ''); if (m) resolvidosManual.set(Number(m[1]), r.obs || '');
+  }
+
   // Agora lista TODAS as vendas de cartão do período, cada uma com o selo "já conferida?" e COM O
   // QUE ligou (relatório que casou, EDI automático, ou ligação manual). O filtro "conferida/não" é na tela.
   const itens = [];
@@ -496,13 +505,17 @@ async function pendentesPorOperadora(empresaId, { ini, fim, lojaId, grupo, conf 
     if (grupoDe(t.modId) === 'PIX' && !modsDeOperadora.has(String(t.modId))) continue;   // Pix do banco, não da maquininha
     const porEdi = t.ids.some(id => cobertosEdi.has(id));                   // cruzou com o EDI automático (Rede/Brasil Card)
     const ligadoManual = t.ids.some(id => ligadosManual.has(Number(id)));   // ligado à mão (venda incluída/remanejada)
-    const conferida = !!t.casado || porEdi || ligadoManual;
+    const idResolv = t.ids.find(id => resolvidosManual.has(Number(id)));    // marcado "resolver manual"
+    const resolvidoManual = idResolv != null && !t.casado && !porEdi && !ligadoManual;
+    const conferida = !!t.casado || porEdi || ligadoManual || idResolv != null;
     const ligadoA = t.ligadoA ? `${t.ligadoA.operadora} · ${t.ligadoA.nsu || 's/ NSU'} (via ${t.ligadoA.via})`
       : ligadoManual ? 'ligada manualmente à operadora (venda incluída no ERP)'
-      : porEdi ? 'EDI automático (o ERP já recebe)' : '';
+      : porEdi ? 'EDI automático (o ERP já recebe)'
+      : resolvidoManual ? 'resolvido manual' : '';
     const operadora = (t.ligadoA && t.ligadoA.operadora) || palpiteOperadora(t.modalidade) || t.modalidade;
     itens.push({ operadora, loja: nomeLoja(t.uni), uni: t.uni, data: t.data, hora: t.hora,
       vencimento: t.vencimento, conferidoErp: t.conferido, conferida, ligadoA,
+      resolvidoManual, resolvidoObs: resolvidoManual ? (resolvidosManual.get(Number(idResolv)) || '') : '',
       modalidade: t.modalidade, valor: t.valor, nsu: t.nsu, autorizacao: t.aut, operador: t.operador, crIds: t.ids });
   }
   itens.sort((a, b) => Number(a.conferida) - Number(b.conferida)   // não conferidas primeiro (o que precisa de ação)
@@ -1147,8 +1160,29 @@ async function recebimentosFuturosItens(empresaId, { lojaId, dias, ini, fim } = 
   return { ok: true, itens, total: itens.reduce((a, x) => a + x.valor, 0) };
 }
 
+// ── "Resolver manual" (aba Vendas a conferir) ───────────────────────────────
+// Marca (ou desmarca) uma venda de cartão do ERP como resolvida à mão — para a venda que nunca
+// vai cruzar com relatório nem EDI (venda de teste, estorno fora do arquivo, maquininha antiga).
+// Grava uma tratativa por título do ERP (crId) com status 'resolvida'; aí ela sai de "a conferir".
+// Nada é escrito no ERP — é só uma marcação nossa, igual às outras tratativas.
+//
+// v2.0 Postgres: mesma tabela conc_tratativa (ref 'SO_ERP|resolvida:<tituloId>', status='resolvida',
+//   UNIQUE(empresa_id, ref)). INSERT ... ON CONFLICT (empresa_id, ref) DO UPDATE / DELETE por ref.
+//   Em pendentesPorOperadora: SELECT ref,obs WHERE status='resolvida' → vira conferida com selo.
+function resolverManual(empresaId, { crIds, obs, desfazer, valor, lojaId, operador, usuarioId } = {}) {
+  const ids = [...new Set((Array.isArray(crIds) ? crIds : [crIds]).map(Number).filter(Boolean))];
+  if (!ids.length) throw new Error('Venda não informada.');
+  for (const id of ids) {
+    const ref = `SO_ERP|resolvida:${id}`;
+    if (desfazer) db.prepare('DELETE FROM conc_tratativa WHERE empresa_id=? AND ref=?').run(empresaId, ref);
+    else marcarTratativa(empresaId, { ref, tipo: 'SO_ERP', status: 'resolvida', valor, lojaId: lojaId || '',
+      operador: operador || '', usuarioId, obs: obs || 'Resolvido manualmente (não cruza com relatório/EDI).' });
+  }
+  return { ok: true, n: ids.length, desfeito: !!desfazer };
+}
+
 module.exports = {
   depara, salvarDepara, deparaOperadora, salvarDeparaOperadora, modalidadesErp,
   edi, importar, confrontarArquivo, confrontarPeriodo, painel, pendentesPorOperadora, semOperadoraIdentificada, correcoes, lotes, apagarLote,
-  marcarTratativa, remanejarLoja, ligarEmLote, taxasCobradas, biTaxaCombinada, recebimentosFuturos, recebimentosFuturosItens, custoMaquinas, GRUPOS, ROTULO_GRUPO, TIPOS, lojasTexto, salvarLojaTexto,
+  marcarTratativa, remanejarLoja, ligarEmLote, resolverManual, taxasCobradas, biTaxaCombinada, recebimentosFuturos, recebimentosFuturosItens, custoMaquinas, GRUPOS, ROTULO_GRUPO, TIPOS, lojasTexto, salvarLojaTexto,
 };

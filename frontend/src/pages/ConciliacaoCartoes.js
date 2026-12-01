@@ -302,7 +302,21 @@ const LIMITE_TABELA = 1000;
 
 function AguardandoRelatorio({ API, f }) {
   const [conf, setConf] = useState('nao');   // 'nao' = a conferir (padrão) · 'sim' = já conferidas · 'todas'
-  const [d, carreg] = useDados(API, '/conciliacao-cartao/pendentes', { ...f, conf }, [API, f.ini, f.fim, f.loja, f.grupo, conf]);
+  const [d, carreg, recarregar] = useDados(API, '/conciliacao-cartao/pendentes', { ...f, conf }, [API, f.ini, f.fim, f.loja, f.grupo, conf]);
+  const [salvando, setSalvando] = useState(null);   // crIds em gravação (desabilita o botão)
+  // Resolver manual: tira da lista a venda que NUNCA vai cruzar com relatório/EDI (venda de teste,
+  // estorno fora do arquivo…). Vira "conferida" com o selo "resolvido manual" e opção de desfazer.
+  const resolver = async (p) => {
+    const motivo = window.prompt('Resolver manual — por que essa venda não vai cruzar com relatório/EDI? (opcional)', '');
+    if (motivo === null) return;   // cancelou
+    try { setSalvando(p.crIds); await API.post('/conciliacao-cartao/resolver-manual', { crIds: p.crIds, valor: p.valor, operador: p.operador || '', obs: motivo }); recarregar(); }
+    catch (e) { alert('Não deu pra resolver: ' + (e?.response?.data?.erro || e.message)); } finally { setSalvando(null); }
+  };
+  const desfazerResolver = async (p) => {
+    if (!window.confirm('Voltar essa venda para "a conferir"?')) return;
+    try { setSalvando(p.crIds); await API.post('/conciliacao-cartao/resolver-manual', { crIds: p.crIds, desfazer: true }); recarregar(); }
+    catch (e) { alert('Não deu pra desfazer: ' + (e?.response?.data?.erro || e.message)); } finally { setSalvando(null); }
+  };
   const [filtroOp, setFiltroOp] = useState('');
   const [filtroMod, setFiltroMod] = useState('');
   const [buscaOperador, setBuscaOperador] = useState('');
@@ -340,6 +354,7 @@ function AguardandoRelatorio({ API, f }) {
         Todas as vendas de cartão do período. As <b>a conferir</b> ainda não cruzaram com nenhum relatório nem com o EDI —
         pode estar tudo certo, só falta subir o arquivo (ou chegar o EDI). As <b>já conferidas</b> mostram <b>com o que ligou</b>
         (qual relatório/operadora casou). Use o botão à direita pra alternar. Suba relatórios em <b>Importar relatório</b>.
+        Se uma venda <b>nunca</b> vai cruzar (venda de teste, estorno fora do arquivo…), use <b>✔ resolver manual</b> pra tirá-la da lista — dá pra desfazer depois.
       </div>
 
       {(d.avisos || []).map((a, i) => <div key={i} style={s.aviso}>💡 {a}</div>)}
@@ -384,10 +399,12 @@ function AguardandoRelatorio({ API, f }) {
         {!lista.length && <div style={s.vazio}>{conf === 'nao' ? 'nada aguardando relatório no período 🎉' : conf === 'sim' ? 'nenhuma venda conferida no período com esses filtros' : 'nenhuma venda no período com esses filtros'}</div>}
         {lista.length > LIMITE_TABELA && <div style={s.aviso}>⚠️ Mostrando {LIMITE_TABELA} de {lista.length} registros — refine os filtros acima pra ver o resto.</div>}
         {!!lista.length && <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-          <thead><tr>{['Conferência', 'Operadora', 'Data', 'Hora', 'Vencimento', 'Loja', 'Modalidade', 'NSU', 'Operador', 'Valor'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Conferência', 'Operadora', 'Data', 'Hora', 'Vencimento', 'Loja', 'Modalidade', 'NSU', 'Operador', 'Valor', 'Ação'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
           <tbody>{lista.slice(0, LIMITE_TABELA).map((p, i) => (
             <tr key={i} style={{ borderTop: '1px solid #f2f2f2' }}>
-              <td style={s.td}>{p.conferida
+              <td style={s.td}>{p.resolvidoManual
+                ? <span title={p.resolvidoObs || 'Resolvido manualmente'} style={{ color: '#2E5C9E', fontWeight: 600 }}>✓ resolvido manual</span>
+                : p.conferida
                 ? <span title={p.ligadoA} style={{ color: '#1E874B', fontWeight: 600 }}>✓ ligou com {p.ligadoA || 'relatório'}</span>
                 : <span style={{ color: '#C87A1E', fontWeight: 600 }}>⏳ a conferir</span>}</td>
               <td style={{ ...s.td, fontWeight: 600 }}>{p.operadora}</td>
@@ -399,6 +416,11 @@ function AguardandoRelatorio({ API, f }) {
               <td style={{ ...s.td, fontFamily: 'monospace', fontSize: 11.5 }}>{p.nsu || p.autorizacao || '—'}</td>
               <td style={{ ...s.td, maxWidth: 160 }}>{p.operador || '—'}</td>
               <td style={{ ...s.td, textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{brl(p.valor)}</td>
+              <td style={s.td}>{p.resolvidoManual
+                ? <button onClick={() => desfazerResolver(p)} disabled={salvando === p.crIds} style={{ ...s.btnMini, borderColor: '#2E5C9E', color: '#2E5C9E' }} title="Voltar para a conferir">↩ desfazer</button>
+                : !p.conferida
+                ? <button onClick={() => resolver(p)} disabled={salvando === p.crIds} style={{ ...s.btnMini, borderColor: '#C87A1E', color: '#C87A1E' }} title="Tirar da lista: essa venda nunca vai cruzar com relatório/EDI">✔ resolver manual</button>
+                : null}</td>
             </tr>))}</tbody>
         </table>}
       </div>
