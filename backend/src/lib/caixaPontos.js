@@ -304,6 +304,13 @@ function regrasManuais(emp) {
   const rows = db.prepare('SELECT chave, label, pontos FROM caixa_pontos_regra WHERE empresa_id=? AND COALESCE(ativo,1)=1 ORDER BY pontos DESC, label').all(emp);
   return rows.filter(r => !CHAVES_AUTO.has(r.chave)).map(r => ({ chave: r.chave, label: r.label || r.chave, pontos: Number(r.pontos) || 0 }));
 }
+// Soma dos lançamentos manuais por operador+dia num período (p/ a linha da Diferenças mostrar o líquido do dia).
+function lancamentosPeriodo(emp, { ini, fim } = {}) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(ini || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(fim || ''))) return { itens: [] };
+  const rows = db.prepare(`SELECT operador_nome, data, SUM(pontos) pontos FROM caixa_pontos_lancamento
+    WHERE empresa_id=? AND data>=? AND data<=? GROUP BY operador_nome, data`).all(emp, ini, fim);
+  return { itens: rows };
+}
 // Lançamentos manuais de um operador num dia (p/ listar/excluir na ⭐).
 function lancamentosDia(emp, { operador, data } = {}) {
   if (!operador || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || ''))) return { ok: false, itens: [], total: 0 };
@@ -322,4 +329,4 @@ async function pontosDoDia(emp, { operador, data, lojaId } = {}) {
   return { ok: true, data, operador, total: o ? o.total : 0, criterios: o ? o.criterios : [], encontrado: !!o };
 }
 
-module.exports = { rankingPontos, rankingComCache, pontosDoDia, regrasAuto, regrasManuais, lancamentosDia, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };
+module.exports = { rankingPontos, rankingComCache, pontosDoDia, regrasAuto, regrasManuais, lancamentosDia, lancamentosPeriodo, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };

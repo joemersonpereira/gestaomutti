@@ -686,6 +686,9 @@ function QuebrasErp({ API, soControle }) {
   const lojas = useLojasTes(API);
   const [ini, setIni] = useState(inicioMes()); const [fim, setFim] = useState(hojeISO());
   const [loja, setLoja] = useState(''); const [d, setD] = useState(null); const [carreg, setCarreg] = useState(false);
+  const [lancPeriodo, setLancPeriodo] = useState([]);
+  const carregarLancPeriodo = useCallback(() => { if (ini && fim) API.get('/tesouraria/pontos/lancamentos-periodo', { params: { ini, fim } }).then(r => setLancPeriodo(r.data.itens || [])).catch(() => setLancPeriodo([])); }, [API, ini, fim]);
+  useEffect(() => { carregarLancPeriodo(); }, [carregarLancPeriodo]);
   const [limiar, setLimiar] = useState(5); const [soRel, setSoRel] = useState(false); const [soPend, setSoPend] = useState(false); const [busca, setBusca] = useState('');
   const [nomesAv, setNomesAv] = useState([]); const [avAberto, setAvAberto] = useState(false);
   const [avF, setAvF] = useState({ operador: '', valor: '', tipo: 'falta', data: hojeISO(), obs: '' });
@@ -738,15 +741,15 @@ function QuebrasErp({ API, soControle }) {
   const lancarRegra = (chave, pontos, label) => {
     const f = pontosForm; if (!f) return;
     API.post('/tesouraria/pontos/lancamento', { operador_nome: f.q.operador, regra_chave: chave, pontos: Number(pontos), data: f.q.data, obs: label || '' })
-      .then(() => { setMsg('✅ Lançado: ' + (label || chave)); setTimeout(() => setMsg(''), 2000); carregarPontos(f.q); })
+      .then(() => { setMsg('✅ Lançado: ' + (label || chave)); setTimeout(() => setMsg(''), 2000); carregarPontos(f.q); carregarLancPeriodo(); })
       .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3000); });
   };
-  const excluirLanc = (id) => { const f = pontosForm; API.delete('/tesouraria/pontos/lancamento/' + id).then(() => carregarPontos(f.q)).catch(() => {}); };
+  const excluirLanc = (id) => { const f = pontosForm; API.delete('/tesouraria/pontos/lancamento/' + id).then(() => { carregarPontos(f.q); carregarLancPeriodo(); }).catch(() => {}); };
   const salvarAjustePontos = () => {
     const f = pontosForm; if (!f || !f.pontos || Number(f.pontos) === 0) { setMsg('⚠️ Informe os pontos do avulso.'); setTimeout(() => setMsg(''), 2500); return; }
     if (!f.obs.trim()) { setMsg('⚠️ Justifique o lançamento.'); setTimeout(() => setMsg(''), 2500); return; }
     API.post('/tesouraria/pontos/lancamento', { operador_nome: f.q.operador, regra_chave: 'avulso', pontos: Number(f.pontos), data: f.q.data, obs: '[avulso] ' + f.obs.trim() })
-      .then(() => { setMsg('✅ Ponto avulso lançado.'); setTimeout(() => setMsg(''), 2500); setPontosForm(p => p ? { ...p, pontos: '', obs: '' } : p); carregarPontos(f.q); })
+      .then(() => { setMsg('✅ Ponto avulso lançado.'); setTimeout(() => setMsg(''), 2500); setPontosForm(p => p ? { ...p, pontos: '', obs: '' } : p); carregarPontos(f.q); carregarLancPeriodo(); })
       .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3000); });
   };
   // A pagar + contato (Agilidade): registra que a gestão falou com o operador (às X) e ele retornou (às Y).
@@ -762,6 +765,15 @@ function QuebrasErp({ API, soControle }) {
   };
   const R = d?.resumo;
   const linhas = (d?.quebras || []).filter(q => !soRel || q.relevante).filter(q => !soPend || (q.relevante && q.cobranca?.status !== 'perdoado')).filter(q => !busca.trim() || (q.operador || '').toLowerCase().includes(busca.trim().toLowerCase()) || (q.login || '').toLowerCase().includes(busca.trim().toLowerCase()));
+  // Pontos LÍQUIDOS por operador+dia = automático (acerto/faixa das diferenças, usando o apurado) + manual
+  // lançado naquele dia. É o número que aparece na linha (ex.: Daniele apurada 0,25 = +2, sangria −2 = 0).
+  const pontosLiq = (() => {
+    const auto = {}, man = {};
+    (d?.quebras || []).forEach(q => { if (q.avulso || q.origem === 'correcao_cartao') return; const p = pontosDif(q.valorApurado != null ? q.valorApurado : q.valor); if (p != null) { const k = (q.operador || '').trim() + '|' + q.data; auto[k] = (auto[k] || 0) + p; } });
+    lancPeriodo.forEach(l => { const k = (l.operador_nome || '').trim() + '|' + l.data; man[k] = (man[k] || 0) + (Number(l.pontos) || 0); });
+    const net = {}; [...new Set([...Object.keys(auto), ...Object.keys(man)])].forEach(k => { net[k] = (auto[k] || 0) + (man[k] || 0); });
+    return net;
+  })();
   const COLS = [
     { k: 'data', label: 'Data', tipo: 'txt', get: q => q.data || '' },
     { k: 'operador', label: 'Operador', tipo: 'txt', get: q => q.operador || '' },
@@ -835,7 +847,7 @@ function QuebrasErp({ API, soControle }) {
             return (
             <tr key={q.id} style={{ borderTop: '1px solid #f2f2f2', background: q.acobrar && q.cobranca?.status === 'pendente' ? '#FFFCF5' : '#fff' }}>
               <td style={s.td}>{dBR(q.data)}</td>
-              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && q.origem !== 'correcao_cartao' && (() => { const pd = pontosDif(q.valorApurado != null ? q.valorApurado : q.valor); return pd != null ? <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pd < 0 ? '#C0392B' : '#1E874B' }} title={q.valorApurado != null ? ('pontos pela apuração (' + brl(q.valorApurado) + ')') : 'pontos desta diferença'}>{pd > 0 ? '+' : ''}{pd}pt</span> : null; })()}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}</td>
+              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && q.origem !== 'correcao_cartao' && (() => { const pd = pontosLiq[(q.operador || '').trim() + '|' + q.data]; return pd != null ? <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pd < 0 ? '#C0392B' : pd > 0 ? '#1E874B' : '#64748b' }} title="pontos do operador neste dia (líquido: automático + manual)">{pd > 0 ? '+' : ''}{pd}pt</span> : null; })()}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}</td>
               <td style={{ ...s.td, color: '#666' }}>{q.loja}</td>
               <td style={{ ...s.td, fontWeight: 700, color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>
                 {q.tipo === 'falta' ? '▼ falta ' : '▲ sobra '}{brl(Math.abs(q.valor))}{q.relevante ? <span style={{ fontSize: 10, marginLeft: 4, color: '#B7791F' }}>●</span> : ''}

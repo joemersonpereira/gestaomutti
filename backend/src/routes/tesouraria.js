@@ -61,6 +61,7 @@ router.get('/pontos/dia', soGestao, async (req, res) => { try { res.json(await c
 router.get('/pontos/regras-manuais', soGestao, (req, res) => res.json({ regras: cpontos.regrasManuais(req.usuario.empresa_id) }));
 router.get('/pontos/regras-auto', soGestao, (req, res) => res.json(cpontos.regrasAuto(req.usuario.empresa_id)));
 router.get('/pontos/lancamentos-dia', soGestao, (req, res) => res.json(cpontos.lancamentosDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data })));
+router.get('/pontos/lancamentos-periodo', soGestao, (req, res) => res.json(cpontos.lancamentosPeriodo(req.usuario.empresa_id, { ini: req.query.ini, fim: req.query.fim })));
 
 // ── Caixa Destaque por PONTOS — critérios CONFIGURÁVEIS (Joe 2026-11-11). tipo auto=sai do ERP/ponto; manual=lançamento avulso. ──
 const _pontosMin = (emp) => { try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='pontos_minimo_premiacao'").get(emp); return r ? (Number(r.valor) || 0) : 30; } catch (e) { return 30; } };
