@@ -160,19 +160,6 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     try { await api('/anexo', { method: 'POST', token, body: { data, tipo, descricao: desc, valor, nome: arq.nome, tipo_mime: arq.mime, dados: arq.dados } }); setArq(null); setDesc(''); setValor(''); setMsg('✅ Anexado!'); carregar(); }
     catch (e) { setMsg('⚠️ ' + e.message); } finally { setBusy(false); }
   };
-  // Lote: várias fotos de uma vez com um valor (o valor vai na 1ª; as demais são fotos do mesmo lote).
-  const enviarLote = async (e) => {
-    const files = Array.from(e.target.files || []); e.target.value = ''; if (!files.length) return;
-    setBusy(true); setMsg('⏳ Enviando ' + files.length + ' foto(s)…');
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i]; if (f.size > 8 * 1024 * 1024) continue;
-        const dados = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(f); });
-        await api('/anexo', { method: 'POST', token, body: { data, tipo, descricao: desc + (files.length > 1 ? ` (foto ${i + 1}/${files.length})` : ''), valor: i === 0 ? valor : '', nome: f.name, tipo_mime: f.type, dados } });
-      }
-      setDesc(''); setValor(''); setMsg('✅ ' + files.length + ' foto(s) no lote!'); carregar();
-    } catch (e2) { setMsg('⚠️ ' + e2.message); } finally { setBusy(false); }
-  };
   const excluir = async id => { if (!window.confirm('Excluir este anexo?')) return; try { await api('/anexo/' + id, { method: 'DELETE', token }); carregar(); } catch (e) { trata(e); } };
   const R = dia?.resumo; const anexos = dia?.anexos || [];
   const bdark = { background: MARCA, color: '#fff', border: 'none', borderRadius: 9, padding: '10px 13px', fontSize: 14, fontWeight: 700, cursor: 'pointer' };
@@ -181,10 +168,26 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     <Topo>
       <label style={{ fontSize: 12.5, fontWeight: 600 }}>Dia <input type="date" value={data} onChange={e => setData(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
       {R && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-        <div style={{ flex: '1 1 110px', background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Caixas</div><div style={{ fontSize: 18, fontWeight: 800 }}>{R.total ?? (dia.sessoes || []).length}</div></div>
+        <div style={{ flex: '1 1 110px', background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Caixas</div><div style={{ fontSize: 18, fontWeight: 800 }}>{R.total ?? R.sessoes ?? (dia.sessoes || []).length}</div></div>
         {R.diferencaTotal != null && <div style={{ flex: '1 1 110px', background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Diferença</div><div style={{ fontSize: 18, fontWeight: 800, color: '#b45309' }}>{brl(R.diferencaTotal)}</div></div>}
       </div>}
     </Topo>
+
+    {(dia?.pessoal || []).length > 0 && <div style={{ ...card }}><div style={{ padding: 16 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>👥 Caixas do dia — diferenças e pontos</div>
+      <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 10 }}>Cada operador que rodou caixa em {dataBr(data)}: a diferença (sobra/falta) e os pontos do Caixa Destaque do dia — ao vivo do Alpha 7.</div>
+      <div style={{ display: 'grid', gap: 6 }}>{dia.pessoal.map((p, i) => (
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{p.operador}</div>
+            <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{p.caixas > 0 ? `${p.caixas} caixa${p.caixas > 1 ? 's' : ''}${(p.caixas - p.fechados) > 0 ? ' · ' + (p.caixas - p.fechados) + ' aberto' + ((p.caixas - p.fechados) > 1 ? 's' : '') : ' · fechado' + (p.caixas > 1 ? 's' : '')}` : 'sem sessão de caixa'}</div>
+          </div>
+          {p.diferenca
+            ? <span style={{ fontSize: 12, fontWeight: 700, color: p.diferenca.tipo === 'falta' ? '#c0392b' : '#15803d', whiteSpace: 'nowrap' }} title={p.diferenca.observacao || ''}>{p.diferenca.tipo === 'falta' ? '🔻 falta' : '🔺 sobra'} {brl(Math.abs(p.diferenca.valor))}{p.diferenca.valorApurado != null && <span style={{ fontWeight: 700, color: p.diferenca.valorApurado === 0 ? '#15803d' : '#334', marginLeft: 5 }}>· apur. {brl(p.diferenca.valorApurado)}{p.diferenca.valorApurado === 0 ? ' ✓' : ''}</span>}</span>
+            : <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 600, whiteSpace: 'nowrap' }}>✓ sem diferença</span>}
+          <span style={{ fontSize: 13, fontWeight: 800, color: p.pontos < 0 ? '#c0392b' : p.pontos > 0 ? '#7A4FB0' : '#64748b', whiteSpace: 'nowrap', minWidth: 46, textAlign: 'right' }} title="pontos do Caixa Destaque neste dia">{p.pontos > 0 ? '+' : ''}{p.pontos} pt</span>
+        </div>))}</div>
+    </div></div>}
 
     {ind && (ind.cancelamentos || ind.cartaoErros) && <div style={{ ...card }}><div style={{ padding: 16 }}>
       <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>📊 Indicadores do dia</div>
@@ -227,7 +230,6 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <label style={{ ...bdark, background: '#fff', color: MARCA, border: '1px solid ' + MARCA }}>{arq ? '📎 ' + arq.nome.slice(0, 20) : '📷 Foto / arquivo'}<input type="file" accept="image/*,application/pdf" capture="environment" onChange={pegarArq} style={{ display: 'none' }} /></label>
             <button onClick={anexar} disabled={busy} style={bdark}>{busy ? '…' : 'Anexar'}</button>
-            <label style={{ ...bdark, background: '#fff', color: MARCA, border: '1px solid ' + MARCA }} title="Várias fotos com um valor (lote)">🗂️ Lote<input type="file" accept="image/*" multiple onChange={enviarLote} style={{ display: 'none' }} /></label>
             {msg && <span style={{ fontSize: 12.5, color: msg[0] === '✅' ? '#15803d' : '#c0392b', fontWeight: 600 }}>{msg}</span>}
           </div>
         </div>

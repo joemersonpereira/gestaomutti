@@ -146,13 +146,34 @@ router.get('/meu-pontos-dia', exigePortal, async (req, res) => {
 router.get('/caixas', exigePortal, soGerente, async (req, res) => {
   const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
-  let sessoes = [], resumo = null;
+  let sessoes = [], resumo = null, pessoal = [];
   if (habilitado()) {
     try { const c = await tes.conferenciaCaixa(EMP, { data, lojaId: s.loja_id || '' }); if (c.ok) { sessoes = c.sessoes || []; resumo = c.resumo; } }
     catch (e) { /* ERP fora do ar */ }
+    // PESSOAL DO DIA: cada operador que operou caixa no dia, com a diferença (quebra de CASH) e os pontos
+    // do Caixa Destaque do próprio dia — a mesma apuração da gestão, escopada na loja do gerente.
+    try {
+      const [q, rk] = await Promise.all([
+        tes.quebras(EMP, { ini: data, fim: data, lojaId: s.loja_id || '' }).catch(() => ({ quebras: [] })),
+        cpontos.rankingPontos(EMP, { ini: data, fim: data, lojaId: s.loja_id || '' }).catch(() => ({ ranking: [] })),
+      ]);
+      const norm = x => String(x || '').trim().toLowerCase();
+      const difByOp = new Map(); // só diferença de CASH (ignora correção de cartão)
+      (q.quebras || []).forEach(d => { if (d.origem === 'correcao_cartao') return; difByOp.set(norm(d.operador), { valor: d.valor, tipo: d.tipo, valorApurado: d.valorApurado, observacao: d.observacao || null, cobranca: d.cobranca?.status || null }); });
+      const ptByOp = new Map();
+      (rk.ranking || []).forEach(o => ptByOp.set(norm(o.operador), { total: Number(o.total) || 0, criterios: o.criterios || [] }));
+      const porNome = new Map();
+      (sessoes || []).forEach(se => { const k = norm(se.operador); if (!porNome.has(k)) porNome.set(k, { operador: se.operador, operadorId: se.operadorId, caixas: 0, fechados: 0, comSessao: true }); const o = porNome.get(k); o.caixas++; if (se.fechado) o.fechados++; });
+      // inclui quem teve diferença/pontos mas não apareceu em sessão (ex.: diferença avulsa)
+      for (const k of new Set([...difByOp.keys(), ...ptByOp.keys()])) {
+        if (!porNome.has(k)) { const nome = (rk.ranking || []).find(o => norm(o.operador) === k)?.operador || (q.quebras || []).find(d => norm(d.operador) === k)?.operador || '—'; porNome.set(k, { operador: nome, operadorId: null, caixas: 0, fechados: 0, comSessao: false }); }
+      }
+      pessoal = [...porNome.entries()].map(([k, o]) => ({ ...o, diferenca: difByOp.get(k) || null, pontos: ptByOp.get(k)?.total ?? 0, criterios: ptByOp.get(k)?.criterios || [] }))
+        .sort((a, b) => b.pontos - a.pontos || a.operador.localeCompare(b.operador));
+    } catch (e) { /* ERP fora: segue sem o pessoal */ }
   }
   const anx = anexosDoDia(s.loja_id, data);
-  res.json({ ok: true, data, loja_id: s.loja_id, sessoes, resumo, anexos: anx });
+  res.json({ ok: true, data, loja_id: s.loja_id, sessoes, resumo, pessoal, anexos: anx });
 });
 
 function anexosDoDia(lojaId, data) {
@@ -231,7 +252,11 @@ router.post('/anexo', exigePortal, soGerente, (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
   if (!['deposito', 'despesa', 'recarga'].includes(b.tipo)) return res.status(400).json({ erro: 'Tipo inválido.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe o arquivo/foto.' });
-  // Várias fotos por dia são permitidas (Joe 2026-12-01: lote com um valor e várias imagens).
+  const ROT = { deposito: 'depósito', despesa: 'despesa', recarga: 'recarga' };
+  if (b.tipo !== 'despesa') { // despesa pode ter várias no dia; depósito/recarga só uma
+    const ja = db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND data=? AND tipo=? LIMIT 1`).get(EMP, s.loja_id || '', data, b.tipo);
+    if (ja) return res.status(409).json({ erro: `Já existe ${ROT[b.tipo]} anexado para esta loja em ${data.split('-').reverse().join('/')}. Exclua o anterior para anexar outro.` });
+  }
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,nome,tipo_mime,dados,origem,criado_por)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
