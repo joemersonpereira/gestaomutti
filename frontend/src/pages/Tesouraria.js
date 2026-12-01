@@ -820,11 +820,11 @@ function QuebrasErp({ API, soControle }) {
                 ? (q.relevante
                     ? (q.cobranca?.status === 'perdoado'
                         ? <button onClick={() => marcar(q, 'pendente')} style={s.actGray}>reabrir</button>
-                        : <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><button onClick={() => perdoar(q)} style={s.actGray}>perdoar</button>{q.tipo === 'falta' && <button onClick={() => abrirApagar(q)} style={{ ...s.actGreen, background: '#fff', color: '#b45309', border: '1px solid #f0c27a' }}>💰 a pagar</button>}</span>)
+                        : <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><button onClick={() => perdoar(q)} style={s.actGray}>perdoar</button><button onClick={() => abrirApagar(q)} style={{ ...s.actGreen, background: '#fff', color: '#b45309', border: '1px solid #f0c27a' }}>💰 a pagar</button></span>)
                     : <span style={{ color: '#bbb' }}>—</span>)
                 : (q.cobranca?.status === 'pendente'
                   ? <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                      {q.tipo === 'falta' && <button onClick={() => marcar(q, 'cobrado')} style={s.actGreen}>cobrar {brl(Math.abs(q.valor))}</button>}
+                      <button onClick={() => marcar(q, 'cobrado')} style={s.actGreen}>cobrar {brl(Math.abs(q.valor))}</button>
                       <button onClick={() => marcar(q, 'pontuado')} style={s.actGray}>só pontuar</button>
                       <button onClick={() => perdoar(q)} style={s.actGray}>perdoar</button>
                     </span>
