@@ -107,8 +107,8 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
     {/* filtros: data + loja (múltipla) */}
     <div style={{ background: '#f8fafc', borderRadius: 10, padding: 10, marginBottom: 12 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>De<br /><input type="date" value={de} onChange={e => setDe(e.target.value)} style={{ ...inp, width: 150, padding: '8px 10px', fontSize: 13.5 }} /></label>
-        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Até<br /><input type="date" value={ate} onChange={e => setAte(e.target.value)} style={{ ...inp, width: 150, padding: '8px 10px', fontSize: 13.5 }} /></label>
+        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>De<br /><input type="date" value={de} min={r?.dataMinima || undefined} onChange={e => setDe(e.target.value)} style={{ ...inp, width: 150, padding: '8px 10px', fontSize: 13.5 }} /></label>
+        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Até<br /><input type="date" value={ate} min={r?.dataMinima || undefined} onChange={e => setAte(e.target.value)} style={{ ...inp, width: 150, padding: '8px 10px', fontSize: 13.5 }} /></label>
         <button onClick={carregar} style={{ background: MARCA, color: '#fff', border: 'none', borderRadius: 10, padding: '9px 14px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer' }}>Aplicar</button>
       </div>
       {lojas.length > 1 && <div style={{ marginTop: 10 }}>
@@ -173,9 +173,10 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
   return <>
     <Topo>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <label style={{ fontSize: 12.5, fontWeight: 600 }}>Dia <input type="date" value={data} onChange={e => setData(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
+        <label style={{ fontSize: 12.5, fontWeight: 600 }}>Dia <input type="date" value={data} min={sessao?.dataMinima || dia?.dataMinima || undefined} onChange={e => setData(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
         {lojasAcesso.length > 1 && <label style={{ fontSize: 12.5, fontWeight: 600 }}>Loja <select value={lojaSel} onChange={e => setLojaSel(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }}>{lojasAcesso.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>}
       </div>
+      {dia?.bloqueado && <div style={{ fontSize: 12, color: '#b45309', background: '#fff7ed', borderRadius: 8, padding: '8px 10px', marginTop: 8 }}>🔒 Consulta disponível só a partir de <b>{(dia.dataMinima || sessao?.dataMinima || '').split('-').reverse().join('/')}</b>. Escolha uma data a partir dessa.</div>}
       {lojasAcesso.length > 1 && dia?.loja_nome && <div style={{ fontSize: 11, color: '#64748b', marginTop: 6 }}>Mostrando <b>{dia.loja_nome}</b> — você responde por {lojasAcesso.length} lojas.</div>}
       {R && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
         <div style={{ flex: '1 1 110px', background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Caixas</div><div style={{ fontSize: 18, fontWeight: 800 }}>{R.total ?? R.sessoes ?? (dia.sessoes || []).length}</div></div>

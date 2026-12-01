@@ -71,6 +71,12 @@ function gerenteLojaAtual(req) {
   if (q && ls.some(l => l.id === q)) return q;
   return ls[0] ? ls[0].id : (req.portal.loja_id || null);
 }
+// Data MÍNIMA de consulta do portal (gerente/caixa só veem a partir dela). Editável em tesouraria_config.
+function dataMin() {
+  try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_data_minima'").get(EMP); return r && /^\d{4}-\d{2}-\d{2}$/.test(String(r.valor || '')) ? r.valor : null; }
+  catch (e) { return null; }
+}
+const antesDoMin = d => { const m = dataMin(); return !!(m && String(d) < m); };
 
 // ── ACESSO: entra por CPF. Acha o colaborador ativo, define o papel e emite um token de sessão. ──
 router.post('/acesso', async (req, res) => {
@@ -98,7 +104,7 @@ router.post('/acesso', async (req, res) => {
   const token = uuid().replace(/-/g, '');
   db.prepare(`INSERT INTO portal_caixa_sessao (token, empresa_id, colaborador_id, cpf, nome, papel, loja_id, erp_uid)
     VALUES (?,?,?,?,?,?,?,?)`).run(token, EMP, colab.id, cpf, colab.nome, papel, lojaIdSessao, erpUids.join(','));
-  res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: lojaNomeSessao || null, loja_id: lojaIdSessao || null, lojas: lojasAcesso, funcao: colab.funcao_nome || null });
+  res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: lojaNomeSessao || null, loja_id: lojaIdSessao || null, lojas: lojasAcesso, funcao: colab.funcao_nome || null, dataMinima: dataMin() });
 });
 
 // middleware: exige uma sessão de portal válida (token emitido em /acesso)
@@ -124,7 +130,9 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
   // Filtros opcionais: de/ate (período) e lojas (CSV de loja_id, múltipla). Default = mês atual.
   const re = /^\d{4}-\d{2}-\d{2}$/;
   const fim = re.test(req.query.ate || '') ? req.query.ate : hojeISO();
-  const ini = re.test(req.query.de || '') ? req.query.de : (hojeISO().slice(0, 8) + '01');
+  const dmin = dataMin();
+  let ini = re.test(req.query.de || '') ? req.query.de : (hojeISO().slice(0, 8) + '01');
+  if (dmin && ini < dmin) ini = dmin; // trava: o caixa só consulta a partir da data mínima
   const lojasSel = new Set(String(req.query.lojas || '').split(',').map(x => x.trim()).filter(Boolean));
   let diferencas = [], resumoDif = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 }, lojasOperou = [], opNome = '', diferencaCobrar = 0;
   const uids = new Set(String(s.erp_uid || '').split(',').filter(Boolean));
@@ -173,7 +181,7 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
     try { db.prepare(`SELECT data, SUM(pontos) pontos FROM caixa_pontos_lancamento WHERE empresa_id=? AND operador_nome=? AND data>=? AND data<=? GROUP BY data`).all(EMP, opNome || s.nome, ini, fim).forEach(r => { manByDay[r.data] = Number(r.pontos) || 0; }); } catch (e) { /* */ }
     diferencas.forEach(d => { d.pontosDia = (autoByDay[d.data] || 0) + (manByDay[d.data] || 0); });
   }
-  res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim },
+  res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim }, dataMinima: dmin,
     pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
     diferencas, resumoDif, diferencaCobrar, pontosPeriodo, regrasAuto, lojasOperou, erpVinculado: uids.size > 0 });
 });
@@ -183,6 +191,7 @@ router.get('/meu-pontos-dia', exigePortal, async (req, res) => {
   const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : null;
   if (!data) return res.status(400).json({ erro: 'Informe a data.' });
+  if (antesDoMin(data)) return res.json({ ok: false, bloqueado: true, dataMinima: dataMin() });
   if (!habilitado()) return res.json({ ok: false, erro: 'ERP indisponível.' });
   try { res.json(await cpontos.pontosDoDia(EMP, { operador: s.nome, data })); }
   catch (e) { res.status(502).json({ erro: e.message }); }
@@ -194,6 +203,7 @@ router.get('/caixas', exigePortal, soGerente, async (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
   const lojas = gerenteLojas(req);          // lojas que este responsável pode ver (1, várias ou todas)
   const lojaAtual = gerenteLojaAtual(req);  // a escolhida (?loja=) ou a 1ª
+  if (antesDoMin(data)) return res.json({ ok: true, data, loja_id: lojaAtual, lojas, bloqueado: true, dataMinima: dataMin(), sessoes: [], resumo: null, pessoal: [], anexos: [] });
   let sessoes = [], resumo = null, pessoal = [];
   // SEMPRE escopado na loja ATUAL. Sem loja NÃO cai para "todas" (unisEmpresa('') devolveria tudo) —
   // melhor mostrar vazio + aviso do que vazar diferenças de outra loja.
@@ -248,6 +258,7 @@ function anexosDoDia(lojaId, data) {
 router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
   const lojaAtual = gerenteLojaAtual(req);
+  if (antesDoMin(data)) return res.json({ data, loja_id: lojaAtual, erp: false, bloqueado: true, dataMinima: dataMin() });
   if (!habilitado() || !lojaAtual) return res.json({ data, loja_id: lojaAtual, erp: false, semLoja: !lojaAtual }); // sem loja = sem indicadores (nunca todas)
   try {
     const nada = () => null;
@@ -273,6 +284,7 @@ router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
 router.get('/orcamento', exigePortal, soGerente, async (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
   const lojaAtual = gerenteLojaAtual(req);
+  if (antesDoMin(data)) return res.json({ data, erp: false, resumo: null, despesas: [], bloqueado: true, dataMinima: dataMin() });
   const unis = lojaAtual ? unisEmpresa(EMP, lojaAtual) : []; // sem loja NÃO busca todas as lojas
   if (!habilitado() || !lojaAtual || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [], semLoja: !lojaAtual });
   try {
@@ -313,6 +325,7 @@ router.post('/anexo', exigePortal, soGerente, (req, res) => {
   const s = req.portal; const b = req.body || {};
   const lojaAtual = gerenteLojaAtual(req); // loja escolhida (body.loja), validada contra as do responsável
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
+  if (antesDoMin(data)) return res.status(403).json({ erro: 'Data anterior ao início do controle (' + (dataMin() || '').split('-').reverse().join('/') + '). Não é possível anexar nessa data.' });
   if (!['deposito', 'despesa', 'recarga'].includes(b.tipo)) return res.status(400).json({ erro: 'Tipo inválido.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe o arquivo/foto.' });
   const ROT = { deposito: 'depósito', despesa: 'despesa', recarga: 'recarga' };
