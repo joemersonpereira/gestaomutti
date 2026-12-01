@@ -58,6 +58,10 @@ const ASSINATURAS = [
   { layout: 'MULVI', operadora: 'Banese / Mulvi', tem: ['data_transacao', 'valor_bruto'] },
   // Cielo: "Detalhado de vendas Cielo" (CSV, ';'); cabeçalho lá embaixo (linha ~23) e CNPJ no preâmbulo.
   { layout: 'CIELO', operadora: 'Cielo', tem: ['nsu/doc', 'forma de pagamento'] },
+  // Opus Polycard / Up Brasil (vale-benefício "Cartão Adiantamento Salarial"): extrato com uma linha
+  // por LANÇAMENTO (venda, comissão, adesão, mensalidade, guia, antecipação, seguro, estornos [R]/[ES]).
+  // Só a linha "TE - Venda à Vista" é venda de cliente — é o que vem grifado de amarelo na planilha.
+  { layout: 'UPBRASIL', operadora: 'Opus Polycard', tem: ['nome lancamento', 'vl.credito'] },
 ];
 
 // tira acento e baixa a caixa — os relatórios variam em acentuação/encoding
@@ -368,9 +372,55 @@ function parseCielo(rows, hi) {
   return out;
 }
 
+// OPUS POLYCARD / UP BRASIL: extrato de vale-benefício. Uma linha por lançamento. SÓ a venda de
+// cliente ("TE - Venda à Vista") interessa — é exatamente o que vem grifado de amarelo na planilha;
+// adesão/mensalidade/guia/comissão/antecipação/seguro e os estornos [R]/[ES] NÃO são venda e ficam
+// de fora de propósito. No ERP essas vendas NÃO vêm como bandeira "UP": entram como cartão comum
+// (foi visto como "02-CREDITO", mas pode ser débito conforme o operador lançou). Por isso NÃO cravamos
+// a forma (grupo=null, igual aos convênios Brasil Card/Bracov): o casamento é por valor+dia (o extrato
+// não traz NSU e a autorização do Policard raramente está no ERP), e não acusamos "modalidade
+// divergente" à toa. A comissão (linha "TE - Comissão" da MESMA autorização) dá o líquido/taxa p/ a
+// trilha do repasse. Valor da venda = Vl.Credito (o que o cliente pagou, igual ao do ERP); loja pelo
+// CNPJ do estabelecimento (cai sozinho no cadastro).
+function parseUpBrasil(rows, hi) {
+  const c = mapaColunas(rows[hi]);
+  const iData = c('data transacao'), iLanc = c('nome lancamento'), iEstabNome = c('estabelecimento'),
+    iCnpj = c('cnpj'), iAut = c('autorizacao'), iNsu = c('nsu'), iCred = c('vl.credito'),
+    iDeb = c('vl.debito'), iProd = c('produto');
+  const ehVenda = r => /^te\s*-\s*venda/.test(chave(r[iLanc]));
+  const ehComissao = r => /^te\s*-\s*comiss/.test(chave(r[iLanc]));
+  // 1ª passada: comissão por autorização (mesma venda) → líquido/taxa reais
+  const comissaoPorAut = new Map();
+  for (const r of rows.slice(hi + 1)) {
+    if (!ehComissao(r)) continue;
+    const aut = txt(r[iAut]); if (!aut) continue;
+    comissaoPorAut.set(aut, (comissaoPorAut.get(aut) || 0) + Math.abs(num(r[iDeb])));
+  }
+  const out = [];
+  for (const r of rows.slice(hi + 1)) {
+    if (!ehVenda(r)) continue;                 // só a venda de verdade (o amarelo); ignora todo o resto
+    const dh = dataHora(r[iData]); if (!dh.data) continue;
+    const bruto = num(r[iCred]); if (!bruto) continue;
+    const aut = vazio(r[iAut]) ? '' : txt(r[iAut]);
+    const com = comissaoPorAut.get(aut) || 0;
+    const liquido = Math.round((bruto - com) * 100) / 100;
+    out.push({
+      data: dh.data, hora: dh.hora,
+      nsu: vazio(r[iNsu]) ? '' : txt(r[iNsu]), autorizacao: aut,
+      cnpj: soDigitos(r[iCnpj]), estabelecimento: '',
+      lojaArquivo: vazio(r[iEstabNome]) ? '' : txt(r[iEstabNome]),
+      valor: bruto, valorLiquido: liquido,
+      taxa: bruto ? Math.round((com / bruto) * 10000) / 100 : 0, parcelas: 1,
+      grupo: null, bandeira: 'Up Brasil', status: 'OK',
+      cliente: '', cartao: '', tipoOperadora: txt(r[iProd]) || 'Vale / benefício',
+    });
+  }
+  return out;
+}
+
 const PARSERS = { REDE: parseRede, BRASILCARD: parseBrasilCard, BRASILCARD_DET: parseBrasilCardDetalhado,
   MULTIMAIS: (rows, hi) => parseLeCard(rows, hi, 'Multi Mais'), LECARD: parseLeCard,
-  BRACOV: parseBracov, NUTRICASH: parseNutricash, MULVI: parseMulvi, CIELO: parseCielo };
+  BRACOV: parseBracov, NUTRICASH: parseNutricash, MULVI: parseMulvi, CIELO: parseCielo, UPBRASIL: parseUpBrasil };
 
 // ── entrada única ──────────────────────────────────────────────────────────
 // buffer = conteúdo do arquivo (xlsx/xls/csv). Devolve { ok, layout, operadora, linhas[], descartadas[] }.
