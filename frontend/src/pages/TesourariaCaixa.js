@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import MultiLojaSelect from '../components/MultiLojaSelect';
 
 // Tesouraria — Fechamento do dia: quando os caixas da loja fecham, anexar os DEPÓSITOS (PDF/foto)
 // e as DESPESAS (foto pela câmera ou puxando da pasta da nuvem onde o gerente subiu).
@@ -57,6 +58,24 @@ export default function TesourariaCaixa({ embed } = {}) {
   const [pend, setPend] = useState({}); // arquivo escolhido (ainda não salvo) por tipo
   const [lendo, setLendo] = useState(''); // tipo que está lendo o valor (OCR)
   const [aberto, setAberto] = useState({}); // seções recolhíveis (Depósitos/Recargas/Despesas) — recolhidas por padrão
+  // Conferência por período: várias lojas + de/até + validação (não interfere no anexar, que é 1 loja/1 dia).
+  const [perAberto, setPerAberto] = useState(false);
+  const [perLojas, setPerLojas] = useState('');       // CSV de loja_id ("" = todas)
+  const [perDe, setPerDe] = useState(hojeStr.slice(0, 8) + '01');
+  const [perAte, setPerAte] = useState(hojeStr);
+  const [perLinhas, setPerLinhas] = useState(null);
+  const [perMsg, setPerMsg] = useState('');
+  const [perLoad, setPerLoad] = useState(false);
+  const carregarPeriodo = useCallback((forcar) => {
+    setPerLoad(true); setPerMsg('');
+    const p = new URLSearchParams(); if (perLojas) p.set('lojas', perLojas); p.set('de', perDe); p.set('ate', perAte); if (forcar) p.set('forcar', '1');
+    API.get('/tesouraria/caixas-periodo?' + p.toString()).then(r => setPerLinhas(r.data.linhas || [])).catch(() => { setPerLinhas([]); setPerMsg('⚠️ Não consegui carregar.'); }).finally(() => setPerLoad(false));
+  }, [API, perLojas, perDe, perAte]);
+  const conferir = (l) => {
+    API.put('/tesouraria/conferencia', { loja_id: l.loja_id, finalizado_ate: l.dia })
+      .then(() => { setPerMsg('✅ ' + l.loja + ' conferida até ' + l.dia.split('-').reverse().join('/') + ' — levada pra aba Conferência dos caixas.'); carregarPeriodo(); setTimeout(() => setPerMsg(''), 6000); })
+      .catch(e => setPerMsg('⚠️ ' + (e.response?.data?.erro || 'Erro ao conferir.')));
+  };
 
   useEffect(() => { API.get('/tesouraria/lojas').then(r => { setLojas(r.data.lojas || []); }).catch(() => {}); /* eslint-disable-next-line */ }, [API]);
   useEffect(() => { API.get('/tesouraria/pasta-config').then(r => { setBase(r.data.base || ''); setSalvarBase(r.data.salvarBase || ''); setDepositoBase(r.data.depositoBase || ''); }).catch(() => {}); }, [API]);
@@ -235,6 +254,47 @@ export default function TesourariaCaixa({ embed } = {}) {
         <button style={s.btn} onClick={() => carregar(true)} title="Recalcula do ERP (ignora o cache salvo)">🔄 Atualizar</button>
         {msg && <span style={{ color: msg.startsWith('⚠️') ? '#b91c1c' : '#15803d', fontSize: 13, fontWeight: 600 }}>{msg}</span>}
       </div>
+
+      {/* Conferência por período: várias lojas + intervalo de datas + validação (leva a data pra aba Conferência). */}
+      {ehGestao && (
+        <div style={{ ...s.card }}>
+          <div onClick={() => { const nv = !perAberto; setPerAberto(nv); if (nv && !perLinhas) carregarPeriodo(); }} style={{ fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7, userSelect: 'none' }}>
+            <span style={{ fontSize: 12, color: '#94a3b8' }}>{perAberto ? '▾' : '▸'}</span>📋 Conferência por período <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 12 }}>· várias lojas · de/até · valida a conferência</span>
+          </div>
+          {perAberto && <div style={{ marginTop: 12 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+              <label style={s.lab}>Lojas<MultiLojaSelect value={perLojas} onChange={setPerLojas} lojas={lojas} /></label>
+              <label style={s.lab}>De<input type="date" style={s.inp} value={perDe} onChange={e => setPerDe(e.target.value)} /></label>
+              <label style={s.lab}>Até<input type="date" style={s.inp} value={perAte} onChange={e => setPerAte(e.target.value)} /></label>
+              <button style={s.btnG} onClick={() => carregarPeriodo()} disabled={perLoad}>{perLoad ? '…' : '🔄 Buscar'}</button>
+              {perMsg && <span style={{ fontSize: 12.5, fontWeight: 600, color: perMsg.startsWith('⚠️') ? '#b91c1c' : '#15803d' }}>{perMsg}</span>}
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>
+                  {['Loja', 'Dia', 'Caixas', 'Diferença', 'Situação', 'Conferido até', 'Ação'].map(h => <th key={h} style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{h}</th>)}
+                </tr></thead>
+                <tbody>
+                  {(perLinhas || []).map((l, i) => (
+                    <tr key={i} style={{ borderTop: '1px solid #f2f2f2', background: l.conferido ? '#f0fdf4' : undefined }}>
+                      <td style={{ padding: '6px 8px', fontWeight: 600 }}>{l.loja}</td>
+                      <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{l.dia.split('-').reverse().join('/')}</td>
+                      <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{l.fechados}/{l.total}{l.fechados < l.total && <span style={{ color: '#b45309' }}> ⏳</span>}</td>
+                      <td style={{ padding: '6px 8px', fontWeight: 700, whiteSpace: 'nowrap', color: l.diferenca < 0 ? '#b91c1c' : l.diferenca > 0 ? '#15803d' : '#94a3b8' }}>{l.diferenca ? (l.diferenca < 0 ? '▼ ' : '▲ ') + brl(Math.abs(l.diferenca)) : '—'}{l.difRelevante > 0 && <span style={{ fontSize: 10.5, color: '#b45309' }}> · {l.difRelevante} relev.</span>}</td>
+                      <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{l.todosFechados ? <span style={{ color: '#15803d', fontWeight: 700 }}>✅ fechado</span> : <span style={{ color: '#b45309', fontWeight: 700 }}>⏳ aberto</span>}</td>
+                      <td style={{ padding: '6px 8px', whiteSpace: 'nowrap', color: l.conferidoAte ? '#15803d' : '#cbd5e1', fontWeight: 600 }}>{l.conferidoAte ? l.conferidoAte.split('-').reverse().join('/') : '—'}</td>
+                      <td style={{ padding: '6px 8px' }}>{l.conferido ? <span style={{ color: '#15803d', fontSize: 11, fontWeight: 700 }}>✓ conferido</span> : <button onClick={() => conferir(l)} style={{ ...s.btnG, padding: '4px 10px', fontSize: 11.5, whiteSpace: 'nowrap' }}>✓ Conferir até {l.dia.split('-').reverse().join('/')}</button>}</td>
+                    </tr>
+                  ))}
+                  {perLinhas && !perLinhas.length && <tr><td colSpan={7} style={{ padding: 16, textAlign: 'center', color: '#94a3b8' }}>Nenhum caixa no período/lojas escolhidos.</td></tr>}
+                  {!perLinhas && <tr><td colSpan={7} style={{ padding: 16, textAlign: 'center', color: '#94a3b8' }}>Escolha as lojas e o período e clique em Buscar.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Conferir grava a <b>última data conferida</b> daquela loja — que aparece na aba <b>Conferência dos caixas</b>. A diferença é a soma das quebras de cash do dia; "relev." = acima da média.</div>
+          </div>}
+        </div>
+      )}
 
       {/* Visão de TODAS as lojas do dia (só quando "Todas"): clique numa loja p/ ver o detalhe e anexar. */}
       {!loja && geral && geral.length > 0 && (

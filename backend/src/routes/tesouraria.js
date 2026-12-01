@@ -53,6 +53,18 @@ router.post('/config', soDiretoriaMeta, (req, res) => res.json(t.setConfig(req.u
 // Conferência dos caixas (data finalizado até + observação por loja).
 router.get('/conferencia', soGestao, (req, res) => res.json({ linhas: t.listConferencia(req.usuario.empresa_id) }));
 router.put('/conferencia', soGestao, (req, res) => { try { res.json(t.setConferencia(req.usuario.empresa_id, { ...req.body, usuario: req.usuario })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+// Conferência POR PERÍODO: caixas + diferença por loja/dia (várias lojas, de/até) + a última data conferida.
+router.get('/caixas-periodo', soGestao, tesCache, async (req, res) => {
+  try {
+    const re = /^\d{4}-\d{2}-\d{2}$/;
+    const de = re.test(req.query.de || '') ? req.query.de : primeiroDoMes();
+    const ate = re.test(req.query.ate || '') ? req.query.ate : hoje();
+    const r = await t.caixasPeriodo(req.usuario.empresa_id, { lojas: req.query.lojas, ini: de, fim: ate });
+    const conf = {}; t.listConferencia(req.usuario.empresa_id).forEach(c => { conf[c.loja_id] = c.finalizado_ate || null; });
+    const linhas = (r.linhas || []).map(l => ({ ...l, conferidoAte: conf[l.loja_id] || null, conferido: !!(conf[l.loja_id] && String(conf[l.loja_id]) >= String(l.dia)) }));
+    res.json({ de, ate, linhas });
+  } catch (e) { res.status(503).json({ erro: 'ERP indisponível para a conferência por período.', detalhe: String(e.message || e) }); }
+});
 router.get('/motivos', soGestao, (req, res) => res.json({ motivos: t.getMotivos(req.usuario.empresa_id) }));
 router.put('/motivos', soGestao, (req, res) => { try { res.json({ motivos: t.setMotivos(req.usuario.empresa_id, req.body.motivos) }); } catch (e) { res.status(400).json({ erro: e.message }); } });
 

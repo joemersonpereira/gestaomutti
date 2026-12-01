@@ -394,6 +394,41 @@ async function conferenciaCaixa(empresaId, { data, lojaId } = {}) {
   return { ok: true, data, sessoes, informadosSemSessao, resumo };
 }
 
+// Caixas + diferença por LOJA e DIA num intervalo (p/ a conferência por período: várias lojas, de/até).
+// Uma linha por (loja, dia) com total de caixas, fechados, diferença de cash e nº de diferenças relevantes.
+async function caixasPeriodo(empresaId, { lojas, ini, fim } = {}) {
+  const unis = unisEmpresa(empresaId, lojas);
+  if (!unis.length || !habilitado()) return { ok: true, linhas: [] };
+  const limiar = Number(getConfig(empresaId).limiar) || 5;
+  const [sess, qb] = await Promise.all([
+    erpQuery(`
+      SELECT s.unidadenegocioid uni, s.datahorainicial::date::text dia,
+        count(*) total, count(*) FILTER (WHERE f.id IS NOT NULL) fechados
+      FROM sessaocaixa s LEFT JOIN fechamentocaixa f ON f.sessaocaixaid=s.id
+      WHERE s.unidadenegocioid = ANY($1::bigint[])
+        AND s.datahorainicial >= $2::date AND s.datahorainicial < ($3::date + 1)
+      GROUP BY s.unidadenegocioid, s.datahorainicial::date`, [unis, ini, fim]),
+    erpQuery(`
+      SELECT q.unidadenegocioid uni, q.datahora::date::text dia,
+        COALESCE(SUM(q.valor),0) dif, count(*) FILTER (WHERE abs(q.valor) > $4) n_relev
+      FROM quebracaixa q
+      WHERE q.unidadenegocioid = ANY($1::bigint[]) AND q.tipo='A' AND q.origemcorrecaocartaoreceberid IS NULL
+        AND q.datahora >= $2::date AND q.datahora < ($3::date + 1)
+      GROUP BY q.unidadenegocioid, q.datahora::date`, [unis, ini, fim, limiar]),
+  ]);
+  const mapLoja = mapaUnidadeLoja(empresaId);
+  const k = (u, d) => u + '|' + d;
+  const difMap = {}; (qb || []).forEach(r => { difMap[k(r.uni, r.dia)] = { dif: Number(r.dif) || 0, nRelev: Number(r.n_relev) || 0 }; });
+  const linhas = (sess || []).map(r => {
+    const loja = mapLoja.get(Number(r.uni));
+    const dd = difMap[k(r.uni, r.dia)] || { dif: 0, nRelev: 0 };
+    const total = Number(r.total) || 0, fechados = Number(r.fechados) || 0;
+    return { loja_id: loja ? loja.id : null, loja: loja ? loja.nome : ('Unid. ' + r.uni), dia: r.dia, total, fechados,
+      diferenca: Math.round(dd.dif * 100) / 100, difRelevante: dd.nRelev, todosFechados: total > 0 && fechados === total };
+  }).sort((a, b) => (a.loja || '').localeCompare(b.loja || '') || (a.dia < b.dia ? 1 : -1)); // loja, depois dia desc
+  return { ok: true, linhas };
+}
+
 // Débitos do operador = quebras marcadas como COBRADO ainda não quitadas (contas a receber do funcionário).
 function debitosOperador(empresaId, { lojaId, incluirPagos } = {}) {
   const nomeLoja = mapaUnidadeLoja(empresaId);
@@ -620,4 +655,4 @@ function setConferencia(empresaId, { loja_id, finalizado_ate, observacao, usuari
   return { ok: true };
 }
 
-module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };
+module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };
