@@ -829,6 +829,9 @@ export function CartaoDespesas({ API }) {
     const p = qs(); p.set('contas', sel);
     API.get(`/contabilidade/orcamento/movimento?${p.toString()}`).then(r => { setMov(r.data.movimento || []); setMovFallback(!!r.data.fallback); }).catch(() => {});
   }, [API, sel, qs]);
+  // Abre o anexo da comprovação (foto/PDF) e marca fiscal/não fiscal (null = volta p/ "a validar").
+  const verAnexo = (c) => { if (!c || !c.anexoId) return; API.get(`/contabilidade/orcamento/comprovacao/${c.anexoId}/arquivo`, { responseType: 'blob' }).then(r => { const u = URL.createObjectURL(r.data); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60000); }).catch(() => {}); };
+  const setFiscal = (c, fiscal) => { if (!c || !c.anexoId) return; API.put(`/contabilidade/orcamento/comprovacao/${c.anexoId}/fiscal`, { fiscal }).then(() => carregarMov()).catch(() => {}); };
   useEffect(() => { carregarMov(); }, [carregarMov]);
 
   const t = resumo.total || { verba: 0, gasto: 0, saldo: 0 };
@@ -909,7 +912,7 @@ export function CartaoDespesas({ API }) {
           )}
           <ScrollX>
             <table style={s.tbl}>
-              <thead><tr>{['Data', 'Tipo', 'Valor', 'Plano de contas', 'Documento', 'Descrição', 'Usuário'].map(h => <th key={h} style={h === 'Valor' ? { ...s.th, textAlign: 'right' } : s.th}>{h}</th>)}</tr></thead>
+              <thead><tr>{['Data', 'Tipo', 'Valor', 'Plano de contas', 'Documento', 'Descrição', 'Usuário', 'Comprovação'].map(h => <th key={h} style={h === 'Valor' ? { ...s.th, textAlign: 'right' } : s.th}>{h}</th>)}</tr></thead>
               <tbody>
                 {mov.map((l, i) => (
                   <tr key={i}>
@@ -920,9 +923,20 @@ export function CartaoDespesas({ API }) {
                     <td style={s.td}>{l.numerodocumento || '—'}</td>
                     <td style={{ ...s.td, whiteSpace: 'normal', maxWidth: 260 }}>{l.descricao || '—'}</td>
                     <td style={s.td}>{l.usuario || '—'}</td>
+                    <td style={s.td}>
+                      {l.credito ? <span style={{ color: '#cbd5e1' }}>—</span>
+                        : l.comprovStatus === 'pendente'
+                          ? <span style={{ color: '#b45309', fontWeight: 700, fontSize: 12 }} title="O gerente ainda não anexou a comprovação pelo portal.">⏳ Pendente</span>
+                          : <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                              {l.comprovacao && l.comprovacao.temFoto && <button onClick={() => verAnexo(l.comprovacao)} style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11.5, cursor: 'pointer', fontWeight: 600, color: '#0d6b5e' }}>📎 ver</button>}
+                              <button onClick={() => setFiscal(l.comprovacao, l.comprovStatus === 'fiscal' ? null : 1)} style={{ border: '1px solid ' + (l.comprovStatus === 'fiscal' ? '#15803d' : '#cbd5e1'), background: l.comprovStatus === 'fiscal' ? '#15803d' : '#fff', color: l.comprovStatus === 'fiscal' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Fiscal</button>
+                              <button onClick={() => setFiscal(l.comprovacao, l.comprovStatus === 'nao_fiscal' ? null : 0)} style={{ border: '1px solid ' + (l.comprovStatus === 'nao_fiscal' ? '#64748b' : '#cbd5e1'), background: l.comprovStatus === 'nao_fiscal' ? '#64748b' : '#fff', color: l.comprovStatus === 'nao_fiscal' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Não fiscal</button>
+                              {l.comprovStatus === 'validar' && <span style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>a validar</span>}
+                            </span>}
+                    </td>
                   </tr>
                 ))}
-                {!mov.length && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={7}>Esta conta não tem lançamento no ERP.</td></tr>}
+                {!mov.length && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={8}>Esta conta não tem lançamento no ERP.</td></tr>}
               </tbody>
             </table>
           </ScrollX>

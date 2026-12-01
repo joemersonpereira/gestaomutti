@@ -42,7 +42,7 @@ async function orcamentoMovimento(unis, { de, ate, contas } = {}) {
   if (lista.length) { params.push(lista); w += ` AND cc.id = ANY($${params.length}::bigint[])`; }
   w += periodo(params, de, ate);
   return erpQuery(`
-    SELECT to_char(m.datahora,'YYYY-MM-DD') AS data, cc.nome AS conta, cc.unidadenegocioid AS loja_erp,
+    SELECT m.id::text AS mov_id, to_char(m.datahora,'YYYY-MM-DD') AS data, cc.nome AS conta, cc.unidadenegocioid AS loja_erp,
       tm.descricao AS tipo, tm.credito, m.valor, m.descricao, m.numerodocumento,
       COALESCE(pu.nome, u.login) AS usuario, pl.nome AS plano_contas
     ${BASE_FROM}

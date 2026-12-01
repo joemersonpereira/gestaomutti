@@ -764,7 +764,22 @@ router.get('/orcamento/movimento', async (req, res) => {
       const extrato = await orcamento.orcamentoMovimento(unis, { de: null, ate: req.query.ate, contas: req.query.contas });
       if (extrato.length) { rows = extrato; fallback = true; }
     }
-    res.json({ movimento: rows, fallback });
+    // Comprovação de cada GASTO: o gerente anexa a foto pelo portal (ref_orcamento = id do lançamento).
+    // A gestão abre o anexo aqui e valida fiscal / não fiscal; sem anexo fica PENDENTE.
+    const emp = req.usuario.empresa_id;
+    const ids = rows.filter(r => !r.credito && r.mov_id).map(r => String(r.mov_id));
+    const comp = {};
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      db.prepare(`SELECT id, ref_orcamento, tipo_mime, fiscal, nome, criado_por FROM tesouraria_anexo WHERE empresa_id=? AND ref_orcamento IN (${ph})`).all(emp, ...ids)
+        .forEach(a => { comp[String(a.ref_orcamento)] = { anexoId: a.id, temFoto: !!a.tipo_mime, fiscal: a.fiscal, nome: a.nome, por: a.criado_por }; });
+    }
+    const movimento = rows.map(r => {
+      if (r.credito) return { ...r }; // verba (crédito do escritório) não precisa de comprovação
+      const c = comp[String(r.mov_id)] || null;
+      return { ...r, comprovacao: c, comprovStatus: c ? (c.fiscal == null ? 'validar' : (c.fiscal ? 'fiscal' : 'nao_fiscal')) : 'pendente' };
+    });
+    res.json({ movimento, fallback });
   } catch (e) { res.status(503).json({ erro: 'ERP indisponível para o movimento do orçamento.', detalhe: String(e.message || e) }); }
 });
 
@@ -775,6 +790,27 @@ router.get('/orcamento/plano', async (req, res) => {
     const rows = await orcamento.orcamentoPorPlano(unis, { de: req.query.de, ate: req.query.ate });
     res.json({ planos: rows });
   } catch (e) { res.status(503).json({ erro: 'ERP indisponível para as categorias do orçamento.', detalhe: String(e.message || e) }); }
+});
+
+// Gestão valida a comprovação de uma despesa do orçamento: fiscal (1) / não fiscal (0) / a validar (null).
+router.put('/orcamento/comprovacao/:anexoId/fiscal', exigePerfil(...PERFIS_ESCRITA), (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const a = db.prepare("SELECT id FROM tesouraria_anexo WHERE id=? AND empresa_id=? AND tipo='orcamento'").get(req.params.anexoId, emp);
+  if (!a) return res.status(404).json({ erro: 'Comprovação não encontrada.' });
+  let fiscal = req.body && req.body.fiscal;
+  fiscal = (fiscal === 1 || fiscal === true || fiscal === '1') ? 1 : (fiscal === 0 || fiscal === false || fiscal === '0') ? 0 : null;
+  db.prepare("UPDATE tesouraria_anexo SET fiscal=?, fiscal_conf_por=?, fiscal_conf_em=datetime('now') WHERE id=? AND empresa_id=?")
+    .run(fiscal, (req.usuario.nome || req.usuario.id || null), req.params.anexoId, emp);
+  res.json({ ok: true, fiscal });
+});
+
+// Gestão abre o anexo (foto/PDF) da comprovação do orçamento.
+router.get('/orcamento/comprovacao/:anexoId/arquivo', (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const a = db.prepare("SELECT nome, tipo_mime, dados FROM tesouraria_anexo WHERE id=? AND empresa_id=? AND tipo='orcamento'").get(req.params.anexoId, emp);
+  if (!a || !a.dados) return res.status(404).end();
+  res.setHeader('Content-Type', a.tipo_mime || 'application/octet-stream');
+  res.end(Buffer.from(String(a.dados).replace(/^data:[^,]+,/, ''), 'base64'));
 });
 
 // ===== AUDITORIA =====
