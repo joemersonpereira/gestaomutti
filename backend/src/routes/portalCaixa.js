@@ -147,15 +147,17 @@ router.get('/caixas', exigePortal, soGerente, async (req, res) => {
   const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
   let sessoes = [], resumo = null, pessoal = [];
-  if (habilitado()) {
-    try { const c = await tes.conferenciaCaixa(EMP, { data, lojaId: s.loja_id || '' }); if (c.ok) { sessoes = c.sessoes || []; resumo = c.resumo; } }
+  // SEMPRE escopado na loja do gerente/responsável. Sem loja_id NÃO cai para "todas as lojas"
+  // (unisEmpresa('') devolveria tudo) — melhor mostrar vazio + aviso do que vazar diferenças de outra loja.
+  if (habilitado() && s.loja_id) {
+    try { const c = await tes.conferenciaCaixa(EMP, { data, lojaId: s.loja_id }); if (c.ok) { sessoes = c.sessoes || []; resumo = c.resumo; } }
     catch (e) { /* ERP fora do ar */ }
     // PESSOAL DO DIA: cada operador que operou caixa no dia, com a diferença (quebra de CASH) e os pontos
     // do Caixa Destaque do próprio dia — a mesma apuração da gestão, escopada na loja do gerente.
     try {
       const [q, rk] = await Promise.all([
-        tes.quebras(EMP, { ini: data, fim: data, lojaId: s.loja_id || '' }).catch(() => ({ quebras: [] })),
-        cpontos.rankingPontos(EMP, { ini: data, fim: data, lojaId: s.loja_id || '' }).catch(() => ({ ranking: [] })),
+        tes.quebras(EMP, { ini: data, fim: data, lojaId: s.loja_id }).catch(() => ({ quebras: [] })),
+        cpontos.rankingPontos(EMP, { ini: data, fim: data, lojaId: s.loja_id }).catch(() => ({ ranking: [] })),
       ]);
       const norm = x => String(x || '').trim().toLowerCase();
       const difByOp = new Map(); // só diferença de CASH (ignora correção de cartão)
@@ -173,7 +175,7 @@ router.get('/caixas', exigePortal, soGerente, async (req, res) => {
     } catch (e) { /* ERP fora: segue sem o pessoal */ }
   }
   const anx = anexosDoDia(s.loja_id, data);
-  res.json({ ok: true, data, loja_id: s.loja_id, sessoes, resumo, pessoal, anexos: anx });
+  res.json({ ok: true, data, loja_id: s.loja_id, semLoja: !s.loja_id, sessoes, resumo, pessoal, anexos: anx });
 });
 
 function anexosDoDia(lojaId, data) {
@@ -187,7 +189,7 @@ function anexosDoDia(lojaId, data) {
 router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
   const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
-  if (!habilitado()) return res.json({ data, loja_id: s.loja_id, erp: false });
+  if (!habilitado() || !s.loja_id) return res.json({ data, loja_id: s.loja_id, erp: false, semLoja: !s.loja_id }); // sem loja = sem indicadores (nunca todas)
   try {
     const nada = () => null;
     const [ind, canc, corr, cup] = await Promise.all([
@@ -212,8 +214,8 @@ router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
 router.get('/orcamento', exigePortal, soGerente, async (req, res) => {
   const s = req.portal;
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
-  const unis = unisEmpresa(EMP, s.loja_id);
-  if (!habilitado() || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [] });
+  const unis = s.loja_id ? unisEmpresa(EMP, s.loja_id) : []; // sem loja_id NÃO busca todas as lojas
+  if (!habilitado() || !s.loja_id || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [], semLoja: !s.loja_id });
   try {
     const mesIni = data.slice(0, 8) + '01';
     const [resumoAll, despAll] = await Promise.all([

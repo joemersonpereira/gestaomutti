@@ -173,6 +173,8 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
       </div>}
     </Topo>
 
+    {dia?.semLoja && <div style={{ ...card }}><div style={{ padding: 14, fontSize: 12.5, color: '#b45309', background: '#fff7ed', borderRadius: 10 }}>Seu acesso ainda não está vinculado a uma loja — por isso as diferenças e os caixas do dia não aparecem. Fale com a Tesouraria.</div></div>}
+
     {(dia?.pessoal || []).length > 0 && <div style={{ ...card }}><div style={{ padding: 16 }}>
       <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>👥 Caixas do dia — diferenças e pontos</div>
       <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 10 }}>Cada operador que rodou caixa em {dataBr(data)}: a diferença (sobra/falta) e os pontos do Caixa Destaque do dia — ao vivo do Alpha 7.</div>
