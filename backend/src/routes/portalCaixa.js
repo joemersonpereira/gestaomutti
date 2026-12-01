@@ -40,6 +40,17 @@ function gerentePorConfig(cpf) {
     return String(r.valor || '').split(',').map(s => s.replace(/\D/g, '')).filter(Boolean).includes(soDig(cpf));
   } catch (e) { return false; }
 }
+// Mapa CPF->loja_id dos RESPONSÁVEIS de loja (tesouraria_config 'portal_responsaveis' = JSON). O
+// responsável acessa o portal detalhado (papel gerente) SEMPRE escopado na loja pela qual responde —
+// esse vínculo SOBREPÕE o loja_id do cadastro (há responsável cadastrado no escritório/outra loja).
+function responsavelLoja(cpf) {
+  try {
+    const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_responsaveis'").get(EMP);
+    if (!r || !r.valor) return null;
+    const mapa = JSON.parse(r.valor) || {};
+    return mapa[soDig(cpf)] || null;
+  } catch (e) { return null; }
+}
 
 // ── ACESSO: entra por CPF. Acha o colaborador ativo, define o papel e emite um token de sessão. ──
 router.post('/acesso', async (req, res) => {
@@ -49,7 +60,11 @@ router.post('/acesso', async (req, res) => {
       FROM colaboradores c LEFT JOIN lojas l ON l.id=c.loja_id LEFT JOIN funcoes f ON f.id=c.funcao_id
       WHERE c.empresa_id=? AND replace(replace(replace(COALESCE(c.cpf,''),'.',''),'-',''),' ','')=? AND COALESCE(c.ativo,1)=1`).get(EMP, cpf);
   if (!colab) return res.status(403).json({ erro: 'CPF não encontrado entre os colaboradores ativos. Procure o RH.' });
-  const papel = (ehGerente(colab) || gerentePorConfig(cpf)) ? 'gerente' : 'caixa';
+  const lojaResp = responsavelLoja(cpf); // loja_id pela qual responde (null se não for responsável cadastrado)
+  const papel = (ehGerente(colab) || gerentePorConfig(cpf) || lojaResp) ? 'gerente' : 'caixa';
+  // Responsável => trava na loja do MAPA (sobrepõe o cadastro). Senão, usa a loja do cadastro.
+  const lojaIdSessao = lojaResp || colab.loja_id || null;
+  const lojaNomeSessao = lojaResp ? ((db.prepare('SELECT nome FROM lojas WHERE id=? AND empresa_id=?').get(lojaResp, EMP) || {}).nome || colab.loja_nome) : colab.loja_nome;
   // usuario(s) do ERP com esse CPF → p/ filtrar as diferenças de caixa do operador
   let erpUids = [];
   if (habilitado()) {
@@ -61,8 +76,8 @@ router.post('/acesso', async (req, res) => {
   }
   const token = uuid().replace(/-/g, '');
   db.prepare(`INSERT INTO portal_caixa_sessao (token, empresa_id, colaborador_id, cpf, nome, papel, loja_id, erp_uid)
-    VALUES (?,?,?,?,?,?,?,?)`).run(token, EMP, colab.id, cpf, colab.nome, papel, colab.loja_id || null, erpUids.join(','));
-  res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: colab.loja_nome || null, loja_id: colab.loja_id || null, funcao: colab.funcao_nome || null });
+    VALUES (?,?,?,?,?,?,?,?)`).run(token, EMP, colab.id, cpf, colab.nome, papel, lojaIdSessao, erpUids.join(','));
+  res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: lojaNomeSessao || null, loja_id: lojaIdSessao || null, funcao: colab.funcao_nome || null });
 });
 
 // middleware: exige uma sessão de portal válida (token emitido em /acesso)
