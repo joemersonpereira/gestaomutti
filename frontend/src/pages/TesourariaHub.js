@@ -263,11 +263,13 @@ function CaixaDestaquePontos({ API }) {
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', marginBottom: 12, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 10, padding: 12 }}>
         <label style={cd.lab}>Ano<input type="number" value={ano} onChange={e => setAno(e.target.value)} style={{ ...cd.inp, width: 90 }} /></label>
         <label style={cd.lab}>Período<select value={modo === 'livre' ? 'livre' : String(tri)} onChange={e => { const v = e.target.value; if (v === 'livre') setModo('livre'); else { setModo('ciclo'); setTri(Number(v)); } }} style={cd.inp}>
-          {Array.from({ length: ciclo.periodos || 4 }, (_, i) => i + 1).map(q => <option key={q} value={q}>{q}º{ciclo.meses === 3 ? ' tri' : ciclo.meses === 1 ? ' mês' : ciclo.meses === 6 ? ' sem' : ciclo.meses === 12 ? ' (ano)' : ''}</option>)}
-          <option value="livre">Personalizado (De/Até)</option>
+          <option value="livre">📅 Data específica (De/Até)</option>
+          {Array.from({ length: ciclo.periodos || 4 }, (_, i) => i + 1).map(q => <option key={q} value={q}>{q}º{ciclo.meses === 3 ? ' tri' : ciclo.meses === 1 ? ' mês' : ciclo.meses === 6 ? ' sem' : ciclo.meses === 12 ? ' (ano)' : ''} (ciclo)</option>)}
         </select></label>
-        {modo === 'livre' && <><label style={cd.lab}>De<input type="date" value={pIni} onChange={e => setPIni(e.target.value)} style={cd.inp} /></label>
-        <label style={cd.lab}>Até<input type="date" value={pFim} onChange={e => setPFim(e.target.value)} style={cd.inp} /></label></>}
+        {modo === 'livre'
+          ? <><label style={cd.lab}>De<input type="date" value={pIni} onChange={e => setPIni(e.target.value)} style={cd.inp} /></label>
+            <label style={cd.lab}>Até<input type="date" value={pFim} onChange={e => setPFim(e.target.value)} style={cd.inp} /></label></>
+          : <button onClick={() => setModo('livre')} style={{ alignSelf: 'flex-end', fontSize: 12, padding: '6px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', fontWeight: 600, color: '#0d6b5e' }} title="Somar os pontos de uma data ou intervalo específico">📅 Data específica</button>}
         <label style={cd.lab}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={cd.inp}><option value="">Todas</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
         <label style={cd.lab}>🔍 Buscar nome<input value={busca} onChange={e => setBusca(e.target.value)} style={{ ...cd.inp, minWidth: 180 }} placeholder="operador" /></label>
         {d?.ciclo && <span style={{ fontSize: 12, color: '#64748b' }}>Apuração <b>{d.ciclo.label}</b> · ganha com ≥ <b>{d.minimo}</b> pts</span>}
