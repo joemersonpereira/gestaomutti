@@ -97,12 +97,12 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
   };
   if (!r) return <Topo>Carregando…</Topo>;
   const d = r.diferencas || []; const rd = r.resumoDif || {}; const lojas = r.lojasOperou || [];
+  const ra = r.regrasAuto; const pontosDif = v => { if (!ra) return null; const a = Math.abs(Number(v) || 0); return a <= ra.limiar ? ra.acerto : a <= 30 ? ra.ate30 : a <= 100 ? ra.de30a100 : ra.acima100; };
   const chip = (on) => ({ fontSize: 12, borderRadius: 999, padding: '4px 11px', cursor: 'pointer', border: '1px solid ' + (on ? MARCA : '#d7dee0'), background: on ? MARCA : '#fff', color: on ? '#fff' : '#334', fontWeight: 600 });
   return <Topo>
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-      <div style={{ flex: '1 1 110px', background: '#f5f8f7', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Meus pontos</div><div style={{ fontSize: 22, fontWeight: 800, color: MARCA }}>{r.pontos?.saldo || 0}</div></div>
-      <div style={{ flex: '1 1 110px', background: '#fef2f2', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Faltas (período)</div><div style={{ fontSize: 22, fontWeight: 800, color: '#c0392b' }}>{brl(rd.valorFalta || 0)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{rd.faltas || 0}x</div></div>
-      <div style={{ flex: '1 1 110px', background: '#ecfdf5', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Sobras (período)</div><div style={{ fontSize: 22, fontWeight: 800, color: '#15803d' }}>{brl(rd.valorSobra || 0)}</div><div style={{ fontSize: 11, color: '#94a3b8' }}>{rd.sobras || 0}x</div></div>
+      <div style={{ flex: '1 1 130px', background: '#f5f8f7', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Meus pontos (período)</div><div style={{ fontSize: 22, fontWeight: 800, color: MARCA }}>{r.pontosPeriodo != null ? r.pontosPeriodo : (r.pontos?.saldo || 0)}</div></div>
+      <div style={{ flex: '1 1 150px', background: '#fef2f2', borderRadius: 10, padding: 12 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>Diferença a ser cobrada</div><div style={{ fontSize: 22, fontWeight: 800, color: '#c0392b' }}>{brl(r.diferencaCobrar || 0)}</div><div style={{ fontSize: 10.5, color: '#94a3b8' }}>só diferenças acima de ±5,00</div></div>
     </div>
     {/* filtros: data + loja (múltipla) */}
     <div style={{ background: '#f8fafc', borderRadius: 10, padding: 10, marginBottom: 12 }}>
@@ -131,7 +131,8 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
               <div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div>
             </div>
             {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
-            <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐ pts do dia</button>
+            {(() => { if (x.origem === 'correcao_cartao') return null; const p = pontosDif(x.valorApurado != null ? x.valorApurado : x.valor); return p != null ? <span style={{ fontSize: 12, fontWeight: 800, color: p < 0 ? '#c0392b' : '#15803d', whiteSpace: 'nowrap' }} title="pontos desta diferença">{p > 0 ? '+' : ''}{p}pt</span> : null; })()}
+            <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐</button>
           </div>
           {pt?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb', fontSize: 12 }}>
             {pt.loading ? <span style={{ color: '#94a3b8' }}>calculando…</span> : pt.erro ? <span style={{ color: '#c0392b' }}>indisponível</span> : <>
@@ -158,6 +159,19 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     setBusy(true); setMsg('');
     try { await api('/anexo', { method: 'POST', token, body: { data, tipo, descricao: desc, valor, nome: arq.nome, tipo_mime: arq.mime, dados: arq.dados } }); setArq(null); setDesc(''); setValor(''); setMsg('✅ Anexado!'); carregar(); }
     catch (e) { setMsg('⚠️ ' + e.message); } finally { setBusy(false); }
+  };
+  // Lote: várias fotos de uma vez com um valor (o valor vai na 1ª; as demais são fotos do mesmo lote).
+  const enviarLote = async (e) => {
+    const files = Array.from(e.target.files || []); e.target.value = ''; if (!files.length) return;
+    setBusy(true); setMsg('⏳ Enviando ' + files.length + ' foto(s)…');
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i]; if (f.size > 8 * 1024 * 1024) continue;
+        const dados = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(f); });
+        await api('/anexo', { method: 'POST', token, body: { data, tipo, descricao: desc + (files.length > 1 ? ` (foto ${i + 1}/${files.length})` : ''), valor: i === 0 ? valor : '', nome: f.name, tipo_mime: f.type, dados } });
+      }
+      setDesc(''); setValor(''); setMsg('✅ ' + files.length + ' foto(s) no lote!'); carregar();
+    } catch (e2) { setMsg('⚠️ ' + e2.message); } finally { setBusy(false); }
   };
   const excluir = async id => { if (!window.confirm('Excluir este anexo?')) return; try { await api('/anexo/' + id, { method: 'DELETE', token }); carregar(); } catch (e) { trata(e); } };
   const R = dia?.resumo; const anexos = dia?.anexos || [];
@@ -213,6 +227,7 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <label style={{ ...bdark, background: '#fff', color: MARCA, border: '1px solid ' + MARCA }}>{arq ? '📎 ' + arq.nome.slice(0, 20) : '📷 Foto / arquivo'}<input type="file" accept="image/*,application/pdf" capture="environment" onChange={pegarArq} style={{ display: 'none' }} /></label>
             <button onClick={anexar} disabled={busy} style={bdark}>{busy ? '…' : 'Anexar'}</button>
+            <label style={{ ...bdark, background: '#fff', color: MARCA, border: '1px solid ' + MARCA }} title="Várias fotos com um valor (lote)">🗂️ Lote<input type="file" accept="image/*" multiple onChange={enviarLote} style={{ display: 'none' }} /></label>
             {msg && <span style={{ fontSize: 12.5, color: msg[0] === '✅' ? '#15803d' : '#c0392b', fontWeight: 600 }}>{msg}</span>}
           </div>
         </div>

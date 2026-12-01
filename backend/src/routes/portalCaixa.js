@@ -90,7 +90,7 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
   const fim = re.test(req.query.ate || '') ? req.query.ate : hojeISO();
   const ini = re.test(req.query.de || '') ? req.query.de : (hojeISO().slice(0, 8) + '01');
   const lojasSel = new Set(String(req.query.lojas || '').split(',').map(x => x.trim()).filter(Boolean));
-  let diferencas = [], resumoDif = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 }, lojasOperou = [];
+  let diferencas = [], resumoDif = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 }, lojasOperou = [], opNome = '', diferencaCobrar = 0;
   const uids = new Set(String(s.erp_uid || '').split(',').filter(Boolean));
   if (uids.size && habilitado()) {
     try {
@@ -99,14 +99,29 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
       const lm = {}; rows.forEach(x => { if (x.lojaId) lm[x.lojaId] = x.loja; });
       lojasOperou = Object.entries(lm).map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome));
       if (lojasSel.size) rows = rows.filter(x => x.lojaId && lojasSel.has(x.lojaId));
-      diferencas = rows.map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, lojaId: x.lojaId, relevante: x.relevante, valorApurado: x.valorApurado, observacao: x.observacao, cobranca: x.cobranca?.status || null }));
+      opNome = rows[0] ? rows[0].operador : '';
+      diferencas = rows.map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, lojaId: x.lojaId, relevante: x.relevante, valorApurado: x.valorApurado, observacao: x.observacao, origem: x.origem, cobranca: x.cobranca?.status || null }));
       diferencas.forEach(d => { if (d.tipo === 'falta') { resumoDif.faltas++; resumoDif.valorFalta += Math.abs(d.valor); } else { resumoDif.sobras++; resumoDif.valorSobra += Math.abs(d.valor); } });
+      // "diferença a ser cobrada": junta falta+sobra com |valor efetivo| > 5 (sobra entra negativo) → total único.
+      diferencas.forEach(d => { if (d.origem === 'correcao_cartao') return; const ef = d.valorApurado != null ? Number(d.valorApurado) : Number(d.valor) || 0; if (Math.abs(ef) > 5) diferencaCobrar -= Math.abs(ef); });
+      diferencaCobrar = Math.round(diferencaCobrar * 100) / 100;
       resumoDif.valorFalta = Math.round(resumoDif.valorFalta * 100) / 100; resumoDif.valorSobra = Math.round(resumoDif.valorSobra * 100) / 100;
     } catch (e) { /* ERP indisponível → mostra só pontos */ }
   }
+  // pontos do operador NO PERÍODO filtrado (soma) + valores das regras automáticas (p/ pontos por diferença).
+  let pontosPeriodo = 0, regrasAuto = null;
+  try { regrasAuto = cpontos.regrasAuto(EMP); } catch (e) { /* */ }
+  if (uids.size && habilitado()) {
+    try {
+      const rk = await cpontos.rankingPontos(EMP, { ini, fim, lojaId: '' });
+      const alvo = String(opNome || s.nome).trim().toLowerCase();
+      const o = (rk.ranking || []).find(x => (x.operador || '').trim().toLowerCase() === alvo) || (rk.ranking || []).find(x => (x.operador || '').trim().toLowerCase() === String(s.nome).trim().toLowerCase());
+      pontosPeriodo = o ? o.total : 0;
+    } catch (e) { /* */ }
+  }
   res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim },
-    pontos: { saldo, lancamentos: lanc },
-    diferencas, resumoDif, lojasOperou, erpVinculado: uids.size > 0 });
+    pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
+    diferencas, resumoDif, diferencaCobrar, pontosPeriodo, regrasAuto, lojasOperou, erpVinculado: uids.size > 0 });
 });
 
 // CAIXA: pontos do Caixa Destaque que EU fiz num dia (engine), inclui ajustes manuais. Sob demanda.
@@ -208,11 +223,7 @@ router.post('/anexo', exigePortal, soGerente, (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
   if (!['deposito', 'despesa', 'recarga'].includes(b.tipo)) return res.status(400).json({ erro: 'Tipo inválido.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe o arquivo/foto.' });
-  const ROT = { deposito: 'depósito', despesa: 'despesa', recarga: 'recarga' };
-  if (b.tipo !== 'despesa') { // despesa pode ter várias no dia; depósito/recarga só uma
-    const ja = db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND data=? AND tipo=? LIMIT 1`).get(EMP, s.loja_id || '', data, b.tipo);
-    if (ja) return res.status(409).json({ erro: `Já existe ${ROT[b.tipo]} anexado para esta loja em ${data.split('-').reverse().join('/')}. Exclua o anterior para anexar outro.` });
-  }
+  // Várias fotos por dia são permitidas (Joe 2026-12-01: lote com um valor e várias imagens).
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,nome,tipo_mime,dados,origem,criado_por)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
