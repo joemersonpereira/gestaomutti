@@ -369,6 +369,7 @@ function ResumoPorLoja({ API }) {
   // agrega por loja usando o valor APURADO quando houver (senão a diferença normal), contando tudo.
   const mapa = {};
   (d?.quebras || []).forEach(q => {
+    if (q.origem === 'correcao_cartao') return; // correção de cartão não é diferença de cash
     const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
     const k = q.loja || '—'; if (!mapa[k]) mapa[k] = { loja: k, nFalta: 0, vFalta: 0, nSobra: 0, vSobra: 0 };
     if (ef > 0) { mapa[k].nFalta++; mapa[k].vFalta += ef; } else if (ef < 0) { mapa[k].nSobra++; mapa[k].vSobra += Math.abs(ef); }
@@ -435,6 +436,7 @@ function FaltasPorCaixa({ API }) {
   // o que está FORA de ±5 (falta < −5,01 / sobra > 5,01). Joe 2026-12-01.
   const mapa = {};
   (d?.quebras || []).forEach(q => {
+    if (q.origem === 'correcao_cartao') return; // correção de cartão não é diferença de cash
     const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0); // apurado tem prioridade
     if (Math.abs(ef) <= 5) return; // dentro de ±5 não entra (acerto)
     const k = (q.operador || '—').trim(); if (!mapa[k]) mapa[k] = { operador: k, login: q.login, nFalta: 0, vFalta: 0, nSobra: 0, vSobra: 0 };
@@ -802,7 +804,7 @@ function QuebrasErp({ API, soControle }) {
             return (
             <tr key={q.id} style={{ borderTop: '1px solid #f2f2f2', background: q.acobrar && q.cobranca?.status === 'pendente' ? '#FFFCF5' : '#fff' }}>
               <td style={s.td}>{dBR(q.data)}</td>
-              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && pontosDif(q.valor) != null && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pontosDif(q.valor) < 0 ? '#C0392B' : '#1E874B' }} title="pontos desta diferença no Caixa Destaque">{pontosDif(q.valor) > 0 ? '+' : ''}{pontosDif(q.valor)}pt</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}</td>
+              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && q.origem !== 'correcao_cartao' && pontosDif(q.valor) != null && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pontosDif(q.valor) < 0 ? '#C0392B' : '#1E874B' }} title="pontos desta diferença no Caixa Destaque">{pontosDif(q.valor) > 0 ? '+' : ''}{pontosDif(q.valor)}pt</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}</td>
               <td style={{ ...s.td, color: '#666' }}>{q.loja}</td>
               <td style={{ ...s.td, fontWeight: 700, color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>
                 {q.tipo === 'falta' ? '▼ falta ' : '▲ sobra '}{brl(Math.abs(q.valor))}{q.relevante ? <span style={{ fontSize: 10, marginLeft: 4, color: '#B7791F' }}>●</span> : ''}
