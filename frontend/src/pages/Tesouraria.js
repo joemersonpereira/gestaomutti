@@ -51,6 +51,7 @@ export default function Tesouraria({ embed, soControle, tabFixa } = {}) {
       {aba === 'atendimento' && ehTesouraria && <AtendimentoCaixa API={API} />}
       {aba === 'debitos' && ehTesouraria && <FaltasPorCaixa API={API} />}
       {aba === 'porloja' && ehTesouraria && <ResumoPorLoja API={API} />}
+      {aba === 'conferencia' && ehTesouraria && <ConferenciaCaixas API={API} />}
       {aba === 'conferencia' && ehTesouraria && <Conferencia API={API} />}
       {aba === 'lancar' && !soControle && ehTesouraria && <Lancar API={API} usuario={usuario} ehTesouraria={ehTesouraria} />}
       {aba === 'justif' && !soControle && <Justificativas API={API} />}
@@ -359,6 +360,36 @@ function Justificativas({ API }) {
 }
 
 // ── Helpers das abas novas ──────────────────────────────────────────────────
+// ── Aba: Conferência dos caixas (substitui a planilha: data finalizado até + obs, por loja) ──
+function ConferenciaCaixas({ API }) {
+  const [linhas, setLinhas] = useState([]); const [msg, setMsg] = useState('');
+  const carregar = useCallback(() => API.get('/tesouraria/conferencia').then(r => setLinhas(r.data.linhas || [])).catch(() => {}), [API]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const upd = (i, k, v) => setLinhas(ls => ls.map((l, j) => j === i ? { ...l, [k]: v } : l));
+  const salvar = (l) => API.put('/tesouraria/conferencia', { loja_id: l.loja_id, finalizado_ate: l.finalizado_ate || null, observacao: l.observacao || null }).then(() => { setMsg('✅ Salvo.'); setTimeout(() => setMsg(''), 2000); carregar(); }).catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro')); setTimeout(() => setMsg(''), 3000); });
+  return (
+    <div style={s.card}>
+      <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>📅 Conferência dos caixas</div>
+      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Até que data cada caixa está <b>finalizado</b> (conferido). Edite a data e a observação e clique em <b>salvar</b>. (Substitui a planilha.)</div>
+      {msg && <div style={{ fontSize: 12.5, color: msg[0] === '✅' ? '#1E874B' : '#C0392B', marginBottom: 8 }}>{msg}</div>}
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+          <thead><tr style={{ textAlign: 'left', color: '#7a8a8c', borderBottom: '2px solid #eef1f4' }}>{['Conta (caixa)', 'Finalizado até', 'Observação', ''].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+          <tbody>{linhas.map((l, i) => (
+            <tr key={l.loja_id} style={{ borderTop: '1px solid #f2f2f2' }}>
+              <td style={{ ...s.td, fontWeight: 600 }}>Caixa {l.apelido || l.loja}</td>
+              <td style={s.td}><input type="date" value={l.finalizado_ate || ''} onChange={e => upd(i, 'finalizado_ate', e.target.value)} style={{ ...s.inp, width: 160 }} /></td>
+              <td style={s.td}><input value={l.observacao || ''} onChange={e => upd(i, 'observacao', e.target.value)} style={{ ...s.inp, width: '100%', minWidth: 180 }} placeholder="observação" /></td>
+              <td style={s.td}><button onClick={() => salvar(l)} style={s.actGreen}>salvar</button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>{linhas.some(l => l.atualizado_em) ? 'Última atualização: ' + (linhas.map(l => l.atualizado_em).filter(Boolean).sort().slice(-1)[0] || '').replace('T', ' ').slice(0, 16) : ''}</div>
+    </div>
+  );
+}
+
 // ── Aba: Resumo por loja (total de diferença por loja, valores de apuração) ──
 function ResumoPorLoja({ API }) {
   const lojas = useLojasTes(API);

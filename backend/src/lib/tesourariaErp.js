@@ -597,4 +597,20 @@ function setSaldoBanco(empresaId, { conta_id, conta_nome, loja_erp, data_concili
   return { ok: true };
 }
 
-module.exports = { getConfig, setConfig, getMotivos, setMotivos, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };
+// ── Conferência dos caixas (substitui a planilha): por loja, até que data está finalizado + obs ──
+function listConferencia(empresaId) {
+  const lojas = db.prepare(`SELECT id, nome, apelido FROM lojas WHERE empresa_id=? AND ativa=1 ORDER BY nome`).all(empresaId);
+  const conf = {}; db.prepare('SELECT loja_id, finalizado_ate, observacao, por, atualizado_em FROM caixa_conferencia WHERE empresa_id=?').all(empresaId).forEach(r => { conf[r.loja_id] = r; });
+  return lojas.map(l => { const c = conf[l.id] || {}; return { loja_id: l.id, loja: l.nome, apelido: l.apelido || '', finalizado_ate: c.finalizado_ate || '', observacao: c.observacao || '', por: c.por || null, atualizado_em: c.atualizado_em || null }; });
+}
+function setConferencia(empresaId, { loja_id, finalizado_ate, observacao, usuario } = {}) {
+  if (!loja_id) throw new Error('Loja não informada.');
+  const fa = /^\d{4}-\d{2}-\d{2}$/.test(String(finalizado_ate || '')) ? finalizado_ate : null;
+  db.prepare(`INSERT INTO caixa_conferencia (loja_id, empresa_id, finalizado_ate, observacao, por, atualizado_em)
+    VALUES (?,?,?,?,?, datetime('now'))
+    ON CONFLICT(loja_id) DO UPDATE SET finalizado_ate=excluded.finalizado_ate, observacao=excluded.observacao, por=excluded.por, atualizado_em=excluded.atualizado_em`)
+    .run(loja_id, empresaId, fa, observacao || null, (usuario && (usuario.nome || usuario.id)) || null);
+  return { ok: true };
+}
+
+module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };

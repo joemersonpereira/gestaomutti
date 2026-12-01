@@ -50,6 +50,9 @@ router.get('/lojas', (req, res) => res.json({ lojas: lojasDoUsuario(req) }));
 router.get('/config', soGestao, (req, res) => res.json(t.getConfig(req.usuario.empresa_id)));
 router.post('/config', soDiretoriaMeta, (req, res) => res.json(t.setConfig(req.usuario.empresa_id, { limiar: req.body.limiar, pontosTopOperador: req.body.pontosTopOperador, pontosDescontoQuebra: req.body.pontosDescontoQuebra, pontosCaixaZerado: req.body.pontosCaixaZerado, escalaNotaCaixa: req.body.escalaNotaCaixa })));
 // Motivos cadastráveis da diferença (aparecem ao perdoar/pagar).
+// Conferência dos caixas (data finalizado até + observação por loja).
+router.get('/conferencia', soGestao, (req, res) => res.json({ linhas: t.listConferencia(req.usuario.empresa_id) }));
+router.put('/conferencia', soGestao, (req, res) => { try { res.json(t.setConferencia(req.usuario.empresa_id, { ...req.body, usuario: req.usuario })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.get('/motivos', soGestao, (req, res) => res.json({ motivos: t.getMotivos(req.usuario.empresa_id) }));
 router.put('/motivos', soGestao, (req, res) => { try { res.json({ motivos: t.setMotivos(req.usuario.empresa_id, req.body.motivos) }); } catch (e) { res.status(400).json({ erro: e.message }); } });
 // Pontos do Caixa Destaque de um operador NUM dia (p/ mostrar na aba Diferenças + ajuste manual).

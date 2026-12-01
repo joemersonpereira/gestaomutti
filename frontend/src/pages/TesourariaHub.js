@@ -21,6 +21,7 @@ const ABAS = [
   ['indicadores', '📈 Meu Setor'],
   ['debitos', '💵 Débitos por caixa'],
   ['porloja', '📊 Por loja'],
+  ['conferencia', '📅 Conferência dos caixas'],
   ['criterios', '🏅 Critérios (pontos)'],
   ['orcamento', '💰 Orçamento loja'],
   ['saldos', '🏦 Saldos (banco)'],
