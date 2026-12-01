@@ -48,7 +48,8 @@ function responsavelLoja(cpf) {
     const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_responsaveis'").get(EMP);
     if (!r || !r.valor) return null;
     const mapa = JSON.parse(r.valor) || {};
-    return mapa[soDig(cpf)] || null;
+    const v = mapa[soDig(cpf)];                 // valor pode ser string (seed) ou { loja, nome } (cadastro)
+    return v == null ? null : (typeof v === 'string' ? v : (v.loja || null));
   } catch (e) { return null; }
 }
 

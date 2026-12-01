@@ -55,6 +55,52 @@ router.get('/conferencia', soGestao, (req, res) => res.json({ linhas: t.listConf
 router.put('/conferencia', soGestao, (req, res) => { try { res.json(t.setConferencia(req.usuario.empresa_id, { ...req.body, usuario: req.usuario })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.get('/motivos', soGestao, (req, res) => res.json({ motivos: t.getMotivos(req.usuario.empresa_id) }));
 router.put('/motivos', soGestao, (req, res) => { try { res.json({ motivos: t.setMotivos(req.usuario.empresa_id, req.body.motivos) }); } catch (e) { res.status(400).json({ erro: e.message }); } });
+
+// ── Responsáveis do portal (CPF → loja): quem acessa o LINK DETALHADO (gerente) travado numa loja ──
+// Guardado em tesouraria_config 'portal_responsaveis' (JSON { "<cpf>": {loja, nome} }); aceita também
+// valor string (loja) dos seeds antigos (migr 419). Só gestão cadastra. O portalCaixa lê esse mesmo mapa.
+const _soDig = s => String(s || '').replace(/\D/g, '');
+function _lerResponsaveis(emp) {
+  try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_responsaveis'").get(emp); return r && r.valor ? (JSON.parse(r.valor) || {}) : {}; }
+  catch (e) { return {}; }
+}
+function _salvarResponsaveis(emp, mapa) {
+  db.prepare(`INSERT INTO tesouraria_config (empresa_id, chave, valor) VALUES (?, 'portal_responsaveis', ?)
+    ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(emp, JSON.stringify(mapa));
+}
+function _nomeColabPorCpf(emp, cpf) {
+  const c = db.prepare("SELECT nome FROM colaboradores WHERE empresa_id=? AND replace(replace(replace(COALESCE(cpf,''),'.',''),'-',''),' ','')=? AND COALESCE(ativo,1)=1").get(emp, cpf);
+  return c ? c.nome : null;
+}
+router.get('/portal-responsaveis', soGestao, (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const mapa = _lerResponsaveis(emp);
+  const lojas = lojasEmpresa(emp); const nomeLoja = id => (lojas.find(l => l.id === id) || {}).nome || id;
+  const lista = Object.entries(mapa).map(([cpf, v]) => {
+    const loja_id = typeof v === 'string' ? v : (v && v.loja) || null;
+    const nomeCad = _nomeColabPorCpf(emp, cpf);
+    const nome = (typeof v === 'object' && v && v.nome) ? v.nome : (nomeCad || '');
+    return { cpf, nome, loja_id, loja_nome: nomeLoja(loja_id), noCadastro: !nomeCad };
+  }).sort((a, b) => (a.loja_nome || '').localeCompare(b.loja_nome || '') || (a.nome || '').localeCompare(b.nome || ''));
+  res.json({ responsaveis: lista, lojas });
+});
+router.post('/portal-responsaveis', soGestao, (req, res) => {
+  const emp = req.usuario.empresa_id; const b = req.body || {};
+  const cpf = _soDig(b.cpf);
+  if (cpf.length !== 11) return res.status(400).json({ erro: 'CPF inválido (11 dígitos).' });
+  if (!b.loja_id || !lojasEmpresa(emp).some(l => l.id === b.loja_id)) return res.status(400).json({ erro: 'Escolha uma loja válida.' });
+  const mapa = _lerResponsaveis(emp);
+  const nome = String(b.nome || '').trim() || _nomeColabPorCpf(emp, cpf) || '';
+  mapa[cpf] = { loja: b.loja_id, nome };
+  _salvarResponsaveis(emp, mapa);
+  res.json({ ok: true, cpf, noCadastro: !_nomeColabPorCpf(emp, cpf) });
+});
+router.delete('/portal-responsaveis/:cpf', soGestao, (req, res) => {
+  const emp = req.usuario.empresa_id; const cpf = _soDig(req.params.cpf);
+  const mapa = _lerResponsaveis(emp);
+  if (mapa[cpf] != null) { delete mapa[cpf]; _salvarResponsaveis(emp, mapa); }
+  res.json({ ok: true });
+});
 // Pontos do Caixa Destaque de um operador NUM dia (p/ mostrar na aba Diferenças + ajuste manual).
 router.get('/pontos/dia', soGestao, async (req, res) => { try { res.json(await cpontos.pontosDoDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data, lojaId: req.query.loja || null })); } catch (e) { res.status(502).json({ erro: e.message }); } });
 // Menu de regras MANUAIS (p/ a ⭐ lançar com o valor pronto) + lançamentos do operador no dia (listar/excluir).
