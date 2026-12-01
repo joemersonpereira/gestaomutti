@@ -54,6 +54,9 @@ router.get('/motivos', soGestao, (req, res) => res.json({ motivos: t.getMotivos(
 router.put('/motivos', soGestao, (req, res) => { try { res.json({ motivos: t.setMotivos(req.usuario.empresa_id, req.body.motivos) }); } catch (e) { res.status(400).json({ erro: e.message }); } });
 // Pontos do Caixa Destaque de um operador NUM dia (p/ mostrar na aba Diferenças + ajuste manual).
 router.get('/pontos/dia', soGestao, async (req, res) => { try { res.json(await cpontos.pontosDoDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data, lojaId: req.query.loja || null })); } catch (e) { res.status(502).json({ erro: e.message }); } });
+// Menu de regras MANUAIS (p/ a ⭐ lançar com o valor pronto) + lançamentos do operador no dia (listar/excluir).
+router.get('/pontos/regras-manuais', soGestao, (req, res) => res.json({ regras: cpontos.regrasManuais(req.usuario.empresa_id) }));
+router.get('/pontos/lancamentos-dia', soGestao, (req, res) => res.json(cpontos.lancamentosDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data })));
 
 // ── Caixa Destaque por PONTOS — critérios CONFIGURÁVEIS (Joe 2026-11-11). tipo auto=sai do ERP/ponto; manual=lançamento avulso. ──
 const _pontosMin = (emp) => { try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='pontos_minimo_premiacao'").get(emp); return r ? (Number(r.valor) || 0) : 30; } catch (e) { return 30; } };

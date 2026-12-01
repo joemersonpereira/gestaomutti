@@ -117,6 +117,8 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
   const { meses, diaCorte, periodos } = pr;
   const reg = regrasMapa(emp);
   const min = minimo(emp);
+  // Tolerância do acerto: diferença dentro de ±limiar (padrão R$5) = ACERTO (+), não penaliza (Joe 2026-12-01).
+  const limiar = (() => { try { return Number(t.getConfig(emp).limiar) || 5; } catch (e) { return 5; } })();
   const pts = ch => (reg[ch] && reg[ch].ativo !== 0 ? Number(reg[ch].pontos) || 0 : 0);
   const ativo = ch => reg[ch] && reg[ch].ativo !== 0;
 
@@ -137,45 +139,20 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
     for (const d of (q.quebras || [])) {
       const perdoadoSemPontos = d.cobranca && d.cobranca.status === 'perdoado' && String(d.cobranca.observacao || '').startsWith('[sem pontos]');
       if (perdoadoSemPontos) continue;
-      if (d.origem === 'sangria') { if (ativo('erro_sangria_dp')) add(d.operador, 'erro_sangria_dp', pts('erro_sangria_dp')); continue; }
-      if (d.origem === 'correcao_cartao') continue; // modalidade errada entra pela conciliação (abaixo), não dobra
+      if (d.origem === 'correcao_cartao') continue; // correção de cartão não é diferença de cash
+      // sangria também é diferença de CASH → entra pelo VALOR. O "erro de sangria" (−2) é MANUAL (a gestão
+      // marca quando SABE que foi sangria; o ERP não classifica isso de forma confiável).
       const abs = Math.abs(Number(d.valor) || 0);
-      if (abs <= 0) continue;
+      if (abs <= limiar) { if (ativo('acerto_caixa')) add(d.operador, 'acerto_caixa', pts('acerto_caixa')); continue; } // dentro de ±limiar = acerto (+2)
       const ch = faixaDiferenca(abs);
       if (ativo(ch)) add(d.operador, ch, pts(ch));
     }
   } catch (e) { /* ERP indisponível: segue sem diferença */ }
 
-  // 2) Modalidade errada = "troca de forma" na conciliação de cartão, por operador.
-  try {
-    if (ativo('modalidade_errada')) {
-      const corr = await cc.correcoes(emp, { ini, fim, lojaId: lojaId || null });
-      for (const o of (corr.porOperador || [])) {
-        if (!o.nome || o.nome === '—') continue;
-        add(o.nome, 'modalidade_errada', pts('modalidade_errada') * (o.n || 0), o.n || 0);
-      }
-    }
-  } catch (e) { /* conciliação indisponível */ }
+  // Regras MANUAIS (modalidade errada, venda na tela, agilidade, pontualidade, erro 3/5 dias, sangria…)
+  // NÃO são mais calculadas aqui: a gestão lança pela ⭐ (viram caixa_pontos_lancamento, somadas abaixo).
 
-  // 2b) Deixar venda/entrega na tela sem baixar = orçamento status 'A' que virou o dia (ERP), por operador.
-  try {
-    if (ativo('tela_sem_baixar')) {
-      const vt = await t.vendasNaTela(emp, { ini, fim, lojaId: lojaId || null });
-      for (const [nome, n] of Object.entries(vt.porOperador || {})) { if (n > 0) add(nome, 'tela_sem_baixar', pts('tela_sem_baixar') * n, n); }
-    }
-  } catch (e) { /* ERP indisponível */ }
-
-  // 2c) Agilidade = retorno DENTRO do SLA no contato de desconto (tesouraria_apagar), por operador.
-  try {
-    if (ativo('agilidade')) {
-      const rows = db.prepare(`SELECT operador, no_prazo FROM tesouraria_apagar
-        WHERE empresa_id=? AND contato_em IS NOT NULL AND retorno_em IS NOT NULL
-          AND substr(contato_em,1,10) >= ? AND substr(contato_em,1,10) <= ?`).all(emp, ini, fim);
-      for (const r of rows) { if (r.no_prazo) add((r.operador || '—').trim(), 'agilidade', pts('agilidade')); }
-    }
-  } catch (e) { /* sem contatos */ }
-
-  // 3) Lançamentos AVULSOS (pontos e critérios manuais) no período.
+  // 3) Lançamentos AVULSOS/MANUAIS (pontos e critérios manuais) no período.
   try {
     const lanc = db.prepare(`SELECT operador_nome, regra_chave, SUM(pontos) pontos, COUNT(*) n
       FROM caixa_pontos_lancamento WHERE empresa_id=? AND data>=? AND data<=? GROUP BY operador_nome, regra_chave`).all(emp, ini, fim);
@@ -190,73 +167,34 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
     }
   } catch (e) { /* ERP indisponível */ }
 
-  // 4b) STREAKS: semanas consecutivas SEM erro (+5/+15/+30/+50) e dias de erro CONSECUTIVOS (−5/−10).
-  //     Base = dias trabalhados por operador (fechamentocaixa) com flag de erro. Semana = Mon-based;
-  //     gaps (semanas não trabalhadas) NÃO quebram a sequência de "sem errar" (folga não é erro).
+  // 4b) SEMANAS SEM ERRAR (automático) — escada que ACUMULA por nível (Joe 2026-12-01):
+  //   1ª sem +5 · 2ª +15 · 3ª +30 · 4ª +50 · depois da 4ª RESETA e recomeça do +5.
+  //   Semana = seg→dom; só conta se trabalhou ≥4 dias; "sem errar" = nenhuma diferença fora de ±limiar.
+  //   Qualquer erro ZERA a sequência. (gaps de semana <4 dias não avançam nem zeram.)
   try {
     const usaStreak = ['sem_erro_1sem', 'sem_erro_2sem', 'sem_erro_3sem', 'sem_erro_4sem'].some(ativo);
-    const usaDiasErro = ativo('erro_3dias') || ativo('erro_5dias');
-    if (usaStreak || usaDiasErro) {
-      const limiar = (() => { try { return t.getConfig(emp).limiar; } catch (e) { return 5; } })(); // micro-diferença (≤ limiar) NÃO é erro
+    if (usaStreak) {
       const dias = await t.diasOperadorCaixa(emp, { ini, fim, lojaId: lojaId || null, limiar });
-      const semanaIdx = s => Math.floor((Date.parse(s + 'T00:00:00Z') / 86400000 + 3) / 7); // índice de semana (seg)
+      const semanaIdx = s => Math.floor((Date.parse(s + 'T00:00:00Z') / 86400000 + 3) / 7); // nº da semana (base segunda)
+      const LADDER = { 1: 'sem_erro_1sem', 2: 'sem_erro_2sem', 3: 'sem_erro_3sem', 4: 'sem_erro_4sem' };
       const porOp = new Map();
       for (const d of (dias || [])) { const k = (d.operador || '—').trim() || '—'; if (!porOp.has(k)) porOp.set(k, []); porOp.get(k).push(d); }
       for (const [nome, lista] of porOp) {
-        lista.sort((a, b) => a.dia < b.dia ? -1 : a.dia > b.dia ? 1 : 0);
-        if (usaStreak) {
-          const wk = new Map(); // semana → errou?
-          for (const d of lista) { const w = semanaIdx(d.dia); wk.set(w, (wk.get(w) || false) || !!d.errou); }
-          let streak = 0, maxStreak = 0;
-          for (const w of [...wk.keys()].sort((a, b) => a - b)) { if (!wk.get(w)) { streak++; if (streak > maxStreak) maxStreak = streak; } else streak = 0; }
-          const ch = maxStreak >= 4 && ativo('sem_erro_4sem') ? 'sem_erro_4sem'
-            : maxStreak >= 3 && ativo('sem_erro_3sem') ? 'sem_erro_3sem'
-              : maxStreak >= 2 && ativo('sem_erro_2sem') ? 'sem_erro_2sem'
-                : maxStreak >= 1 && ativo('sem_erro_1sem') ? 'sem_erro_1sem' : null;
-          if (ch) add(nome, ch, pts(ch), 1);
-        }
-        if (usaDiasErro) {
-          let run = 0, maxRun = 0, lastErr = null;
-          for (const d of lista) {
-            if (d.errou) { const cons = lastErr && ((Date.parse(d.dia) - Date.parse(lastErr)) / 86400000 === 1); run = cons ? run + 1 : 1; if (run > maxRun) maxRun = run; lastErr = d.dia; }
-            else lastErr = null;
-          }
-          const ch = maxRun >= 5 && ativo('erro_5dias') ? 'erro_5dias' : maxRun >= 3 && ativo('erro_3dias') ? 'erro_3dias' : null;
-          if (ch) add(nome, ch, pts(ch), 1);
+        // agrega por semana: nº de dias trabalhados + se houve erro
+        const wk = new Map();
+        for (const d of lista) { const w = semanaIdx(d.dia); const o = wk.get(w) || { dias: 0, erro: false }; o.dias++; if (d.errou) o.erro = true; wk.set(w, o); }
+        let streak = 0;
+        for (const w of [...wk.keys()].sort((a, b) => a - b)) {
+          const s = wk.get(w);
+          if (s.erro) { streak = 0; continue; }          // errou na semana → zera
+          if (s.dias < 4) continue;                       // <4 dias → não avança nem zera
+          streak = (streak % 4) + 1;                      // avança 1→2→3→4→1… (reseta após a 4ª)
+          const ch = LADDER[streak];
+          if (ativo(ch)) add(nome, ch, pts(ch), 1);
         }
       }
     }
-  } catch (e) { /* ERP indisponível: segue sem streak */ }
-
-  // 5) PONTUALIDADE — 1ª batida do Tangerino vs o horário padrão do mês (atraso). Desclassifica acima de 30 min.
-  try {
-    const usaPont = ativo('pontual_1015') || ativo('pontual_1630') || ativo('pontual_mais30');
-    if (usaPont && tang.habilitado()) {
-      // mapa tangerino_id -> nome e id do colaborador (horário é POR OPERADOR)
-      const tgNome = {}, tgId = {};
-      db.prepare("SELECT id, nome, tangerino_id FROM colaboradores WHERE tangerino_id IS NOT NULL AND tangerino_id<>''").all()
-        .forEach(c => { tgNome[String(c.tangerino_id)] = c.nome; tgId[String(c.tangerino_id)] = c.id; });
-      const horCache = {}; // "cid|mm" -> horário (resolve operador→loja→global, com fallback)
-      const horDe = (cid, mm) => { const k = cid + '|' + mm; if (!(k in horCache)) horCache[k] = getHorario(emp, { ano, mes: mm, lojaId: lojaId || '', colaboradorId: cid }); return horCache[k]; };
-      const bat = await tang.todasBatidas({ startDate: ini, endDate: fim, employeeIds: Object.keys(tgNome) });
-      const primeira = {}; // employeeId|dia -> ts mínimo
-      for (const b of bat) {
-        if (!b.dateIn) continue; const ts = Number(b.dateIn); const dia = new Date(ts).toISOString().slice(0, 10);
-        const k = String(b.employeeId) + '|' + dia; if (!(k in primeira) || ts < primeira[k]) primeira[k] = ts;
-      }
-      for (const [k, ts] of Object.entries(primeira)) {
-        const [eid, dia] = k.split('|'); const nome = tgNome[eid]; if (!nome) continue;
-        const dow = new Date(dia + 'T12:00:00').getDay(); if (dow === 0 || dow === 6) continue; // só seg-sex
-        const h = horDe(tgId[eid] || '', Number(dia.slice(5, 7))); if (!h || !h.entrada) continue;
-        const [eh, em] = String(h.entrada).split(':').map(Number);
-        const esperado = new Date(dia + 'T00:00:00'); esperado.setHours(eh || 0, em || 0, 0, 0);
-        const atraso = Math.round((ts - esperado.getTime()) / 60000);
-        if (atraso > 30 && ativo('pontual_mais30')) add(nome, 'pontual_mais30', 0);
-        else if (atraso >= 16 && ativo('pontual_1630')) add(nome, 'pontual_1630', pts('pontual_1630'));
-        else if (atraso >= 10 && ativo('pontual_1015')) add(nome, 'pontual_1015', pts('pontual_1015'));
-      }
-    }
-  } catch (e) { /* Tangerino indisponível: segue sem pontualidade */ }
+  } catch (e) { /* ERP indisponível: segue sem sequência */ }
 
   const ranking = [...ops.values()].map(o => ({
     operador: o.operador, total: r2(o.total), desclassificado: o.desclassificado,
@@ -350,6 +288,21 @@ async function rankingComCache(emp, { ano, tri, lojaId, forcar, ini, fim } = {})
   return { ...r, cache: { salvo: false, atualizado_em: row ? row.atualizado_em : null } };
 }
 
+// Regras AUTOMÁTICAS (calculadas pelo motor) — todo o resto é MANUAL (lançado pela gestão na ⭐).
+const CHAVES_AUTO = new Set(['acerto_caixa', 'dif_ate30', 'dif_30a100', 'dif_acima100', 'sem_erro_1sem', 'sem_erro_2sem', 'sem_erro_3sem', 'sem_erro_4sem']);
+// Lista das regras MANUAIS ativas (p/ o menu da ⭐): chave, label, pontos. Exclui as automáticas.
+function regrasManuais(emp) {
+  const rows = db.prepare('SELECT chave, label, pontos FROM caixa_pontos_regra WHERE empresa_id=? AND COALESCE(ativo,1)=1 ORDER BY pontos DESC, label').all(emp);
+  return rows.filter(r => !CHAVES_AUTO.has(r.chave)).map(r => ({ chave: r.chave, label: r.label || r.chave, pontos: Number(r.pontos) || 0 }));
+}
+// Lançamentos manuais de um operador num dia (p/ listar/excluir na ⭐).
+function lancamentosDia(emp, { operador, data } = {}) {
+  if (!operador || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || ''))) return { ok: false, itens: [], total: 0 };
+  const itens = db.prepare(`SELECT id, regra_chave, pontos, obs, por, criado_em FROM caixa_pontos_lancamento
+    WHERE empresa_id=? AND operador_nome=? AND data=? ORDER BY criado_em DESC`).all(emp, String(operador).trim(), data);
+  return { ok: true, itens, total: itens.reduce((s, x) => s + (Number(x.pontos) || 0), 0) };
+}
+
 // Pontos do Caixa Destaque de UM operador NUM dia (mesma engine do ranking, janela = o dia). Joe 2026-11-30.
 // Usado na aba Diferenças p/ mostrar quantos pontos a pessoa fez naquele dia (e permitir ajuste manual).
 async function pontosDoDia(emp, { operador, data, lojaId } = {}) {
@@ -360,4 +313,4 @@ async function pontosDoDia(emp, { operador, data, lojaId } = {}) {
   return { ok: true, data, operador, total: o ? o.total : 0, criterios: o ? o.criterios : [], encontrado: !!o };
 }
 
-module.exports = { rankingPontos, rankingComCache, pontosDoDia, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };
+module.exports = { rankingPontos, rankingComCache, pontosDoDia, regrasManuais, lancamentosDia, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };

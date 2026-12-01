@@ -604,7 +604,9 @@ function QuebrasErp({ API, soControle }) {
   const removerAv = (q) => { if (!window.confirm('Remover esta diferença avulsa?')) return; API.delete('/tesouraria/diferenca-avulsa/' + String(q.id).replace('av:', '')).then(carregar); };
   const [pontosQuebra, setPontosQuebra] = useState(0); const [czCfg, setCzCfg] = useState(100); const [msg, setMsg] = useState('');
   const [motivos, setMotivos] = useState([]); const [perdoarForm, setPerdoarForm] = useState(null); const [pontosForm, setPontosForm] = useState(null);
+  const [regrasMan, setRegrasMan] = useState([]);
   useEffect(() => { API.get('/tesouraria/motivos').then(r => setMotivos(r.data.motivos || [])).catch(() => {}); }, [API]);
+  useEffect(() => { API.get('/tesouraria/pontos/regras-manuais').then(r => setRegrasMan(r.data.regras || [])).catch(() => {}); }, [API]);
   const carregar = useCallback(() => {
     setCarreg(true);
     API.get('/tesouraria/quebras', { params: { ini, fim, loja } })
@@ -630,12 +632,23 @@ function QuebrasErp({ API, soControle }) {
     marcar(f.q, 'perdoado', (f.comPontos ? '[com pontos] ' : '[sem pontos] ') + txt).then(() => setPerdoarForm(null));
   };
   // Painel de PONTOS do operador NAQUELE dia (engine do Caixa Destaque) + ajuste manual com justificativa.
-  const abrirPontos = (q) => { setPontosForm({ q, loading: true, info: null, pontos: '', obs: '' }); API.get('/tesouraria/pontos/dia', { params: { operador: q.operador, data: q.data, loja: q.lojaId || undefined } }).then(r => setPontosForm(p => p && p.q.id === q.id ? { ...p, loading: false, info: r.data } : p)).catch(() => setPontosForm(p => p ? { ...p, loading: false, info: { erro: true } } : p)); };
+  const carregarPontos = (q) => {
+    API.get('/tesouraria/pontos/dia', { params: { operador: q.operador, data: q.data, loja: q.lojaId || undefined } }).then(r => setPontosForm(p => p && p.q.id === q.id ? { ...p, loading: false, info: r.data } : p)).catch(() => setPontosForm(p => p ? { ...p, loading: false, info: { erro: true } } : p));
+    API.get('/tesouraria/pontos/lancamentos-dia', { params: { operador: q.operador, data: q.data } }).then(r => setPontosForm(p => p && p.q.id === q.id ? { ...p, lancs: r.data.itens || [] } : p)).catch(() => {});
+  };
+  const abrirPontos = (q) => { setPontosForm({ q, loading: true, info: null, lancs: [], pontos: '', obs: '' }); carregarPontos(q); };
+  const lancarRegra = (chave, pontos, label) => {
+    const f = pontosForm; if (!f) return;
+    API.post('/tesouraria/pontos/lancamento', { operador_nome: f.q.operador, regra_chave: chave, pontos: Number(pontos), data: f.q.data, obs: label || '' })
+      .then(() => { setMsg('✅ Lançado: ' + (label || chave)); setTimeout(() => setMsg(''), 2000); carregarPontos(f.q); })
+      .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3000); });
+  };
+  const excluirLanc = (id) => { const f = pontosForm; API.delete('/tesouraria/pontos/lancamento/' + id).then(() => carregarPontos(f.q)).catch(() => {}); };
   const salvarAjustePontos = () => {
-    const f = pontosForm; if (!f || !f.pontos || Number(f.pontos) === 0) { setMsg('⚠️ Informe os pontos do ajuste.'); setTimeout(() => setMsg(''), 2500); return; }
-    if (!f.obs.trim()) { setMsg('⚠️ Justifique o ajuste.'); setTimeout(() => setMsg(''), 2500); return; }
-    API.post('/tesouraria/pontos/lancamento', { operador_nome: f.q.operador, regra_chave: 'avulso', pontos: Number(f.pontos), data: f.q.data, obs: '[ajuste manual] ' + f.obs.trim() })
-      .then(() => { setMsg('✅ Ajuste de pontos lançado.'); setTimeout(() => setMsg(''), 2500); abrirPontos(f.q); })
+    const f = pontosForm; if (!f || !f.pontos || Number(f.pontos) === 0) { setMsg('⚠️ Informe os pontos do avulso.'); setTimeout(() => setMsg(''), 2500); return; }
+    if (!f.obs.trim()) { setMsg('⚠️ Justifique o lançamento.'); setTimeout(() => setMsg(''), 2500); return; }
+    API.post('/tesouraria/pontos/lancamento', { operador_nome: f.q.operador, regra_chave: 'avulso', pontos: Number(f.pontos), data: f.q.data, obs: '[avulso] ' + f.obs.trim() })
+      .then(() => { setMsg('✅ Ponto avulso lançado.'); setTimeout(() => setMsg(''), 2500); setPontosForm(p => p ? { ...p, pontos: '', obs: '' } : p); carregarPontos(f.q); })
       .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3000); });
   };
   // A pagar + contato (Agilidade): registra que a gestão falou com o operador (às X) e ele retornou (às Y).
@@ -807,18 +820,33 @@ function QuebrasErp({ API, soControle }) {
           <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>⭐ Pontos do dia — {pontosForm.q.operador}</div>
           <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>{dBR(pontosForm.q.data)} · Caixa Destaque</div>
           {pontosForm.loading ? <div style={{ color: '#94a3b8', fontSize: 12.5 }}>carregando…</div> : pontosForm.info?.erro ? <div style={{ color: '#C0392B', fontSize: 12.5 }}>Não foi possível calcular os pontos.</div> : <>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#7A4FB0' }}>{pontosForm.info?.total ?? 0} <span style={{ fontSize: 13, color: '#94a3b8', fontWeight: 600 }}>pts neste dia</span></div>
+            <div style={{ fontSize: 26, fontWeight: 800, color: '#7A4FB0' }}>{pontosForm.info?.total ?? 0} <span style={{ fontSize: 13, color: '#94a3b8', fontWeight: 600 }}>pts neste dia (automático + manual)</span></div>
             {pontosForm.info?.criterios?.length > 0 && <div style={{ marginTop: 6, fontSize: 12 }}>{pontosForm.info.criterios.map(c => <div key={c.chave} style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #f2f2f2', padding: '3px 0' }}><span>{c.label}</span><span style={{ fontWeight: 700, color: c.pontos < 0 ? '#C0392B' : '#1E874B' }}>{c.pontos > 0 ? '+' : ''}{c.pontos}</span></div>)}</div>}
-            {!pontosForm.info?.encontrado && <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 6 }}>Sem lançamentos de pontos para este operador neste dia.</div>}
-            <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #e5e7eb' }}>
-              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Ajustar pontuação (manual)</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                <label style={s.fld}>Pontos (+/−)<input type="number" value={pontosForm.pontos} onChange={e => setPontosForm({ ...pontosForm, pontos: e.target.value })} style={{ ...s.inp, width: 100 }} placeholder="ex.: 100 ou -50" /></label>
-                <label style={s.fld}>Justificativa<input value={pontosForm.obs} onChange={e => setPontosForm({ ...pontosForm, obs: e.target.value })} style={{ ...s.inp, minWidth: 180 }} placeholder="por que está ajustando" /></label>
-                <button onClick={salvarAjustePontos} style={s.actGreen}>Lançar ajuste</button>
+            {/* menu de regras MANUAIS — clica, já lança o valor */}
+            {regrasMan.length > 0 && <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed #e5e7eb' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Lançar regra (clica e já aplica o ponto)</div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {regrasMan.map(r => <button key={r.chave} onClick={() => lancarRegra(r.chave, r.pontos, r.label)} style={{ ...s.mv, fontSize: 11.5, padding: '5px 10px' }} title={r.label}>{r.label} <b style={{ color: r.pontos < 0 ? '#C0392B' : '#1E874B' }}>{r.pontos > 0 ? '+' : ''}{r.pontos}</b></button>)}
               </div>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>O ajuste é um lançamento avulso de pontos na data — entra no Caixa Destaque e fica preservado.</div>
+            </div>}
+            {/* ponto avulso (valor livre) */}
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed #e5e7eb' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6 }}>Ponto avulso (valor livre)</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                <label style={s.fld}>Pontos (+/−)<input type="number" value={pontosForm.pontos} onChange={e => setPontosForm({ ...pontosForm, pontos: e.target.value })} style={{ ...s.inp, width: 90 }} placeholder="ex.: 10 ou -5" /></label>
+                <label style={s.fld}>Justificativa<input value={pontosForm.obs} onChange={e => setPontosForm({ ...pontosForm, obs: e.target.value })} style={{ ...s.inp, minWidth: 170 }} placeholder="motivo do avulso" /></label>
+                <button onClick={salvarAjustePontos} style={s.actGreen}>Lançar</button>
+              </div>
             </div>
+            {/* lançamentos manuais do dia — excluir */}
+            {pontosForm.lancs?.length > 0 && <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>Lançamentos manuais deste dia</div>
+              {pontosForm.lancs.map(l => <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 8, borderTop: '1px solid #f2f2f2', padding: '4px 0', fontSize: 12 }}>
+                <span style={{ fontWeight: 700, color: l.pontos < 0 ? '#C0392B' : '#1E874B', minWidth: 34 }}>{l.pontos > 0 ? '+' : ''}{l.pontos}</span>
+                <span style={{ flex: 1, color: '#475569', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={l.obs || l.regra_chave}>{l.obs || l.regra_chave}{l.por ? ' · ' + l.por : ''}</span>
+                <button onClick={() => excluirLanc(l.id)} style={{ ...s.mv, color: '#C0392B', padding: '2px 8px' }}>excluir</button>
+              </div>)}
+            </div>}
           </>}
           <div style={{ marginTop: 12 }}><button onClick={() => setPontosForm(null)} style={s.actGray}>Fechar</button></div>
         </div>
