@@ -754,8 +754,17 @@ router.get('/orcamento/movimento', async (req, res) => {
   try {
     const unis = unisEmpresa(req.usuario.empresa_id, req.query.loja);
     if (!unis.length) return res.json({ movimento: [] });
-    const rows = await orcamento.orcamentoMovimento(unis, { de: req.query.de, ate: req.query.ate, contas: req.query.contas });
-    res.json({ movimento: rows });
+    let rows = await orcamento.orcamentoMovimento(unis, { de: req.query.de, ate: req.query.ate, contas: req.query.contas });
+    let fallback = false;
+    // Clicar no nome da loja tem que SEMPRE trazer os lançamentos da conta no ERP. Se o período
+    // informado não tem movimento nessa conta (ex.: 1º dia do mês, nada lançado ainda) mas a conta
+    // tem saldo, mostramos o EXTRATO que compõe o saldo — todos os lançamentos até a data final
+    // informada — em vez de deixar a tela vazia. Com movimento no período, respeita a data informada.
+    if (!rows.length && req.query.contas) {
+      const extrato = await orcamento.orcamentoMovimento(unis, { de: null, ate: req.query.ate, contas: req.query.contas });
+      if (extrato.length) { rows = extrato; fallback = true; }
+    }
+    res.json({ movimento: rows, fallback });
   } catch (e) { res.status(503).json({ erro: 'ERP indisponível para o movimento do orçamento.', detalhe: String(e.message || e) }); }
 });
 

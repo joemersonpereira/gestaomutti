@@ -807,6 +807,7 @@ export function CartaoDespesas({ API }) {
   const [planos, setPlanos] = useState([]);
   const [sel, setSel] = useState(null); // conta_id selecionada
   const [mov, setMov] = useState([]);
+  const [movFallback, setMovFallback] = useState(false); // true = período vazio, mostrando extrato que compõe o saldo
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState(null);
 
@@ -824,9 +825,9 @@ export function CartaoDespesas({ API }) {
   useEffect(() => { carregar(); }, [carregar]);
 
   const carregarMov = useCallback(() => {
-    if (!sel) { setMov([]); return; }
+    if (!sel) { setMov([]); setMovFallback(false); return; }
     const p = qs(); p.set('contas', sel);
-    API.get(`/contabilidade/orcamento/movimento?${p.toString()}`).then(r => setMov(r.data.movimento || [])).catch(() => {});
+    API.get(`/contabilidade/orcamento/movimento?${p.toString()}`).then(r => { setMov(r.data.movimento || []); setMovFallback(!!r.data.fallback); }).catch(() => {});
   }, [API, sel, qs]);
   useEffect(() => { carregarMov(); }, [carregarMov]);
 
@@ -900,7 +901,12 @@ export function CartaoDespesas({ API }) {
 
       {sel && (
         <div style={{ ...s.card, marginTop: 14 }}>
-          <div style={{ fontWeight: 700, marginBottom: 8 }}>Movimento — {selLinha ? selLinha.conta : ''}</div>
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>Lançamentos no ERP — {selLinha ? selLinha.conta : ''}</div>
+          {movFallback && (
+            <div style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', marginBottom: 10, fontSize: 12.5 }}>
+              Sem lançamento entre <b>{de.split('-').reverse().join('/')}</b> e <b>{ate.split('-').reverse().join('/')}</b>. Mostrando <b>todos os lançamentos da conta até {ate.split('-').reverse().join('/')}</b> — os que compõem o saldo de <b>{selLinha ? brl(selLinha.saldo) : ''}</b>.
+            </div>
+          )}
           <ScrollX>
             <table style={s.tbl}>
               <thead><tr>{['Data', 'Tipo', 'Valor', 'Plano de contas', 'Documento', 'Descrição', 'Usuário'].map(h => <th key={h} style={h === 'Valor' ? { ...s.th, textAlign: 'right' } : s.th}>{h}</th>)}</tr></thead>
@@ -916,7 +922,7 @@ export function CartaoDespesas({ API }) {
                     <td style={s.td}>{l.usuario || '—'}</td>
                   </tr>
                 ))}
-                {!mov.length && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={7}>Sem movimento no período.</td></tr>}
+                {!mov.length && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={7}>Esta conta não tem lançamento no ERP.</td></tr>}
               </tbody>
             </table>
           </ScrollX>
