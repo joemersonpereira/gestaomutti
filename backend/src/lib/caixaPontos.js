@@ -142,7 +142,9 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
       if (d.origem === 'correcao_cartao') continue; // correção de cartão não é diferença de cash
       // sangria também é diferença de CASH → entra pelo VALOR. O "erro de sangria" (−2) é MANUAL (a gestão
       // marca quando SABE que foi sangria; o ERP não classifica isso de forma confiável).
-      const abs = Math.abs(Number(d.valor) || 0);
+      // Quando há APURAÇÃO (gerente corrigiu, ex.: sangria esquecida), os pontos usam o VALOR APURADO
+      // (ex.: falta 99,75 apurada p/ 0,25 → vira acerto +2; o −2 da sangria entra pela ação manual).
+      const abs = Math.abs(d.valorApurado != null ? Number(d.valorApurado) : (Number(d.valor) || 0));
       if (abs <= limiar) { if (ativo('acerto_caixa')) add(d.operador, 'acerto_caixa', pts('acerto_caixa')); continue; } // dentro de ±limiar = acerto (+2)
       const ch = faixaDiferenca(abs);
       if (ativo(ch)) add(d.operador, ch, pts(ch));
