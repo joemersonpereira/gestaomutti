@@ -98,6 +98,21 @@ export default function TesourariaCaixa({ embed } = {}) {
       }
     } catch (e) { /* OCR é opcional */ } finally { setLendo(''); }
   };
+  // LOTE: várias fotos de uma vez com UM valor (ex.: depósito de 40 mil com vários comprovantes).
+  // O valor/descrição do form entra na 1ª foto; as demais vão como fotos do mesmo lote (valor vazio).
+  const escolherLote = async (tipo, files) => {
+    const arr = Array.from(files || []); if (!arr.length) return;
+    const ff = form[tipo] || {};
+    setMsg('⏳ Enviando ' + arr.length + ' foto(s)…');
+    try {
+      for (let i = 0; i < arr.length; i++) {
+        const f = arr[i]; const dados = await lerArq(f);
+        await API.post('/tesouraria/anexos', { loja_id: loja, data, tipo, descricao: (ff.desc || '') + (arr.length > 1 ? ` (foto ${i + 1}/${arr.length})` : ''), valor: (i === 0 && ff.valor !== '') ? Number(ff.valor) : null, plano_contas: ff.plano || null, nome: f.name || ('foto' + (i + 1) + '.jpg'), tipo_mime: f.type, dados, origem: 'foto' });
+      }
+      setForm(f => ({ ...f, [tipo]: (tipo === 'despesa' || tipo === 'orcamento') ? { valor: '', desc: '', plano: '' } : { valor: '', desc: '' } }));
+      setMsg('✅ ' + arr.length + ' foto(s) anexada(s) no lote.'); carregar(); setTimeout(() => setMsg(''), 3000);
+    } catch (e) { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro ao anexar.')); setTimeout(() => setMsg(''), 6000); }
+  };
   const salvarPend = async (tipo) => {
     const p = pend[tipo]; if (!p) return;
     const ff = form[tipo] || {};
@@ -156,6 +171,7 @@ export default function TesourariaCaixa({ embed } = {}) {
           {!p && <>
             <label style={{ ...s.btn, cursor: 'pointer' }}>📎 Anexar<input type="file" accept="application/pdf,image/*" style={{ display: 'none' }} onChange={e => escolher(tipo, e.target.files[0], 'anexo')} /></label>
             <label style={{ ...s.btnG, cursor: 'pointer' }}>📷 Foto<input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={e => escolher(tipo, e.target.files[0], 'foto')} /></label>
+            <label style={{ ...s.btn, cursor: 'pointer' }} title="Um valor + várias fotos (ex.: depósito de 40 mil com vários comprovantes)">🗂️ Lote<input type="file" accept="image/*" multiple style={{ display: 'none' }} onChange={e => escolherLote(tipo, e.target.files)} /></label>
             {temPlano && <button style={s.btn} onClick={() => abrirPasta(tipo)}>☁️ Da pasta</button>}
           </>}
           {p && <>

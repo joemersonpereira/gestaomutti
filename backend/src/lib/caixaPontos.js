@@ -290,6 +290,13 @@ async function rankingComCache(emp, { ano, tri, lojaId, forcar, ini, fim } = {})
 
 // Regras AUTOMÁTICAS (calculadas pelo motor) — todo o resto é MANUAL (lançado pela gestão na ⭐).
 const CHAVES_AUTO = new Set(['acerto_caixa', 'dif_ate30', 'dif_30a100', 'dif_acima100', 'sem_erro_1sem', 'sem_erro_2sem', 'sem_erro_3sem', 'sem_erro_4sem']);
+// Valores das regras AUTOMÁTICAS de diferença/acerto (p/ mostrar os pontos de cada diferença na linha).
+function regrasAuto(emp) {
+  const r = regrasMapa(emp);
+  const v = ch => (r[ch] && r[ch].ativo !== 0 ? Number(r[ch].pontos) || 0 : 0);
+  const limiar = (() => { try { return Number(t.getConfig(emp).limiar) || 5; } catch (e) { return 5; } })();
+  return { limiar, acerto: v('acerto_caixa'), ate30: v('dif_ate30'), de30a100: v('dif_30a100'), acima100: v('dif_acima100') };
+}
 // Lista das regras MANUAIS ativas (p/ o menu da ⭐): chave, label, pontos. Exclui as automáticas.
 function regrasManuais(emp) {
   const rows = db.prepare('SELECT chave, label, pontos FROM caixa_pontos_regra WHERE empresa_id=? AND COALESCE(ativo,1)=1 ORDER BY pontos DESC, label').all(emp);
@@ -313,4 +320,4 @@ async function pontosDoDia(emp, { operador, data, lojaId } = {}) {
   return { ok: true, data, operador, total: o ? o.total : 0, criterios: o ? o.criterios : [], encontrado: !!o };
 }
 
-module.exports = { rankingPontos, rankingComCache, pontosDoDia, regrasManuais, lancamentosDia, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };
+module.exports = { rankingPontos, rankingComCache, pontosDoDia, regrasAuto, regrasManuais, lancamentosDia, lancar, listarLancamentos, removerLancamento, trimestreRange, getHorario, setHorario, listarHorarios, removerHorario, pontoMes, cicloConfig, setCiclo, periodoRange, periodoAtual, periodoLabel };

@@ -56,6 +56,7 @@ router.put('/motivos', soGestao, (req, res) => { try { res.json({ motivos: t.set
 router.get('/pontos/dia', soGestao, async (req, res) => { try { res.json(await cpontos.pontosDoDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data, lojaId: req.query.loja || null })); } catch (e) { res.status(502).json({ erro: e.message }); } });
 // Menu de regras MANUAIS (p/ a ⭐ lançar com o valor pronto) + lançamentos do operador no dia (listar/excluir).
 router.get('/pontos/regras-manuais', soGestao, (req, res) => res.json({ regras: cpontos.regrasManuais(req.usuario.empresa_id) }));
+router.get('/pontos/regras-auto', soGestao, (req, res) => res.json(cpontos.regrasAuto(req.usuario.empresa_id)));
 router.get('/pontos/lancamentos-dia', soGestao, (req, res) => res.json(cpontos.lancamentosDia(req.usuario.empresa_id, { operador: req.query.operador, data: req.query.data })));
 
 // ── Caixa Destaque por PONTOS — critérios CONFIGURÁVEIS (Joe 2026-11-11). tipo auto=sai do ERP/ponto; manual=lançamento avulso. ──
@@ -460,14 +461,10 @@ router.post('/anexos', (req, res) => {
   if (!podeLoja(req, b.loja_id)) return res.status(403).json({ erro: 'Você não tem acesso a essa loja.' });
   if (!['deposito', 'despesa', 'recarga', 'orcamento'].includes(b.tipo)) return res.status(400).json({ erro: 'Tipo inválido.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe o arquivo/foto.' });
-  // Não permite 2º anexo do mesmo tipo na mesma data/loja (a não ser que exclua o anterior).
-  // EXCEÇÃO: 'orcamento' (gastos da verba) pode ter vários lançamentos no mesmo dia.
-  const ROT = { deposito: 'depósito', despesa: 'despesa', recarga: 'recarga', orcamento: 'gasto de orçamento' };
-  if (b.tipo !== 'orcamento') {
-    const ja = db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND data=? AND tipo=? LIMIT 1`).get(req.usuario.empresa_id, b.loja_id, b.data, b.tipo);
-    if (ja) return res.status(409).json({ erro: `Já existe ${ROT[b.tipo]} anexado para esta loja em ${String(b.data).split('-').reverse().join('/')}. Exclua o anterior para anexar outro.` });
-  } else if (b.ref_orcamento) {
-    // comprovação de um lançamento do Alpha 7: só 1 por movimento (exclua p/ trocar).
+  // Vários anexos por dia são PERMITIDOS (Joe 2026-12-01: dá pra anexar várias fotos / lote no mesmo
+  // dia, em depósito/despesa/recarga/orçamento). Só a COMPROVAÇÃO de um lançamento específico do Alpha 7
+  // (ref_orcamento) continua 1 por movimento (exclua p/ trocar).
+  if (b.tipo === 'orcamento' && b.ref_orcamento) {
     const ja = db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND ref_orcamento=? LIMIT 1`).get(req.usuario.empresa_id, String(b.ref_orcamento));
     if (ja) return res.status(409).json({ erro: 'Essa despesa do orçamento já tem comprovação anexada.' });
   }

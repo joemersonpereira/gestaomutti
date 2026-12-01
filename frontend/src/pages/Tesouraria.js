@@ -35,6 +35,7 @@ export default function Tesouraria({ embed, soControle, tabFixa } = {}) {
         {ehTesouraria && <Tab a="atendimento" aba={aba} set={setAba}>🧾 Atendimento do caixa</Tab>}
         {ehTesouraria && <Tab a="conferencia" aba={aba} set={setAba}>✅ Conferência</Tab>}
         {ehTesouraria && <Tab a="debitos" aba={aba} set={setAba}>💵 Débitos por caixa</Tab>}
+        {ehTesouraria && <Tab a="porloja" aba={aba} set={setAba}>📊 Por loja</Tab>}
         {ehTesouraria && <Tab a="exclusoes" aba={aba} set={setAba}>🗑️ Exclusões</Tab>}
         {!soControle && ehTesouraria && <Tab a="lancar" aba={aba} set={setAba}>Lançar</Tab>}
         {!soControle && <Tab a="justif" aba={aba} set={setAba}>{ehTesouraria ? 'Justificativas' : 'Minhas justificativas'}</Tab>}
@@ -49,6 +50,7 @@ export default function Tesouraria({ embed, soControle, tabFixa } = {}) {
       {aba === 'cancelamentos' && ehTesouraria && <CancelamentosPonto API={API} />}
       {aba === 'atendimento' && ehTesouraria && <AtendimentoCaixa API={API} />}
       {aba === 'debitos' && ehTesouraria && <FaltasPorCaixa API={API} />}
+      {aba === 'porloja' && ehTesouraria && <ResumoPorLoja API={API} />}
       {aba === 'conferencia' && ehTesouraria && <Conferencia API={API} />}
       {aba === 'lancar' && !soControle && ehTesouraria && <Lancar API={API} usuario={usuario} ehTesouraria={ehTesouraria} />}
       {aba === 'justif' && !soControle && <Justificativas API={API} />}
@@ -357,6 +359,55 @@ function Justificativas({ API }) {
 }
 
 // ── Helpers das abas novas ──────────────────────────────────────────────────
+// ── Aba: Resumo por loja (total de diferença por loja, valores de apuração) ──
+function ResumoPorLoja({ API }) {
+  const lojas = useLojasTes(API);
+  const [ini, setIni] = useState(inicioMes()); const [fim, setFim] = useState(hojeISO()); const [loja, setLoja] = useState('');
+  const [d, setD] = useState(null); const [carreg, setCarreg] = useState(false);
+  const carregar = useCallback(() => { setCarreg(true); API.get('/tesouraria/quebras', { params: { ini, fim, loja } }).then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false)); }, [API, ini, fim, loja]);
+  useEffect(() => { carregar(); }, [carregar]);
+  // agrega por loja usando o valor APURADO quando houver (senão a diferença normal), contando tudo.
+  const mapa = {};
+  (d?.quebras || []).forEach(q => {
+    const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
+    const k = q.loja || '—'; if (!mapa[k]) mapa[k] = { loja: k, nFalta: 0, vFalta: 0, nSobra: 0, vSobra: 0 };
+    if (ef > 0) { mapa[k].nFalta++; mapa[k].vFalta += ef; } else if (ef < 0) { mapa[k].nSobra++; mapa[k].vSobra += Math.abs(ef); }
+  });
+  const linhas = Object.values(mapa).map(o => ({ ...o, saldo: o.vSobra - o.vFalta })).sort((a, b) => b.vFalta - a.vFalta);
+  const tot = linhas.reduce((t, o) => ({ nFalta: t.nFalta + o.nFalta, vFalta: t.vFalta + o.vFalta, nSobra: t.nSobra + o.nSobra, vSobra: t.vSobra + o.vSobra }), { nFalta: 0, vFalta: 0, nSobra: 0, vSobra: 0 });
+  const saldoGeral = tot.vSobra - tot.vFalta;
+  return (<>
+    <PeriodoTes {...{ ini, setIni, fim, setFim, loja, setLoja, lojas }} />
+    <div style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>💡 Total de diferença <b>por loja</b> no período, usando o <b>valor apurado</b> quando houver (o valor corrigido após ajuste). Falta e sobra somadas em módulo; saldo = sobra − falta.</div>
+    <div style={s.card}>
+      {carreg ? <div style={s.vazio}>carregando…</div> : !linhas.length ? <div style={s.vazio}>Nenhuma diferença no período.</div> :
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+          <thead><tr style={{ textAlign: 'left', color: '#7a8a8c', borderBottom: '2px solid #eef1f4' }}>{['Loja', 'Faltas', 'Total falta', 'Sobras', 'Total sobra', 'Saldo'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {linhas.map(o => <tr key={o.loja} style={{ borderTop: '1px solid #f2f2f2' }}>
+              <td style={{ ...s.td, fontWeight: 600 }}>{o.loja}</td>
+              <td style={s.td}>{o.nFalta}</td>
+              <td style={{ ...s.td, color: '#C0392B', fontWeight: 700 }}>{brl(o.vFalta)}</td>
+              <td style={s.td}>{o.nSobra}</td>
+              <td style={{ ...s.td, color: '#1E874B' }}>{brl(o.vSobra)}</td>
+              <td style={{ ...s.td, fontWeight: 700, color: o.saldo < 0 ? '#C0392B' : '#1E874B' }}>{brl(o.saldo)}</td>
+            </tr>)}
+            <tr style={{ borderTop: '2px solid #e5e7eb', background: '#f8fafc', fontWeight: 800 }}>
+              <td style={s.td}>GERAL</td>
+              <td style={s.td}>{tot.nFalta}</td>
+              <td style={{ ...s.td, color: '#C0392B' }}>{brl(tot.vFalta)}</td>
+              <td style={s.td}>{tot.nSobra}</td>
+              <td style={{ ...s.td, color: '#1E874B' }}>{brl(tot.vSobra)}</td>
+              <td style={{ ...s.td, color: saldoGeral < 0 ? '#C0392B' : '#1E874B' }}>{brl(saldoGeral)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>}
+    </div>
+  </>);
+}
+
 // ── Aba: Débitos do operador (quebras cobradas em aberto) ───────────────────
 // "Débitos por caixa" sem cobrança (Joe 2026-11-11): faltas e sobras agregadas por operador no período,
 // só leitura (quem teve diferença e quanto). Substitui o antigo DebitosOperador (que dependia da cobrança).
@@ -380,20 +431,31 @@ function FaltasPorCaixa({ API }) {
   const quitarTodos = () => { if (!window.confirm('Quitar TODOS os descontos em aberto de uma vez?')) return; API.post('/tesouraria/apagar/quitar-todos', {}).then(carregarAp); };
   const removerAp = (id) => { if (!window.confirm('Remover este lançamento a pagar?')) return; API.delete(`/tesouraria/apagar/${id}`).then(carregarAp); };
   const salvarCfg = (diaCorte, slaHoras) => API.put('/tesouraria/apagar-config', { diaCorte, slaHoras }).then(() => { setCfgEdit(false); carregarAp(); });
+  // Débitos por operador: usa o VALOR APURADO quando houver (senão a diferença normal) e só conta
+  // o que está FORA de ±5 (falta < −5,01 / sobra > 5,01). Joe 2026-12-01.
   const mapa = {};
   (d?.quebras || []).forEach(q => {
+    const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0); // apurado tem prioridade
+    if (Math.abs(ef) <= 5) return; // dentro de ±5 não entra (acerto)
     const k = (q.operador || '—').trim(); if (!mapa[k]) mapa[k] = { operador: k, login: q.login, nFalta: 0, vFalta: 0, nSobra: 0, vSobra: 0 };
-    const v = Number(q.valor) || 0;
-    if (q.tipo === 'falta') { mapa[k].nFalta++; mapa[k].vFalta += Math.abs(v); } else { mapa[k].nSobra++; mapa[k].vSobra += v; }
+    if (ef > 0) { mapa[k].nFalta++; mapa[k].vFalta += Math.abs(ef); } else { mapa[k].nSobra++; mapa[k].vSobra += Math.abs(ef); }
   });
-  let linhas = Object.values(mapa).map(o => ({ ...o, saldo: o.vSobra - o.vFalta }));
-  linhas = linhas.filter(o => !busca.trim() || o.operador.toLowerCase().includes(busca.trim().toLowerCase())).sort((a, b) => b.vFalta - a.vFalta);
+  const linhasBase = Object.values(mapa).map(o => ({ ...o, saldo: o.vSobra - o.vFalta })).filter(o => !busca.trim() || o.operador.toLowerCase().includes(busca.trim().toLowerCase()));
+  const COLS_DEB = [
+    { k: 'operador', label: 'Operador', tipo: 'txt', get: o => o.operador || '' },
+    { k: 'nFalta', label: 'Faltas', tipo: 'num', get: o => o.nFalta },
+    { k: 'vFalta', label: 'Total falta', tipo: 'num', get: o => o.vFalta },
+    { k: 'nSobra', label: 'Sobras', tipo: 'num', get: o => o.nSobra },
+    { k: 'vSobra', label: 'Total sobra', tipo: 'num', get: o => o.vSobra },
+    { k: 'saldo', label: 'Saldo', tipo: 'num', get: o => o.saldo },
+  ];
+  const { linhas, ordem: ordemDeb, clicar: clicarDeb, seta: setaDeb } = useOrdenavel(linhasBase, COLS_DEB, { col: 'vFalta', dir: 'desc' });
   return (
     <>
       <PeriodoTes {...{ ini, setIni, fim, setFim, loja, setLoja, lojas }}>
         <label style={s.fld}>🔍 Pessoa<input value={busca} onChange={e => setBusca(e.target.value)} style={{ ...s.inp, minWidth: 150 }} placeholder="operador" /></label>
       </PeriodoTes>
-      <div style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>💡 Faltas e sobras por operador no período (só leitura). Não cobra o operador — é acompanhamento da gestão. Para apurar/perdoar, use a aba <b>Diferenças</b>.</div>
+      <div style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>💡 Diferença por operador no período, usando o <b>valor apurado</b> quando houver (senão a diferença normal) e só o que está <b>fora de ±5,00</b>. Clique no cabeçalho pra ordenar. Para apurar/perdoar, use a aba <b>Diferenças</b>.</div>
 
       {apMsg && <div style={{ ...s.card, fontSize: 12.5, color: apMsg[0] === '✅' ? '#1E874B' : '#B7791F' }}>{apMsg}</div>}
       {/* Seção: A pagar / desconto — no topo da tela */}
@@ -429,7 +491,7 @@ function FaltasPorCaixa({ API }) {
         {carreg ? <div style={s.vazio}>carregando…</div> : !linhas.length ? <div style={s.vazio}>Nenhuma diferença no período.</div> :
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-            <thead><tr style={{ textAlign: 'left', color: '#7a8a8c', borderBottom: '2px solid #eef1f4' }}>{['Operador', 'Faltas', 'Total falta', 'Sobras', 'Total sobra', 'Saldo', 'Ação'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+            <thead><tr style={{ textAlign: 'left', color: '#7a8a8c', borderBottom: '2px solid #eef1f4' }}>{COLS_DEB.map(c => <ThOrd key={c.k} c={c} ordem={ordemDeb} clicar={clicarDeb} seta={setaDeb} base={s.th} />)}<th style={s.th}>Ação</th></tr></thead>
             <tbody>{linhas.map(o => {
               const difs = (d?.quebras || []).filter(q => (q.operador || '').trim() === o.operador);
               return (
@@ -604,9 +666,12 @@ function QuebrasErp({ API, soControle }) {
   const removerAv = (q) => { if (!window.confirm('Remover esta diferença avulsa?')) return; API.delete('/tesouraria/diferenca-avulsa/' + String(q.id).replace('av:', '')).then(carregar); };
   const [pontosQuebra, setPontosQuebra] = useState(0); const [czCfg, setCzCfg] = useState(100); const [msg, setMsg] = useState('');
   const [motivos, setMotivos] = useState([]); const [perdoarForm, setPerdoarForm] = useState(null); const [pontosForm, setPontosForm] = useState(null);
-  const [regrasMan, setRegrasMan] = useState([]);
+  const [regrasMan, setRegrasMan] = useState([]); const [regrasAuto, setRegrasAuto] = useState(null);
   useEffect(() => { API.get('/tesouraria/motivos').then(r => setMotivos(r.data.motivos || [])).catch(() => {}); }, [API]);
   useEffect(() => { API.get('/tesouraria/pontos/regras-manuais').then(r => setRegrasMan(r.data.regras || [])).catch(() => {}); }, [API]);
+  useEffect(() => { API.get('/tesouraria/pontos/regras-auto').then(r => setRegrasAuto(r.data)).catch(() => {}); }, [API]);
+  // pontos automáticos de UMA diferença (pelo valor): acerto (±limiar) ou faixa.
+  const pontosDif = (valor) => { if (!regrasAuto) return null; const a = Math.abs(Number(valor) || 0); return a <= regrasAuto.limiar ? regrasAuto.acerto : a <= 30 ? regrasAuto.ate30 : a <= 100 ? regrasAuto.de30a100 : regrasAuto.acima100; };
   const carregar = useCallback(() => {
     setCarreg(true);
     API.get('/tesouraria/quebras', { params: { ini, fim, loja } })
@@ -737,7 +802,7 @@ function QuebrasErp({ API, soControle }) {
             return (
             <tr key={q.id} style={{ borderTop: '1px solid #f2f2f2', background: q.acobrar && q.cobranca?.status === 'pendente' ? '#FFFCF5' : '#fff' }}>
               <td style={s.td}>{dBR(q.data)}</td>
-              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do Caixa Destaque deste operador neste dia + ajuste manual">⭐ pts</button>}</td>
+              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && pontosDif(q.valor) != null && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pontosDif(q.valor) < 0 ? '#C0392B' : '#1E874B' }} title="pontos desta diferença no Caixa Destaque">{pontosDif(q.valor) > 0 ? '+' : ''}{pontosDif(q.valor)}pt</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}</td>
               <td style={{ ...s.td, color: '#666' }}>{q.loja}</td>
               <td style={{ ...s.td, fontWeight: 700, color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>
                 {q.tipo === 'falta' ? '▼ falta ' : '▲ sobra '}{brl(Math.abs(q.valor))}{q.relevante ? <span style={{ fontSize: 10, marginLeft: 4, color: '#B7791F' }}>●</span> : ''}
@@ -763,7 +828,7 @@ function QuebrasErp({ API, soControle }) {
                     </span>
                   : <button onClick={() => marcar(q, 'pendente')} style={s.actGray}>reabrir</button>)}
               </td>
-              <td style={{ ...s.td, color: '#999', fontSize: 11, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>{q.observacao || q.justificativaErp || ''}</td>
+              <td style={{ ...s.td, fontSize: 11, maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>{(q.cobranca?.status === 'perdoado' || q.cobranca?.status === 'cobrado') ? <span style={{ color: '#1E874B', fontWeight: 600 }}>✓ resolvido{q.observacao ? ' · ' + q.observacao : ''}</span> : <span style={{ color: '#999' }}>{q.observacao || q.justificativaErp || ''}</span>}</td>
             </tr>); })}</tbody>
         </table></div>}
       </div>
