@@ -38,11 +38,16 @@ async function extrato(unis, { de, ate } = {}) {
   if (ate) { params.push(ate); w += ` AND m.datahora < ($${params.length}::date + interval '1 day')`; }
   return erpQuery(`
     SELECT cc.unidadenegocioid AS loja_erp, cc.nome AS cofre,
-      to_char(m.datahora,'YYYY-MM-DD HH24:MI') AS datahora, tm.descricao AS tipo_mov,
-      tm.credito, m.valor, m.saldo, m.descricao, m.numerodocumento
+      to_char(m.datahora,'YYYY-MM-DD HH24:MI') AS datahora, to_char(m.datahora,'YYYY-MM-DD') AS data,
+      to_char(m.datahorainclusao,'YYYY-MM-DD HH24:MI') AS incluido, to_char(m.datahorainclusao,'YYYY-MM-DD') AS data_inclusao,
+      -- dias de RETROATIVIDADE: quanto a data do lançamento é ANTERIOR ao dia em que foi digitado.
+      GREATEST(0, (m.datahorainclusao::date - m.datahora::date))::int AS dias_retro,
+      COALESCE(pu.nome, u.login) AS usuario,
+      tm.descricao AS tipo_mov, tm.credito, m.valor, m.saldo, m.descricao, m.numerodocumento
     FROM movimentacaocontacorrente m
     JOIN contacorrente cc ON cc.id = m.contacorrenteid AND ${COFRE}
     LEFT JOIN tipomovimentacaocontacorrente tm ON tm.id = m.tipomovimentacaocontacorrenteid
+    LEFT JOIN usuario u ON u.id = m.usuarioid LEFT JOIN pessoa pu ON pu.id = u.pessoaid
     WHERE ${w}
     ORDER BY m.datahora DESC, m.id DESC
     LIMIT 3000`, params);

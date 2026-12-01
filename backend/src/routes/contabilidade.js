@@ -549,9 +549,17 @@ router.get('/cofre/extrato', async (req, res) => {
   try {
     const emp = req.usuario.empresa_id;
     const unis = unisEmpresa(emp, req.query.loja);
-    if (!unis.length) return res.json({ extrato: [] });
-    const rows = await cofre.extrato(unis, { de: req.query.de, ate: req.query.ate });
-    res.json({ extrato: rotular(rows, mapaLojas(emp)) });
+    if (!unis.length) return res.json({ extrato: [], resumo: [], nRetro: 0, retro: 1 });
+    // Alerta de data RETROATIVA: avisa lançamentos com data >= N dias ANTES do dia em que foram digitados
+    // (ex.: caixa de 01/12 com lançamento datado 25/11). N é personalizável (?retro=, padrão 1).
+    const retro = Number.isFinite(Number(req.query.retro)) && Number(req.query.retro) >= 0 ? Number(req.query.retro) : 3;
+    const rows = rotular(await cofre.extrato(unis, { de: req.query.de, ate: req.query.ate }), mapaLojas(emp));
+    const extrato = rows.map(r => ({ ...r, retroativo: retro > 0 && (Number(r.dias_retro) || 0) >= retro }));
+    // resumo por tipo de movimentação (sangria, despesa, depósito, …)
+    const porTipo = {};
+    extrato.forEach(r => { const k = r.tipo_mov || '—'; const o = porTipo[k] || { tipo: k, n: 0, total: 0, credito: !!r.credito }; o.n++; o.total += Number(r.valor) || 0; porTipo[k] = o; });
+    const resumo = Object.values(porTipo).map(o => ({ ...o, total: Math.round(o.total * 100) / 100 })).sort((a, b) => Math.abs(b.total) - Math.abs(a.total));
+    res.json({ extrato, resumo, nRetro: extrato.filter(r => r.retroativo).length, retro });
   } catch (e) { res.status(503).json({ erro: 'ERP indisponível.', detalhe: String(e.message || e) }); }
 });
 

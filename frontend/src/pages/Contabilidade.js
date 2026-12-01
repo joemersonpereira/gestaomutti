@@ -499,6 +499,8 @@ function CofreCaixa({ API }) {
   const [ate, setAte] = useState(hojeStr);
   const [saldos, setSaldos] = useState([]); const [totSaldo, setTotSaldo] = useState({ saldo: 0, fundo_fixo: 0, caixa_liquido: 0 });
   const [fech, setFech] = useState([]); const [extrato, setExtrato] = useState([]);
+  const [resumoCofre, setResumoCofre] = useState([]); const [nRetro, setNRetro] = useState(0);
+  const [retro, setRetro] = useState(() => { try { return Number(localStorage.getItem('cofre_retro')) || 3; } catch (e) { return 3; } }); // dias p/ alertar data retroativa (personalizável)
   const [fundos, setFundos] = useState({}); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(null);
 
   const carregar = useCallback(() => {
@@ -510,9 +512,9 @@ function CofreCaixa({ API }) {
     } else if (sub === 'fechamento') {
       API.get(`/contabilidade/cofre/fechamento?${L}de=${de}&ate=${ate}`).then(r => setFech(r.data.fechamento || [])).catch(e => setErro(e.response?.data?.erro || 'Erro.')).finally(() => setCarregando(false));
     } else {
-      API.get(`/contabilidade/cofre/extrato?${L}de=${de}&ate=${ate}`).then(r => setExtrato(r.data.extrato || [])).catch(e => setErro(e.response?.data?.erro || 'Erro.')).finally(() => setCarregando(false));
+      API.get(`/contabilidade/cofre/extrato?${L}de=${de}&ate=${ate}&retro=${retro}`).then(r => { setExtrato(r.data.extrato || []); setResumoCofre(r.data.resumo || []); setNRetro(r.data.nRetro || 0); }).catch(e => setErro(e.response?.data?.erro || 'Erro.')).finally(() => setCarregando(false));
     }
-  }, [API, sub, loja, posicao, de, ate]);
+  }, [API, sub, loja, posicao, de, ate, retro]);
   useEffect(() => { carregar(); }, [carregar]);
 
   async function salvarFundo(loja_id, valor) {
@@ -599,25 +601,42 @@ function CofreCaixa({ API }) {
         <div style={{ fontSize: 12, color: '#64748b', marginTop: 8 }}>⚠️ <b>Ficou retido</b> = entrou do caixa − depositado − despesas. Positivo = dinheiro do dia que não foi todo depositado (todo dinheiro deve ser depositado).</div>
       </ScrollX>}
 
-      {sub === 'extrato' && <ScrollX>
+      {sub === 'extrato' && <>
+        {/* Resumo por tipo (sangrias, despesas, depósitos…) + alerta de data retroativa personalizável. */}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+          {resumoCofre.map((t, i) => (
+            <div key={i} style={{ background: '#f8fafc', border: '1px solid #eef2f0', borderRadius: 8, padding: '6px 10px', fontSize: 12 }}>
+              <span style={{ color: '#64748b' }}>{t.tipo}</span> · <b>{t.n}</b> · <b style={{ color: t.total < 0 ? '#b91c1c' : '#15803d' }}>{brl(t.total)}</b>
+            </div>
+          ))}
+          <div style={{ flex: 1 }} />
+          <label style={{ fontSize: 12, color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>⚠️ alertar data retroativa a partir de
+            <input type="number" min="0" value={retro} onChange={e => { const v = e.target.value; setRetro(v); try { localStorage.setItem('cofre_retro', v); } catch (er) { } }} style={{ width: 54, border: '1px solid #cbd5e1', borderRadius: 7, padding: '5px 7px', fontSize: 13 }} /> dia(s)
+          </label>
+        </div>
+        {nRetro > 0 && <div style={{ background: '#fef2f2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 10px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>⚠️ {nRetro} lançamento(s) com <b>data retroativa</b> (≥ {retro} dia(s) antes do dia em que foram digitados) — ex.: lançado hoje com data de dias atrás. Destacados abaixo.</div>}
+        <ScrollX>
         <table style={s.tbl}>
-          <thead><tr>{['Data/hora', 'Loja', 'Movimento', 'Valor', 'Saldo', 'Descrição'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Data lançto', 'Digitado em', 'Loja', 'Movimento', 'Valor', 'Saldo', 'Usuário', 'Descrição'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
           <tbody>
             {extrato.map((r, i) => (
-              <tr key={i}>
-                <td style={s.td}>{r.datahora}</td>
+              <tr key={i} style={r.retroativo ? { background: '#fef2f2' } : undefined}>
+                <td style={s.td}>{r.datahora}{r.retroativo && <span title={`lançado em ${r.incluido} — ${r.dias_retro} dia(s) de retroatividade`} style={{ marginLeft: 6, fontSize: 10.5, color: '#b91c1c', fontWeight: 700, whiteSpace: 'nowrap' }}>⚠️ retroativo {r.dias_retro}d</span>}</td>
+                <td style={{ ...s.td, color: r.retroativo ? '#b91c1c' : '#94a3b8', whiteSpace: 'nowrap' }}>{r.incluido || '—'}</td>
                 <td style={s.td}>{r.loja}</td>
                 <td style={s.td}>{r.tipo_mov}</td>
                 <td style={{ ...s.tdNum, color: r.credito ? '#15803d' : '#b91c1c' }}>{brl(r.valor)}</td>
                 <td style={s.tdNum}>{brl(r.saldo)}</td>
+                <td style={{ ...s.td, fontSize: 11.5, color: '#64748b' }}>{r.usuario || '—'}</td>
                 <td style={s.td}>{r.descricao || '—'}</td>
               </tr>
             ))}
-            {!extrato.length && !carregando && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={6}>Sem movimentação no período.</td></tr>}
-            {carregando && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={6}>Carregando…</td></tr>}
+            {!extrato.length && !carregando && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={8}>Sem movimentação no período.</td></tr>}
+            {carregando && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={8}>Carregando…</td></tr>}
           </tbody>
         </table>
-      </ScrollX>}
+        </ScrollX>
+      </>}
     </>
   );
 }
