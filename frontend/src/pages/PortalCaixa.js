@@ -125,13 +125,13 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 16 }}>{x.tipo === 'falta' ? '🔻' : '🔺'}</span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 700, fontSize: 13, color: x.tipo === 'falta' ? '#c0392b' : '#15803d' }}>{x.tipo === 'falta' ? 'Falta' : 'Sobra'} {brl(Math.abs(x.valor))}
+              <div style={{ fontWeight: 700, fontSize: 13, color: x.tipo === 'falta' ? '#c0392b' : '#15803d' }}>{x.origem === 'correcao_cartao' && <span style={{ color: '#b45309' }}>↩️ Correção · </span>}{x.tipo === 'falta' ? 'Falta' : 'Sobra'} {brl(Math.abs(x.valor))}
                 {x.valorApurado != null && <span style={{ fontSize: 11, fontWeight: 700, color: x.valorApurado === 0 ? '#15803d' : '#334', marginLeft: 8 }}>· apuração {brl(x.valorApurado)}{x.valorApurado === 0 ? ' ✓' : ''}</span>}
               </div>
-              <div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}</div>
+              <div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}{x.origem === 'correcao_cartao' ? ' · correção de cartão (−1 pt)' : ''}</div>
             </div>
             {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
-            {x.origem !== 'correcao_cartao' && x.pontosDia != null && <span style={{ fontSize: 12, fontWeight: 800, color: x.pontosDia < 0 ? '#c0392b' : x.pontosDia > 0 ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }} title="pontos do dia (líquido: automático + manual)">{x.pontosDia > 0 ? '+' : ''}{x.pontosDia}pt</span>}
+            {x.pontosDia != null && <span style={{ fontSize: 12, fontWeight: 800, color: x.pontosDia < 0 ? '#c0392b' : x.pontosDia > 0 ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }} title="pontos do dia (líquido: automático + manual)">{x.pontosDia > 0 ? '+' : ''}{x.pontosDia}pt</span>}
             <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐</button>
           </div>
           {pt?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb', fontSize: 12 }}>
@@ -193,6 +193,7 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 700 }}>{p.operador}</div>
             <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{p.caixas > 0 ? `${p.caixas} caixa${p.caixas > 1 ? 's' : ''}${(p.caixas - p.fechados) > 0 ? ' · ' + (p.caixas - p.fechados) + ' aberto' + ((p.caixas - p.fechados) > 1 ? 's' : '') : ' · fechado' + (p.caixas > 1 ? 's' : '')}` : 'sem sessão de caixa'}</div>
+            {p.correcao && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700, marginTop: 2 }} title="Correção de cartão: −1 ponto; sem acerto no dia; se passar da média, a diferença entra.">↩️ correção de cartão{p.correcao.n > 1 ? ' (' + p.correcao.n + ')' : ''} · {p.correcao.entra ? (p.correcao.tipo === 'falta' ? 'falta' : 'sobra') + ' ' + brl(Math.abs(p.correcao.valorApurado != null ? p.correcao.valorApurado : p.correcao.valor)) + ' (entra)' : 'dentro da média'}</div>}
           </div>
           {p.diferenca
             ? <span style={{ fontSize: 12, fontWeight: 700, color: p.diferenca.tipo === 'falta' ? '#c0392b' : '#15803d', whiteSpace: 'nowrap' }} title={p.diferenca.observacao || ''}>{p.diferenca.tipo === 'falta' ? '🔻 falta' : '🔺 sobra'} {brl(Math.abs(p.diferenca.valor))}{p.diferenca.valorApurado != null && <span style={{ fontWeight: 700, color: p.diferenca.valorApurado === 0 ? '#15803d' : '#334', marginLeft: 5 }}>· apur. {brl(p.diferenca.valorApurado)}{p.diferenca.valorApurado === 0 ? ' ✓' : ''}</span>}</span>

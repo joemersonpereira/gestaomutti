@@ -424,8 +424,15 @@ function marcarPagoCobranca(empresaId, cobrancaId, { pago = true, usuarioId } = 
 async function acertosCaixa(empresaId, { ini, fim, lojaId } = {}) {
   const unis = unisEmpresa(empresaId, lojaId);
   if (!unis.length || !habilitado()) return { ok: true, porOperador: {} };
+  // Acerto (+2) = fechamento SEM quebra de cash E sem CORREÇÃO DE CARTÃO do mesmo operador naquele dia/loja
+  // (Joe 2026-12-01: quando há correção, o operador não ganha o +2 daquele dia).
   const rows = await erpQuery(`
-    SELECT p.nome operador, u.login, count(*) FILTER (WHERE f.quebracaixaid IS NULL) acertos
+    SELECT p.nome operador, u.login, count(*) FILTER (WHERE f.quebracaixaid IS NULL AND NOT EXISTS (
+        SELECT 1 FROM quebracaixa cq
+         WHERE cq.origemcorrecaocartaoreceberid IS NOT NULL
+           AND cq.usuarioresponsavelid = s.usuarioid
+           AND cq.unidadenegocioid = s.unidadenegocioid
+           AND cq.datahora::date = s.datahorainicial::date)) acertos
     FROM fechamentocaixa f
     JOIN sessaocaixa s ON s.id=f.sessaocaixaid
     LEFT JOIN usuario u ON u.id=s.usuarioid LEFT JOIN pessoa p ON p.id=u.pessoaid

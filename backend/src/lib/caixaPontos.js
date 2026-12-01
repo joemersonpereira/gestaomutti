@@ -136,16 +136,27 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
   // 1) Diferenças de caixa + sangria (do ERP). Respeita "perdoar sem pontos".
   try {
     const q = await t.quebras(emp, { ini, fim, lojaId: lojaId || null });
+    // Dias (por operador) que tiveram CORREÇÃO DE CARTÃO — nesses dias NÃO há +2 de acerto da diferença
+    // de cash (Joe 2026-12-01: "se a diferença estiver na média, não ganha os 2 pontos").
+    const diasComCorrecao = new Map();
+    for (const d of (q.quebras || [])) { if (d.origem === 'correcao_cartao') { const k = (d.operador || '—').trim(); if (!diasComCorrecao.has(k)) diasComCorrecao.set(k, new Set()); diasComCorrecao.get(k).add(d.data); } }
+    const temCorrecao = (nome, data) => { const s = diasComCorrecao.get((nome || '—').trim()); return !!(s && s.has(data)); };
     for (const d of (q.quebras || [])) {
       const perdoadoSemPontos = d.cobranca && d.cobranca.status === 'perdoado' && String(d.cobranca.observacao || '').startsWith('[sem pontos]');
       if (perdoadoSemPontos) continue;
-      if (d.origem === 'correcao_cartao') continue; // correção de cartão não é diferença de cash
+      const abs = Math.abs(d.valorApurado != null ? Number(d.valorApurado) : (Number(d.valor) || 0));
+      // CORREÇÃO DE CARTÃO (Joe 2026-12-01): sempre -1 (penalidade), NUNCA +2 de acerto; se o valor apurado
+      // passar da média (±limiar), a diferença ENTRA (aplica a faixa de pontos, igual a uma quebra normal).
+      if (d.origem === 'correcao_cartao') {
+        if (ativo('correcao_cartao')) add(d.operador, 'correcao_cartao', pts('correcao_cartao'));
+        if (abs > limiar) { const ch = faixaDiferenca(abs); if (ativo(ch)) add(d.operador, ch, pts(ch)); }
+        continue;
+      }
       // sangria também é diferença de CASH → entra pelo VALOR. O "erro de sangria" (−2) é MANUAL (a gestão
       // marca quando SABE que foi sangria; o ERP não classifica isso de forma confiável).
       // Quando há APURAÇÃO (gerente corrigiu, ex.: sangria esquecida), os pontos usam o VALOR APURADO
       // (ex.: falta 99,75 apurada p/ 0,25 → vira acerto +2; o −2 da sangria entra pela ação manual).
-      const abs = Math.abs(d.valorApurado != null ? Number(d.valorApurado) : (Number(d.valor) || 0));
-      if (abs <= limiar) { if (ativo('acerto_caixa')) add(d.operador, 'acerto_caixa', pts('acerto_caixa')); continue; } // dentro de ±limiar = acerto (+2)
+      if (abs <= limiar) { if (ativo('acerto_caixa') && !temCorrecao(d.operador, d.data)) add(d.operador, 'acerto_caixa', pts('acerto_caixa')); continue; } // dentro de ±limiar = acerto (+2), salvo se teve correção no dia
       const ch = faixaDiferenca(abs);
       if (ativo(ch)) add(d.operador, ch, pts(ch));
     }
@@ -291,13 +302,13 @@ async function rankingComCache(emp, { ano, tri, lojaId, forcar, ini, fim } = {})
 }
 
 // Regras AUTOMÁTICAS (calculadas pelo motor) — todo o resto é MANUAL (lançado pela gestão na ⭐).
-const CHAVES_AUTO = new Set(['acerto_caixa', 'dif_ate30', 'dif_30a100', 'dif_acima100', 'sem_erro_1sem', 'sem_erro_2sem', 'sem_erro_3sem', 'sem_erro_4sem']);
+const CHAVES_AUTO = new Set(['acerto_caixa', 'dif_ate30', 'dif_30a100', 'dif_acima100', 'sem_erro_1sem', 'sem_erro_2sem', 'sem_erro_3sem', 'sem_erro_4sem', 'correcao_cartao']);
 // Valores das regras AUTOMÁTICAS de diferença/acerto (p/ mostrar os pontos de cada diferença na linha).
 function regrasAuto(emp) {
   const r = regrasMapa(emp);
   const v = ch => (r[ch] && r[ch].ativo !== 0 ? Number(r[ch].pontos) || 0 : 0);
   const limiar = (() => { try { return Number(t.getConfig(emp).limiar) || 5; } catch (e) { return 5; } })();
-  return { limiar, acerto: v('acerto_caixa'), ate30: v('dif_ate30'), de30a100: v('dif_30a100'), acima100: v('dif_acima100') };
+  return { limiar, acerto: v('acerto_caixa'), ate30: v('dif_ate30'), de30a100: v('dif_30a100'), acima100: v('dif_acima100'), correcao: v('correcao_cartao') };
 }
 // Lista das regras MANUAIS ativas (p/ o menu da ⭐): chave, label, pontos. Exclui as automáticas.
 function regrasManuais(emp) {

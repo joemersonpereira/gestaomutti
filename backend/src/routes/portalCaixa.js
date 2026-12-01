@@ -139,7 +139,8 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
       diferencas = rows.map(x => ({ data: x.data, valor: x.valor, tipo: x.tipo, loja: x.loja, lojaId: x.lojaId, relevante: x.relevante, valorApurado: x.valorApurado, observacao: x.observacao, origem: x.origem, cobranca: x.cobranca?.status || null }));
       diferencas.forEach(d => { if (d.tipo === 'falta') { resumoDif.faltas++; resumoDif.valorFalta += Math.abs(d.valor); } else { resumoDif.sobras++; resumoDif.valorSobra += Math.abs(d.valor); } });
       // "diferença a ser cobrada": junta falta+sobra com |valor efetivo| > 5 (sobra entra negativo) → total único.
-      diferencas.forEach(d => { if (d.origem === 'correcao_cartao') return; const ef = d.valorApurado != null ? Number(d.valorApurado) : Number(d.valor) || 0; if (Math.abs(ef) > 5) diferencaCobrar -= Math.abs(ef); });
+      // Correção de cartão TAMBÉM entra quando passa da média (Joe 2026-12-01), igual a uma diferença normal.
+      diferencas.forEach(d => { const ef = d.valorApurado != null ? Number(d.valorApurado) : Number(d.valor) || 0; if (Math.abs(ef) > 5) diferencaCobrar -= Math.abs(ef); });
       diferencaCobrar = Math.round(diferencaCobrar * 100) / 100;
       resumoDif.valorFalta = Math.round(resumoDif.valorFalta * 100) / 100; resumoDif.valorSobra = Math.round(resumoDif.valorSobra * 100) / 100;
     } catch (e) { /* ERP indisponível → mostra só pontos */ }
@@ -157,11 +158,20 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
   }
   // LÍQUIDO por dia (automático das diferenças pelo apurado + manual lançado) — mesma info da gestão.
   if (regrasAuto && diferencas.length) {
-    const pd = v => { const a = Math.abs(Number(v) || 0); return a <= regrasAuto.limiar ? regrasAuto.acerto : a <= 30 ? regrasAuto.ate30 : a <= 100 ? regrasAuto.de30a100 : regrasAuto.acima100; };
+    const limiar = regrasAuto.limiar;
+    const faixa = a => a <= 30 ? regrasAuto.ate30 : a <= 100 ? regrasAuto.de30a100 : regrasAuto.acima100;
+    const diasCorr = new Set(diferencas.filter(d => d.origem === 'correcao_cartao').map(d => d.data)); // dias sem +2 de acerto
     const autoByDay = {}, manByDay = {};
-    diferencas.forEach(d => { if (d.origem === 'correcao_cartao') return; autoByDay[d.data] = (autoByDay[d.data] || 0) + pd(d.valorApurado != null ? d.valorApurado : d.valor); });
+    diferencas.forEach(d => {
+      const a = Math.abs(Number(d.valorApurado != null ? d.valorApurado : d.valor) || 0);
+      let p = 0;
+      if (d.origem === 'correcao_cartao') p = (regrasAuto.correcao || 0) + (a > limiar ? faixa(a) : 0); // -1 (+ faixa se passar da média), nunca +2
+      else if (a <= limiar) p = diasCorr.has(d.data) ? 0 : regrasAuto.acerto;                          // acerto, salvo se teve correção no dia
+      else p = faixa(a);
+      autoByDay[d.data] = (autoByDay[d.data] || 0) + p;
+    });
     try { db.prepare(`SELECT data, SUM(pontos) pontos FROM caixa_pontos_lancamento WHERE empresa_id=? AND operador_nome=? AND data>=? AND data<=? GROUP BY data`).all(EMP, opNome || s.nome, ini, fim).forEach(r => { manByDay[r.data] = Number(r.pontos) || 0; }); } catch (e) { /* */ }
-    diferencas.forEach(d => { d.pontosDia = d.origem === 'correcao_cartao' ? null : (autoByDay[d.data] || 0) + (manByDay[d.data] || 0); });
+    diferencas.forEach(d => { d.pontosDia = (autoByDay[d.data] || 0) + (manByDay[d.data] || 0); });
   }
   res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim },
     pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
@@ -198,17 +208,27 @@ router.get('/caixas', exigePortal, soGerente, async (req, res) => {
         cpontos.rankingPontos(EMP, { ini: data, fim: data, lojaId: lojaAtual }).catch(() => ({ ranking: [] })),
       ]);
       const norm = x => String(x || '').trim().toLowerCase();
-      const difByOp = new Map(); // só diferença de CASH (ignora correção de cartão)
-      (q.quebras || []).forEach(d => { if (d.origem === 'correcao_cartao') return; difByOp.set(norm(d.operador), { valor: d.valor, tipo: d.tipo, valorApurado: d.valorApurado, observacao: d.observacao || null, cobranca: d.cobranca?.status || null }); });
+      const limiar = (() => { try { return cpontos.regrasAuto(EMP).limiar; } catch (e) { return 5; } })();
+      const difByOp = new Map();   // diferença de CASH (quebra de fechamento)
+      const corrByOp = new Map();  // correção de cartão do dia (−1 ponto; entra como diferença se passar da média)
+      (q.quebras || []).forEach(d => {
+        if (d.origem === 'correcao_cartao') {
+          const k = norm(d.operador); const a = Math.abs(Number(d.valorApurado != null ? d.valorApurado : d.valor) || 0);
+          const o = corrByOp.get(k) || { n: 0, maiorAbs: 0, valor: 0, tipo: null, valorApurado: null, entra: false };
+          o.n++; if (a >= o.maiorAbs) { o.maiorAbs = a; o.valor = d.valor; o.tipo = d.tipo; o.valorApurado = d.valorApurado; } o.entra = o.entra || a > limiar;
+          corrByOp.set(k, o); return;
+        }
+        difByOp.set(norm(d.operador), { valor: d.valor, tipo: d.tipo, valorApurado: d.valorApurado, observacao: d.observacao || null, cobranca: d.cobranca?.status || null });
+      });
       const ptByOp = new Map();
       (rk.ranking || []).forEach(o => ptByOp.set(norm(o.operador), { total: Number(o.total) || 0, criterios: o.criterios || [] }));
       const porNome = new Map();
       (sessoes || []).forEach(se => { const k = norm(se.operador); if (!porNome.has(k)) porNome.set(k, { operador: se.operador, operadorId: se.operadorId, caixas: 0, fechados: 0, comSessao: true }); const o = porNome.get(k); o.caixas++; if (se.fechado) o.fechados++; });
-      // inclui quem teve diferença/pontos mas não apareceu em sessão (ex.: diferença avulsa)
-      for (const k of new Set([...difByOp.keys(), ...ptByOp.keys()])) {
+      // inclui quem teve diferença/correção/pontos mas não apareceu em sessão (ex.: diferença avulsa)
+      for (const k of new Set([...difByOp.keys(), ...corrByOp.keys(), ...ptByOp.keys()])) {
         if (!porNome.has(k)) { const nome = (rk.ranking || []).find(o => norm(o.operador) === k)?.operador || (q.quebras || []).find(d => norm(d.operador) === k)?.operador || '—'; porNome.set(k, { operador: nome, operadorId: null, caixas: 0, fechados: 0, comSessao: false }); }
       }
-      pessoal = [...porNome.entries()].map(([k, o]) => ({ ...o, diferenca: difByOp.get(k) || null, pontos: ptByOp.get(k)?.total ?? 0, criterios: ptByOp.get(k)?.criterios || [] }))
+      pessoal = [...porNome.entries()].map(([k, o]) => ({ ...o, diferenca: difByOp.get(k) || null, correcao: corrByOp.get(k) || null, pontos: ptByOp.get(k)?.total ?? 0, criterios: ptByOp.get(k)?.criterios || [] }))
         .sort((a, b) => b.pontos - a.pontos || a.operador.localeCompare(b.operador));
     } catch (e) { /* ERP fora: segue sem o pessoal */ }
   }
