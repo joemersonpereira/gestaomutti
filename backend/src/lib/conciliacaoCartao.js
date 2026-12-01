@@ -152,26 +152,45 @@ async function titulosErp(unis, ini, fim, dias) {
        -- títulos que a Tesouraria JÁ corrigiu no ERP saem da conta (o certo é o substituto)
        AND NOT EXISTS (SELECT 1 FROM correcaocartaoreceberincorreto ci WHERE ci.cartaoreceberid = cr.id)`,
     dias && dias.length ? [unis, ini, fim, dias] : [unis, ini, fim]);
-  const mapa = new Map();
+  // Agrupa as PARCELAS de uma mesma venda. O ERP quebra o parcelado em N títulos: MESMO número de
+  // transação/autorização e total de parcelas, mas emite a parcela 1 na hora da venda e as demais
+  // às 00:00 (títulos de vencimento futuro). Por isso a HORA não pode entrar na chave — ela rachava
+  // a venda em "parcela 1" (hora real) + "resto" (00:00) e só uma casava, deixando as outras
+  // pendentes. Agrupa por loja + NSU/autorização + total de parcelas + origem (V=venda, N=entrega,
+  // C=correção, R=crediário, M=manual). O NSU é reaproveitado pelo ERP (duas vendas no mesmo dia com
+  // o mesmo NSU): isso é tratado separando por NÚMERO da parcela — se a mesma parcela (ex.: 2ª)
+  // aparecer duas vezes na mesma chave, é outra venda e vira outro grupo.
+  const base = new Map();   // chave base → lista de grupos (um por venda distinta)
+  const repFields = (t, r) => {   // campos "cabeça" da venda = os da parcela de menor número
+    t.data = r.data; t.hora = r.hora; t.vencimento = r.vencimento || null;
+    t.statusConc = r.statusconciliacao; t.conferido = !!r.conferido; t.status = r.status;
+    t.taxa = Number(r.taxa) || 0; t.modId = String(r.mod_id); t.modalidade = (r.modalidade || '—').trim();
+    t.operador = (r.operador || '').trim(); t.usuarioId = String(r.usuarioid || '');
+  };
   for (const r of rows) {
-    // Agrupa as PARCELAS de uma mesma venda. Só o NSU não basta: o ERP reaproveita o número
-    // (duas vendas diferentes no mesmo dia com o mesmo NSU) — por isso entram também o total de
-    // parcelas, a hora e a origem (V=venda, N=entrega, C=correção, R=crediário, M=manual).
-    const chave = [r.uni, norm(r.nsu) || 'A' + norm(r.aut) || 'ID' + r.id, r.totalparcela, r.hora, r.origem].join('|');
-    let t = mapa.get(chave);
+    const chaveBase = [r.uni, norm(r.nsu) || 'A' + norm(r.aut) || 'ID' + r.id, r.totalparcela, r.origem].join('|');
+    const np = Number(r.numeroparcela) || 1;
+    let grupos = base.get(chaveBase); if (!grupos) { grupos = []; base.set(chaveBase, grupos); }
+    // encaixa no 1º grupo que ainda não tem essa parcela; senão é outra venda (NSU reutilizado)
+    let t = grupos.find(g => !g._parc.has(np));
     if (!t) {
-      t = { chave, ids: [], uni: Number(r.uni), nsu: String(r.nsu || '').trim(), aut: String(r.aut || '').trim(),
+      t = { ids: [], _parc: new Set(), _rep: Infinity, uni: Number(r.uni),
+        nsu: String(r.nsu || '').trim(), aut: String(r.aut || '').trim(),
         valor: 0, taxa: Number(r.taxa) || 0, parcelas: Number(r.totalparcela) || 1, modId: String(r.mod_id),
         modalidade: (r.modalidade || '—').trim(), operador: (r.operador || '').trim(), usuarioId: String(r.usuarioid || ''),
         data: r.data, hora: r.hora, vencimento: r.vencimento || null, origem: r.origem,
         statusConc: r.statusconciliacao, conferido: !!r.conferido, status: r.status, casado: false };
-      mapa.set(chave, t);
+      grupos.push(t);
     }
     t.ids.push(Number(r.id));
+    t._parc.add(np);
     t.valor = round(t.valor + Number(r.valor));
     t.parcelas = Math.max(t.parcelas, Number(r.totalparcela) || 1);
+    if (np < t._rep) { t._rep = np; repFields(t, r); }   // representa a venda pela 1ª parcela
   }
-  return [...mapa.values()];
+  const todos = [];
+  for (const grupos of base.values()) for (const t of grupos) { delete t._parc; delete t._rep; todos.push(t); }
+  return todos;
 }
 
 // ── Casamento operadora × ERP ──────────────────────────────────────────────
