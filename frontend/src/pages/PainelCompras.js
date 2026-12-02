@@ -806,14 +806,20 @@ function ConciliacaoPedidoNF({ API, gestao }) {
   const [resumo, setResumo] = useState(null);
   const [pend, setPend] = useState(null);
   const [erro, setErro] = useState('');
+  const [pedItens, setPedItens] = useState({}); // codigo → { aberto, loading, itens, total }
+  const verItens = (codigo) => {
+    setPedItens(m => { const cur = m[codigo]; if (cur && cur.itens) return { ...m, [codigo]: { ...cur, aberto: !cur.aberto } }; return { ...m, [codigo]: { aberto: true, loading: true } }; });
+    setPedItens(m => { if (m[codigo] && m[codigo].itens) return m; API.get(`/compras/conciliacao/pendentes/${encodeURIComponent(codigo)}/itens`).then(r => setPedItens(mm => ({ ...mm, [codigo]: { aberto: true, loading: false, itens: r.data.itens || [], total: r.data.total || 0 } }))).catch(() => setPedItens(mm => ({ ...mm, [codigo]: { aberto: true, loading: false, itens: [], erro: true } }))); return m; });
+  };
   const MESES = mesesOpc(6);
   useEffect(() => { API.get('/compras/compradores').then(r => { const l = r.data.compradores || []; setComps(l); setComprador(p => p || (l[0] && l[0].id) || ''); }).catch(() => {}); }, [API]);
   const carregar = useCallback(() => {
     if (!comprador) return;
     setErro(''); setResumo(null); setPend(null);
     const ano = mes.slice(0, 4), m = Number(mes.slice(5, 7));
+    const de = `${mes}-01`, ate = `${mes}-${String(new Date(Number(ano), m, 0).getDate()).padStart(2, '0')}`; // mês exato selecionado
     API.get('/compras/conciliacao', { params: { comprador, ano, mes: m } }).then(r => setResumo(r.data)).catch(e => setErro(e.response?.data?.erro || 'Falha ao carregar (janela pesada no ERP — tente de novo).'));
-    API.get('/compras/conciliacao/pendentes', { params: { comprador, dias: 60 } }).then(r => setPend(r.data.itens || [])).catch(() => setPend([]));
+    API.get('/compras/conciliacao/pendentes', { params: { comprador, de, ate } }).then(r => setPend(r.data.itens || [])).catch(() => setPend([]));
   }, [API, comprador, mes]);
   useEffect(() => { carregar(); }, [carregar]);
   const r = resumo && resumo.erp !== false && !resumo.semComprador ? resumo : null;
@@ -855,14 +861,36 @@ function ConciliacaoPedidoNF({ API, gestao }) {
         <table style={s.tab}>
           <thead><tr>{['Pedido', 'Fornecedor', 'Lançado', 'Prazo', 'Atraso', 'Valor'].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
           <tbody>
-            {pend.map((p, i) => <tr key={i} style={{ borderTop: '1px solid #f0f0f0', background: p.atrasado ? '#FDF6F5' : '#fff' }}>
-              <td style={{ ...s.td, color: '#888' }}>#{p.codigo}</td>
-              <td style={{ ...s.td, fontWeight: 600 }}>{p.fornecedor}</td>
-              <td style={{ ...s.td, color: '#555', whiteSpace: 'nowrap' }}>{dataBR(p.data)}</td>
-              <td style={{ ...s.td, color: '#555', whiteSpace: 'nowrap' }}>{p.prazo ? dataBR(p.prazo) : <span style={{ color: '#bbb' }}>sem prazo</span>}</td>
-              <td style={{ ...s.td, textAlign: 'center', color: p.atrasado ? CORES.vermelho : '#999', fontWeight: p.atrasado ? 700 : 400 }}>{p.atrasado ? p.diasAtraso + 'd' : '—'}</td>
-              <td style={{ ...s.td, textAlign: 'center' }}>{brl(p.valor)}</td>
-            </tr>)}
+            {pend.map((p, i) => { const pi = pedItens[p.codigo] || {}; return <React.Fragment key={i}>
+              <tr onClick={() => verItens(p.codigo)} title="Clique para ver os produtos do pedido" style={{ borderTop: '1px solid #f0f0f0', background: pi.aberto ? '#eef6ff' : (p.atrasado ? '#FDF6F5' : '#fff'), cursor: 'pointer' }}>
+                <td style={{ ...s.td, color: '#888', whiteSpace: 'nowrap' }}><span style={{ color: '#2563eb', marginRight: 4 }}>{pi.aberto ? '▾' : '▸'}</span>#{p.codigo}</td>
+                <td style={{ ...s.td, fontWeight: 600 }}>{p.fornecedor}</td>
+                <td style={{ ...s.td, color: '#555', whiteSpace: 'nowrap' }}>{dataBR(p.data)}</td>
+                <td style={{ ...s.td, color: '#555', whiteSpace: 'nowrap' }}>{p.prazo ? dataBR(p.prazo) : <span style={{ color: '#bbb' }}>sem prazo</span>}</td>
+                <td style={{ ...s.td, textAlign: 'center', color: p.atrasado ? CORES.vermelho : '#999', fontWeight: p.atrasado ? 700 : 400 }}>{p.atrasado ? p.diasAtraso + 'd' : '—'}</td>
+                <td style={{ ...s.td, textAlign: 'center' }}>{brl(p.valor)}</td>
+              </tr>
+              {pi.aberto && <tr><td colSpan={6} style={{ padding: 0, background: '#f8fbff', borderTop: 'none' }}>
+                <div style={{ padding: '8px 12px' }}>
+                  {pi.loading ? <span style={{ color: '#94a3b8', fontSize: 12 }}>⏳ carregando produtos…</span>
+                    : pi.erro ? <span style={{ color: CORES.vermelho, fontSize: 12 }}>Não consegui carregar os produtos.</span>
+                      : !pi.itens.length ? <span style={{ color: '#94a3b8', fontSize: 12 }}>Sem itens.</span>
+                        : <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                            <thead><tr style={{ color: '#64748b' }}>{['Produto', 'EAN', 'Qtd', 'Preço', 'Total'].map((h, k) => <th key={h} style={{ textAlign: k >= 2 ? 'right' : 'left', padding: '3px 8px', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
+                            <tbody>
+                              {pi.itens.map((it, k) => <tr key={k} style={{ borderTop: '1px solid #eef1f4' }}>
+                                <td style={{ padding: '3px 8px', fontWeight: 600 }}>{it.produto}</td>
+                                <td style={{ padding: '3px 8px', color: '#94a3b8' }}>{it.ean || '—'}</td>
+                                <td style={{ padding: '3px 8px', textAlign: 'right' }}>{it.qtd}</td>
+                                <td style={{ padding: '3px 8px', textAlign: 'right' }}>{brl(it.preco)}</td>
+                                <td style={{ padding: '3px 8px', textAlign: 'right', fontWeight: 600 }}>{brl(it.total)}</td>
+                              </tr>)}
+                              <tr style={{ borderTop: '2px solid #e5e7eb' }}><td colSpan={4} style={{ padding: '3px 8px', textAlign: 'right', fontWeight: 700, color: '#64748b' }}>Total do pedido</td><td style={{ padding: '3px 8px', textAlign: 'right', fontWeight: 800 }}>{brl(pi.total)}</td></tr>
+                            </tbody>
+                          </table>}
+                </div>
+              </td></tr>}
+            </React.Fragment>; })}
           </tbody>
         </table>
         <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>Mostra os pedidos sem NF dos últimos 60 dias ({atrasadosLista.length} atrasado(s)). Lista limitada aos 400 mais relevantes.</div>

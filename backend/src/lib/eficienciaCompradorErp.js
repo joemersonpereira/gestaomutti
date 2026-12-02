@@ -160,6 +160,27 @@ async function pedidosPendentesDetalhe(empresaId, { compradorId, dias = 30, de, 
   return { erp: true, itens, periodo: per };
 }
 
+// Produtos de UM pedido de compra (drill do "pedidos pendentes"): descrição, EAN, qtd, preço e total.
+async function itensPedido(empresaId, codigo) {
+  if (!habilitado()) return { erp: false, itens: [] };
+  const unis = unisEmpresa(empresaId, null);
+  if (!unis.length || !codigo) return { erp: true, itens: [] };
+  const rows = await erpQuery(`
+    SELECT pr.descricao produto, e.codigobarras ean, pr.codigo codprod,
+      ip.quantidadeembalagem::float8 qtd, ip.precocompra::float8 preco,
+      (ip.quantidadeembalagem*ip.precocompra)::float8 total
+    FROM pedidocompra pc
+    JOIN itempedidocompra ip ON ip.pedidocompraid=pc.id
+    JOIN embalagem e ON e.id=ip.embalagemid
+    JOIN produto pr ON pr.id=e.produtoid
+    WHERE pc.codigo=$1 AND pc.unidadenegocioid = ANY($2::bigint[])
+    ORDER BY pr.descricao
+    LIMIT 500`, [String(codigo), unis]);
+  const itens = rows.map(r => ({ produto: (r.produto || '—').trim(), ean: r.ean || '', codigo: r.codprod || '',
+    qtd: Math.round((Number(r.qtd) || 0) * 100) / 100, preco: Math.round((Number(r.preco) || 0) * 100) / 100, total: Math.round((Number(r.total) || 0) * 100) / 100 }));
+  return { erp: true, codigo, itens, total: Math.round(itens.reduce((s, i) => s + i.total, 0) * 100) / 100 };
+}
+
 // Conciliação Pedido × NF do COMPRADOR (consolidado p/ o Meu Setor): sem pedido, fornecedor mais caro,
 // sobra/falta de quantidade e pedidos atrasados. Usa o mesmo vínculo produto→grupo→comprador do resto.
 async function conciliacaoComprador(empresaId, { compradorId, ano, mes, dias = 30, de, ate } = {}) {
@@ -303,4 +324,4 @@ async function capturarSnapshot(empresaId, ano, mes) {
   return { ok: true, capturados: n, ano, mes };
 }
 
-module.exports = { eficienciaCompradores, capturarSnapshot, conciliacaoComprador, pedidosPendentesComprador, pedidosPendentesDetalhe };
+module.exports = { eficienciaCompradores, capturarSnapshot, conciliacaoComprador, pedidosPendentesComprador, pedidosPendentesDetalhe, itensPedido };

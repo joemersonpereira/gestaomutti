@@ -6,7 +6,7 @@ const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
 const { listarGruposCompra, listarClassificacoes, transferenciasPendentes, itensTransferencia, pedidosTransferenciaPendentes, itensPedidoTransferencia } = require('../lib/comprasErp');
 const { termometroFornecedores, compraAnoCorrente, FAIXA_VISITA, divergenciasFornecedor } = require('../lib/fornecedorErp');
-const { eficienciaCompradores, capturarSnapshot, conciliacaoComprador, pedidosPendentesDetalhe } = require('../lib/eficienciaCompradorErp');
+const { eficienciaCompradores, capturarSnapshot, conciliacaoComprador, pedidosPendentesDetalhe, itensPedido } = require('../lib/eficienciaCompradorErp');
 const { orcamentoCompra, getConfig } = require('../lib/orcamentoCompraErp'); // restaurado do git (27e1724)
 const { sincronizarAlertas, itensAlerta } = require('../lib/alertasCompra');
 const { getMetas, setMeta, metaVals } = require('../lib/metasCompra');
@@ -189,6 +189,11 @@ router.get('/conciliacao', compCache, async (req, res) => {
 // Lista dos pedidos pendentes (acompanhamento) — atrasados em destaque.
 router.get('/conciliacao/pendentes', compCache, async (req, res) => {
   try { res.json(await pedidosPendentesDetalhe(req.usuario.empresa_id, { compradorId: req.query.comprador || null, dias: Number(req.query.dias) || 45, de: req.query.de || undefined, ate: req.query.ate || undefined })); }
+  catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
+});
+// Produtos de um pedido (drill do pedidos pendentes): clica no pedido → vê os itens.
+router.get('/conciliacao/pendentes/:codigo/itens', compCache, async (req, res) => {
+  try { res.json(await itensPedido(req.usuario.empresa_id, req.params.codigo)); }
   catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
 });
 
