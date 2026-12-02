@@ -1,0 +1,94 @@
+// escalaFolgasImport.js — importa a planilha de FOLGAS já liberada (xlsx) e trava as folgas na grade.
+// Joe 2026-12-02: "só travar as folgas" (quem folga); o substituto o gerador resolve no 5x2.
+// Formato da planilha (aba "Folgas"): header "Data | <colunas por loja/função>"; cada célula = "Nome>Substituto"
+// (Nome = quem FOLGA), vários por vírgula, "-" = ninguém. Datas DD.MM (Dez=ano base, Jan=ano+1).
+const XLSX = require('xlsx');
+const db = require('../db/connection');
+const esc = require('./escalaTrabalho');
+
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// De-para dos nomes da planilha (apelido/grafia/xará) → nome do cadastro. Confirmado pelo Joe (02/12).
+// Editável: é só normalização de nome. O lado direito é casado por "contém" no cadastro de colaboradores.
+const ALIAS = {
+  'andreia': 'andrea alves dos santos', 'cleidison': 'cleidson ribeiro cardoso',
+  'evely': 'evelly carvalho ferreira', 'jenifer': 'jennnfer de melo', 'kauany': 'kauanny santos vidal',
+  'manaia': 'wilian santana manaia', 'thifany': 'thiffany jamille', 'maira': 'maira lima de almeida',
+  'debora': 'debora silva santos', 'thiago': 'thiago dos reis santos', 'alexandre': 'alexandre augusto alves da silva',
+  'joao': 'joao pereira santos filho', 'joao l': 'joao lucas', 'luiz': 'luiz ryan rocha dos santos',
+  'bel': 'maria isabel', 'lurdinha': 'maria de lourdes oliveira dos santos', 'piedade': 'thiago batista da piedade',
+  // novatas (acham por busca do primeiro nome na produção):
+  'heloisa': 'heloisa', 'raelma': 'raelma',
+};
+
+// nomes que são SUBSTITUTO/anotação, nunca folga — ignorar se aparecerem soltos
+const IGNORAR = new Set(['estagio', 'suporte estagio', 'suporte', 'praca', 'heloisa no lugar']);
+
+function nomesQueFolgam(cell) {
+  const c = String(cell || '').trim();
+  if (!c || c === '-' || /feriado/i.test(c)) return [];
+  return c.split(',').map(seg => {
+    let n = seg.split('>')[0];                          // antes do ">" = quem folga
+    n = n.replace(/\(.*?\)/g, '').replace(/\d{1,2}:\d{2}.*$/, '').replace(/\s+e\s+.*$/i, '').trim();
+    return n;
+  }).filter(n => n && n.length > 1 && !IGNORAR.has(norm(n)) && !/estagio|suporte/i.test(n));
+}
+
+// casa um nome da planilha com um colaborador ativo. Retorna {id, nome} | null | {ambiguo:[...]}.
+// Nome com DE-PARA explícito (ALIAS) casa SÓ pelo nome do mapa (estrito: startsWith→includes); não cai no
+// "primeiro nome" (senão pegaria a Maria errada). Nome livre tenta primeiro nome + inicial do 2º.
+function casar(nomePlan, colabs) {
+  const aliased = norm(nomePlan) in ALIAS;
+  const alvo = ALIAS[norm(nomePlan)] || norm(nomePlan);
+  const q = norm(alvo), parts = q.split(' ');
+  let c = colabs.filter(x => norm(x.nome).startsWith(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: c.map(x => x.nome) };
+  c = colabs.filter(x => norm(x.nome).includes(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: c.map(x => x.nome) };
+  if (aliased) return null; // de-para explícito não achou → fica de fora (ex.: novata ainda não cadastrada)
+  // nome livre: primeiro nome + (se informado) inicial do 2º nome
+  const fn = parts[0];
+  let p = colabs.filter(x => norm(x.nome).split(' ')[0] === fn);
+  if (parts.length > 1) { const ini = parts[1]; const p2 = p.filter(x => { const w = norm(x.nome).split(' '); return w[1] && w[1].startsWith(ini); }); if (p2.length === 1) return p2[0]; }
+  if (p.length === 1) return p[0];
+  if (p.length > 1) return { ambiguo: p.map(x => x.nome) };
+  return null;
+}
+
+// Parseia o xlsx (buffer) → folgas por data + relatório de casamento. anoBaseDez = ano do mês de dezembro.
+// cidade: restringe o casamento aos colaboradores daquela cidade (loja), pra não travar a pessoa errada
+// (xará de outra loja). Sem cidade, usa todos.
+function parse(empresaId, buffer, { anoBaseDez, cidade } = {}) {
+  const wb = XLSX.read(buffer, { type: 'buffer' });
+  const aba = wb.SheetNames.find(n => /folga/i.test(n)) || wb.SheetNames[0];
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[aba], { header: 1, raw: false, defval: '' });
+  // Pool = PESSOAS DA ESCALA da cidade (por loja base) — quem realmente pode ter folga travada. Evita xará
+  // de outra loja. Sem cidade, cai no cadastro inteiro.
+  const colabs = cidade
+    ? esc.listarPessoas(empresaId, cidade).map(p => ({ id: p.colaborador_id, nome: p.nome }))
+    : db.prepare("SELECT id, nome FROM colaboradores WHERE empresa_id=? AND ativo=1").all(empresaId);
+  // acha a linha de header (tem "Data")
+  let hi = rows.findIndex(r => (r || []).some(c => /^\s*data\s*$/i.test(String(c))));
+  if (hi < 0) hi = 3;
+  const folgas = [];            // {iso, colaborador_id, nome, planilha}
+  const cache = {};             // nome plan → resultado casar
+  const naoCasou = new Set(), ambiguos = {};
+  for (let i = hi + 1; i < rows.length; i++) {
+    const dcell = String((rows[i] || [])[0] || '').trim();
+    const m = dcell.match(/^(\d{1,2})[./-](\d{1,2})$/); if (!m) continue;
+    const dia = m[1].padStart(2, '0'), mesN = Number(m[2]);
+    const ano = mesN === 1 ? (anoBaseDez + 1) : anoBaseDez; // jan = ano seguinte
+    const iso = `${ano}-${String(mesN).padStart(2, '0')}-${dia}`;
+    for (let col = 1; col < rows[i].length; col++) {
+      for (const nomePlan of nomesQueFolgam(rows[i][col])) {
+        if (!(nomePlan in cache)) cache[nomePlan] = casar(nomePlan, colabs);
+        const r = cache[nomePlan];
+        if (!r) naoCasou.add(nomePlan);
+        else if (r.ambiguo) ambiguos[nomePlan] = r.ambiguo;
+        else folgas.push({ iso, colaborador_id: r.id, nome: r.nome, planilha: nomePlan });
+      }
+    }
+  }
+  const pessoasCasadas = [...new Map(folgas.map(f => [f.colaborador_id, f.nome])).entries()].map(([id, nome]) => ({ id, nome }));
+  return { aba, folgas, pessoasCasadas, naoCasou: [...naoCasou], ambiguos };
+}
+
+module.exports = { parse, casar, nomesQueFolgam, ALIAS };

@@ -57,4 +57,22 @@ router.put('/grade/ajuste', exigePerfil(...GESTAO), (req, res) => ok(res, () => 
 }));
 router.get('/previsao-ferias', (req, res) => ok(res, () => al.previsaoFerias(emp(req), req.query.cidade, Number(req.query.ano))));
 
+// Importar FOLGAS já liberadas (planilha xlsx) e TRAVAR na grade. preview=1 só mostra o casamento dos nomes;
+// sem preview, aplica as folgas como células manuais (o gerador respeita no 5x2). Datas Jan = ano+1.
+router.post('/importar-folgas', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const imp = require('../lib/escalaFolgasImport');
+  const b = req.body || {};
+  const cidade = b.cidade; const anoBaseDez = Number(b.anoBaseDez) || new Date().getFullYear();
+  if (!cidade) throw new Error('Informe a cidade.');
+  if (!b.arquivo) throw new Error('Envie a planilha (.xlsx).');
+  const buffer = Buffer.from(String(b.arquivo).replace(/^data:[^,]+,/, ''), 'base64');
+  const r = imp.parse(emp(req), buffer, { anoBaseDez, cidade });
+  if (b.preview) return { preview: true, cidade, aba: r.aba, total: r.folgas.length, pessoas: r.pessoasCasadas.length, pessoasCasadas: r.pessoasCasadas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
+  const porMes = {}; // "ano-mes" → { colaborador_id: Set(iso) }
+  for (const f of r.folgas) { const [ano, mes] = f.iso.split('-'); const k = ano + '-' + mes; (porMes[k] = porMes[k] || {}); (porMes[k][f.colaborador_id] = porMes[k][f.colaborador_id] || new Set()).add(f.iso); }
+  let aplicadas = 0; const meses = [];
+  for (const k of Object.keys(porMes)) { const [ano, mes] = k.split('-').map(Number); const r2 = gen.importarFolgas(emp(req), cidade, ano, mes, porMes[k]); aplicadas += r2.aplicadas; meses.push({ ano, mes, aplicadas: r2.aplicadas, pessoas: r2.pessoas }); }
+  return { ok: true, cidade, aplicadas, meses, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
+}));
+
 module.exports = router;

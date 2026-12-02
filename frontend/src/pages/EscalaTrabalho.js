@@ -72,14 +72,38 @@ function GradeView({ API, alvo }) {
   const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', alvo).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
   const ajustar = (body) => { API.put('/escala-trabalho/grade/ajuste', { ...alvo, ...body }).then(() => { setMenu(null); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
 
+  // Importar FOLGAS já liberadas (planilha xlsx) e travar na grade. Upload → preview → confirmar.
+  const [imp, setImp] = useState(null); // { arquivo, preview, busy }
+  const lerArq = (file) => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(file); });
+  const enviarImp = (arquivo, aplicar) => API.post('/escala-trabalho/importar-folgas', { cidade: alvo.cidade, anoBaseDez: alvo.ano, arquivo, preview: !aplicar });
+  const onArquivoImp = async (file) => { setImp({ busy: true }); try { const arquivo = await lerArq(file); const r = await enviarImp(arquivo, false); setImp({ arquivo, preview: r.data, busy: false }); } catch (e) { alert(e.response?.data?.erro || 'Erro ao ler a planilha'); setImp(null); } };
+  const confirmarImp = () => { setImp(x => ({ ...x, busy: true })); enviarImp(imp.arquivo, true).then(r => { alert(`✅ ${r.data.aplicadas} folga(s) travada(s) — ${r.data.meses.map(m => MESES[m.mes] + '/' + m.ano + ': ' + m.aplicadas).join(' · ')}.`); setImp(null); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao travar'); setImp(x => ({ ...x, busy: false })); }); };
+
   return (
     <div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
         <button style={{ ...UI.btn, background: `linear-gradient(95deg,${CORES.marca},${CORES.marcaEsc})`, color: '#fff', borderColor: 'transparent' }} onClick={gerar} disabled={carreg}>
           {carreg ? '⏳ Gerando…' : (grade ? '🔄 Gerar de novo' : '⚙️ Gerar escala')}
         </button>
+        <label style={{ ...UI.btn, cursor: 'pointer' }} title="Sobe a planilha de folgas já liberada e trava essas folgas (o substituto o gerador resolve no 5x2)">📥 Importar folgas (planilha)
+          <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArquivoImp(f); }} />
+        </label>
         {grade && <span style={{ fontSize: 11.5, color: CORES.suave }}>Gerado em {String(grade.gerado_em || '').replace('T', ' ').slice(0, 16)} · ajustes manuais são mantidos</span>}
       </div>
+
+      {imp && <div style={{ ...UI.card, border: `1px solid ${CORES.marca}`, marginBottom: 12 }}>
+        {imp.busy && !imp.preview ? <div style={{ color: CORES.suave }}>⏳ Lendo a planilha…</div> : imp.preview && <div>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>Prévia da importação — {imp.preview.cidade} (aba "{imp.preview.aba}")</div>
+          <div style={{ fontSize: 13, marginBottom: 6 }}><b>{imp.preview.total}</b> folga(s) de <b>{imp.preview.pessoas}</b> pessoa(s) serão travadas.</div>
+          {imp.preview.naoCasou && imp.preview.naoCasou.length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', marginBottom: 4 }}>⚠️ Não casaram (ficam de fora): <b>{imp.preview.naoCasou.join(', ')}</b> — se forem novatas/apelidos, cadastre e reimporte.</div>}
+          {imp.preview.ambiguos && Object.keys(imp.preview.ambiguos).length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', marginBottom: 4 }}>⚠️ Ambíguos (xará, ficam de fora): {Object.entries(imp.preview.ambiguos).map(([k, v]) => `${k} (${v.length})`).join(', ')}.</div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={confirmarImp} disabled={imp.busy}>{imp.busy ? '⏳ Travando…' : '✅ Confirmar e travar folgas'}</button>
+            <button style={UI.btn} onClick={() => setImp(null)}>Cancelar</button>
+          </div>
+          <div style={{ fontSize: 11, color: CORES.suave, marginTop: 6 }}>As folgas entram como <b>ajuste manual</b> (cadeado) — o "Gerar escala" mantém elas e preenche o resto no 5x2.</div>
+        </div>}
+      </div>}
 
       {!grade && <div style={UI.card}><div style={{ color: CORES.suave, fontSize: 13 }}>Nenhuma escala gerada para {alvo.cidade} · {MESES[alvo.mes]}/{alvo.ano}. Configure lojas e pessoas na aba Cadastros e clique em <b>Gerar escala</b>.</div></div>}
 
@@ -276,7 +300,7 @@ function CadPessoas({ API, cidade, opc }) {
   const carregar = useCallback(() => {
     API.get('/escala-trabalho/pessoas', { params: { cidade } }).then(r => setPessoas(r.data.pessoas || [])).catch(() => {});
     API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {});
-    API.get('/escala-trabalho/regras').then(r => setRegra(r.data || {})).catch(() => {});
+    API.get('/escala-trabalho/regras').then(r => setRegra(r.data.regras || r.data || {})).catch(() => {});
   }, [API, cidade]);
   useEffect(() => { carregar(); }, [carregar]);
   const salvar = (p) => API.put(`/escala-trabalho/pessoas/${p.colaborador_id}`, p).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro'));

@@ -359,4 +359,27 @@ function ajusteManual(empresaId, cidade, ano, mes, b) {
   return { ok: true };
 }
 
-module.exports = { gerar, carregarGrade, salvarGrade, ajusteManual, montarDias, carregar, custoTotal, demandaDia, PESOS, TRAB };
+// Trava FOLGAS (já liberadas) como células manuais na grade de um mês. folgasPorId = { colaborador_id: Set(iso) }.
+// Se não há grade ainda, cria um esqueleto (estado inicial) e marca as folgas — o gerar (manter manuais) respeita.
+function importarFolgas(empresaId, cidade, ano, mes, folgasPorId) {
+  const ctx = carregar(empresaId, cidade, ano, mes);
+  const idset = new Set(ctx.pessoas.map(p => p.id));
+  let payload = (carregarGrade(empresaId, cidade, ano, mes) || {}).payload;
+  if (!payload || !Array.isArray(payload.cel)) {
+    const cel = estadoInicial(ctx);
+    payload = { cidade, ano, mes, cel: ctx.pessoas.map((p, pi) => ({ id: p.id, nome: p.nome, dias: ctx.dias.map((d, di) => ({ iso: d.iso, ...cel[pi][di] })) })) };
+  }
+  let aplicadas = 0; const pessoas = new Set();
+  for (const row of payload.cel) {
+    const isos = folgasPorId[row.id]; if (!isos || !isos.size) continue;
+    for (const cel of (row.dias || [])) {
+      if (isos.has(cel.iso) && cel.t !== 'fe') { cel.t = 'folga'; cel.loja = null; cel.manual = true; aplicadas++; pessoas.add(row.id); }
+    }
+  }
+  salvarGrade(empresaId, cidade, ano, mes, payload);
+  // folgas de quem não está na escala desta cidade (sem loja base) — reporta pra avisar
+  const foraDaEscala = Object.keys(folgasPorId).filter(id => !idset.has(id));
+  return { ok: true, aplicadas, pessoas: pessoas.size, foraDaEscala };
+}
+
+module.exports = { gerar, carregarGrade, salvarGrade, ajusteManual, importarFolgas, montarDias, carregar, custoTotal, demandaDia, PESOS, TRAB };
