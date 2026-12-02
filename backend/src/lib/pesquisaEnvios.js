@@ -3,6 +3,48 @@
 // cruzamento (cruzarPricemet), guarda a devolutiva + resumo e fecha (status "devolvido"). SQLite do app.
 const db = require('../db/connection');
 const { cruzar } = require('./pesquisaPrecoErp');
+const { randomUUID } = require('crypto');
+
+// Persiste os itens "mais caro" do cruzamento como TAREFAS DE CORREÇÃO do envio (pendente). Idempotente
+// por (envio, ean, cidade) — reimportar o mesmo retorno atualiza os valores sem duplicar.
+function salvarCorrecoes(empresaId, envioId, cruz) {
+  const itens = ((cruz && cruz.itens) || []).filter(i => i.status === 'mais_caro' && (i.ean || i.descricao));
+  const up = db.prepare(`INSERT INTO pesquisa_correcao (id,empresa_id,envio_id,ean,produto,cidade,nosso_preco,menor_conc,concorrente,sugerido,gap)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(empresa_id,envio_id,ean,cidade) DO UPDATE SET produto=excluded.produto, nosso_preco=excluded.nosso_preco,
+      menor_conc=excluded.menor_conc, concorrente=excluded.concorrente, sugerido=excluded.sugerido, gap=excluded.gap`);
+  const tx = db.transaction(() => { for (const i of itens) up.run(randomUUID(), empresaId, envioId, String(i.ean || ''), i.descricao || '', i.cidade || '', i.nossoPreco, i.menorConc, i.menorConcNome || '', i.sugerido, i.gap); });
+  tx();
+  return itens.length;
+}
+// Lista as correções de um envio + o progresso (quanto já foi corrigido).
+function correcoes(empresaId, envioId) {
+  const rows = db.prepare(`SELECT id, ean, produto, cidade, nosso_preco, menor_conc, concorrente, sugerido, gap, status, confirmado_erp, corrigido_por, corrigido_em
+    FROM pesquisa_correcao WHERE empresa_id=? AND envio_id=? ORDER BY (status='pendente') DESC, gap DESC`).all(empresaId, Number(envioId));
+  const total = rows.length, corrigidos = rows.filter(r => r.status === 'corrigido').length;
+  return { itens: rows, resumo: { total, corrigidos, pendentes: total - corrigidos, confirmados: rows.filter(r => r.confirmado_erp).length, pct: total ? Math.round(corrigidos / total * 100) : 0 } };
+}
+// Responsável marca um item como corrigido (ou desfaz).
+function marcarCorrecao(empresaId, id, { corrigido, usuario } = {}) {
+  const c = db.prepare('SELECT id FROM pesquisa_correcao WHERE id=? AND empresa_id=?').get(id, empresaId);
+  if (!c) throw new Error('Item de correção não encontrado.');
+  if (corrigido) db.prepare("UPDATE pesquisa_correcao SET status='corrigido', corrigido_por=?, corrigido_em=datetime('now') WHERE id=?").run(usuario || null, id);
+  else db.prepare("UPDATE pesquisa_correcao SET status='pendente', confirmado_erp=0, corrigido_por=NULL, corrigido_em=NULL WHERE id=?").run(id);
+  return { ok: true };
+}
+// Confere no ERP: recruza a devolutiva × preço ATUAL e marca como corrigido+confirmado os itens que já
+// NÃO estão mais "mais caro" (o preço foi ajustado de fato no Alpha). Acompanhamento objetivo.
+async function atualizarCorrecoesErp(empresaId, envioId) {
+  const cruz = await recruzar(empresaId, envioId);
+  const aindaCaro = new Set(((cruz && cruz.itens) || []).filter(i => i.status === 'mais_caro').map(i => (i.ean || '') + '|' + (i.cidade || '')));
+  const rows = db.prepare('SELECT id, ean, cidade FROM pesquisa_correcao WHERE empresa_id=? AND envio_id=?').all(empresaId, Number(envioId));
+  let confirmados = 0;
+  const tx = db.transaction(() => {
+    for (const r of rows) { if (!aindaCaro.has((r.ean || '') + '|' + (r.cidade || ''))) { const inf = db.prepare("UPDATE pesquisa_correcao SET status='corrigido', confirmado_erp=1, corrigido_em=COALESCE(corrigido_em,datetime('now')), corrigido_por=COALESCE(NULLIF(corrigido_por,''),'ERP') WHERE id=? AND confirmado_erp=0").run(r.id); confirmados += inf.changes; } }
+  });
+  tx();
+  return { ok: true, confirmados, ...correcoes(empresaId, envioId).resumo };
+}
 
 const hoje = () => new Date().toISOString().slice(0, 10);
 const linha = r => r ? ({
@@ -82,7 +124,8 @@ async function criarDoRetorno(empresaId, { titulo = '', cidades = '', devolutiva
     VALUES (?,?,?,?,?,'devolvido',?,?,?,?,?)`).run(
     empresaId, t, cid, resumo.total || 0, hoje(), hoje(),
     String(devolutiva_nome || '').trim() || null, devolutiva_b64, JSON.stringify(resumo), usuario || null);
-  return { ok: true, envio: buscar(empresaId, info.lastInsertRowid), cruzamento: cruz };
+  const nCorr = salvarCorrecoes(empresaId, info.lastInsertRowid, cruz); // tarefas de correção dos "mais caro"
+  return { ok: true, envio: buscar(empresaId, info.lastInsertRowid), cruzamento: cruz, correcoes: nCorr };
 }
 
 // Reroda o cruzamento de um envio já devolvido (p/ reabrir o alerta sem subir de novo).
@@ -113,4 +156,4 @@ function arquivo(empresaId, id, qual) {
   return { nome: (dev ? r.devolutiva_nome : r.arquivo_nome) || (dev ? 'devolutiva.xlsx' : 'enviado.xlsx'), b64 };
 }
 
-module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, setStatus, excluir, arquivo };
+module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, setStatus, excluir, arquivo, correcoes, marcarCorrecao, atualizarCorrecoesErp };

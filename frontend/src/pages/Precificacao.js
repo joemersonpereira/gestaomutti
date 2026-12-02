@@ -415,6 +415,11 @@ function AlertaPricemet({ d }) {
 function Envios({ API, gestao }) {
   const [lista, setLista] = useState(null); const [erro, setErro] = useState(''); const [busy, setBusy] = useState(false);
   const [arq, setArq] = useState(null); const [detalhe, setDetalhe] = useState(null);
+  const [corr, setCorr] = useState(null); // { envioId, titulo, data } — painel de acompanhamento de correções
+  const abrirCorr = (it) => API.get(`/precificacao/pesquisa/envios/${it.id}/correcoes`).then(r => setCorr({ envioId: it.id, titulo: it.titulo, data: r.data })).catch(() => {});
+  const recarCorr = () => corr && API.get(`/precificacao/pesquisa/envios/${corr.envioId}/correcoes`).then(r => setCorr(c => ({ ...c, data: r.data }))).catch(() => {});
+  const marcarCorr = (cid, corrigido) => API.put(`/precificacao/pesquisa/correcoes/${cid}`, { corrigido }).then(recarCorr).catch(() => {});
+  const conferirErp = () => corr && API.post(`/precificacao/pesquisa/envios/${corr.envioId}/correcoes/atualizar`).then(recarCorr).catch(() => {});
   const vazio = { titulo: '', cidades: '', enviado_em: new Date().toISOString().slice(0, 10), prazo: '', obs: '' };
   const [form, setForm] = useState(vazio);
   const carregar = () => API.get('/precificacao/pesquisa/envios').then(r => setLista(r.data)).catch(() => setLista({ itens: [], resumo: {} }));
@@ -473,6 +478,7 @@ function Envios({ API, gestao }) {
               <td style={UI.td}><div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                 {it.temArquivo && <button onClick={() => baixar(it.id, 'enviado', it.arquivoNome)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11 }}>⬇️ enviada</button>}
                 {gestao && it.status === 'pesquisando' && <label style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11, background: CORES.marca, color: '#fff', borderColor: 'transparent' }}>📥 devolutiva<input type="file" accept=".xlsx,.xls" onChange={e => subirDevolutiva(it.id, e)} style={{ display: 'none' }} /></label>}
+                {it.status === 'devolvido' && (it.resumo?.maisCaro || 0) > 0 && <button onClick={() => abrirCorr(it)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11, background: '#fef7e8', color: '#8a5a00', fontWeight: 700 }}>📋 correções</button>}
                 {gestao && it.temDevolutiva && <button onClick={() => baixar(it.id, 'devolutiva', it.devolutivaNome)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11 }}>⬇️ devol.</button>}
                 {gestao && it.status !== 'cancelado' && it.status !== 'devolvido' && <button onClick={() => mudarStatus(it.id, 'cancelado')} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11 }}>cancelar</button>}
                 {gestao && <button onClick={() => excluir(it.id)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 7px', fontSize: 11, color: CORES.alerta }}>🗑️</button>}
@@ -486,6 +492,36 @@ function Envios({ API, gestao }) {
         <button onClick={() => setDetalhe(null)} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', padding: '3px 9px' }}>✕ fechar</button></div>
       {detalhe.porCidade ? <AlertaPricemet d={detalhe} /> : <span style={{ fontSize: 12, color: CORES.suave }}>Formato antigo — abra na aba 🔀 Cruzamento.</span>}
     </div>}
+    {corr && (() => { const R = corr.data.resumo || {}; const rR = { ...UI.td, textAlign: 'right', whiteSpace: 'nowrap' }; return <div style={{ ...UI.card }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 13 }}>📋 Acompanhamento de correções — {corr.titulo}</b>
+        <span style={{ fontSize: 12 }}><b style={{ color: R.pendentes ? CORES.alerta : CORES.ok }}>{R.corrigidos}/{R.total}</b> corrigidos ({R.pct}%){R.confirmados ? ` · ${R.confirmados} confirmados no ERP` : ''}</span>
+        <button onClick={conferirErp} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 9px', fontSize: 11 }} title="Recruza a devolutiva × preço atual do ERP e confirma automático quem já não está mais caro">🔄 Conferir no ERP</button>
+        <button onClick={() => setCorr(null)} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', padding: '3px 9px' }}>✕ fechar</button>
+      </div>
+      <div style={{ height: 8, borderRadius: 4, background: '#eef1f4', overflow: 'hidden', marginBottom: 10 }}><div style={{ width: (R.pct || 0) + '%', height: '100%', background: (R.pct || 0) >= 100 ? CORES.ok : CORES.marca, transition: 'width .2s' }} /></div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={UI.tabela}><thead><tr>{['Produto', 'Cidade', 'Nosso preço', 'Menor conc.', 'Concorrente', 'Sugerido', 'Gap', 'Correção'].map((h, i) => <th key={h} style={i >= 2 && i <= 6 ? { ...UI.th, textAlign: 'right' } : UI.th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {(corr.data.itens || []).map(c => (
+              <tr key={c.id} style={{ borderTop: '1px solid #f3f4f6', background: c.status === 'corrigido' ? '#f0fdf4' : undefined }}>
+                <td style={{ ...UI.td, fontWeight: 600 }}>{c.produto}{c.ean ? <div style={{ fontSize: 10, color: CORES.suave, fontWeight: 400 }}>EAN {c.ean}</div> : ''}</td>
+                <td style={{ ...UI.td, fontSize: 11.5 }}>{c.cidade || '—'}</td>
+                <td style={rR}>{brl(c.nosso_preco)}</td>
+                <td style={{ ...rR, color: CORES.ok, fontWeight: 700 }}>{brl(c.menor_conc)}</td>
+                <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{c.concorrente || '—'}</td>
+                <td style={{ ...rR, color: CORES.marca, fontWeight: 800 }}>{brl(c.sugerido)}</td>
+                <td style={{ ...rR, color: CORES.alerta }}>{c.gap != null ? '+' + brl(c.gap) : '—'}</td>
+                <td style={UI.td}>{c.status === 'corrigido'
+                  ? <span style={{ fontSize: 11, color: CORES.ok, fontWeight: 700, whiteSpace: 'nowrap' }}>✅ corrigido{c.confirmado_erp ? ' (ERP)' : ''} <button onClick={() => marcarCorr(c.id, false)} title="desfazer" style={{ border: 'none', background: 'none', cursor: 'pointer', color: CORES.suave }}>↺</button>{c.corrigido_por ? <div style={{ fontSize: 9.5, color: CORES.suave, fontWeight: 400 }}>{c.corrigido_por}</div> : ''}</span>
+                  : <button onClick={() => marcarCorr(c.id, true)} style={{ ...UI.btn, cursor: 'pointer', padding: '3px 9px', fontSize: 11, background: CORES.marca, color: '#fff', borderColor: 'transparent' }}>marcar corrigido</button>}</td>
+              </tr>
+            ))}
+            {!(corr.data.itens || []).length && <tr><td colSpan={8} style={{ ...UI.td, padding: 14, color: CORES.ok }}>🎉 Nenhum item pra corrigir neste envio.</td></tr>}
+          </tbody></table>
+      </div>
+      <p style={{ fontSize: 11, color: CORES.suave, marginTop: 6 }}>O <b>responsável</b> marca cada item quando ajusta o preço. <b>🔄 Conferir no ERP</b> recruza a devolutiva × preço atual e confirma sozinho os que já não estão mais caros — assim você vê se as correções estão sendo feitas de verdade.</p>
+    </div>; })()}
     <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Registre a planilha que você enviou pra pesquisa — fica como <b>🔎 Pesquisando</b> até você subir a <b>📥 devolutiva</b>, quando o sistema já roda o cruzamento, mostra quantos <b>precisam ajustar</b> e marca <b>✅ Devolvido</b>.</p>
   </>);
 }
