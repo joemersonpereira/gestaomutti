@@ -134,7 +134,7 @@ export default function Precificacao() {
       {ehMS ? <MeuSetorArea fonte={fontePrecificacao()} embutido abaFixa={aba === 'metas' ? 'metas' : 'setor'} /> :
       ehPesquisa ? <PesquisaPreco API={API} comps={comps} classifs={classifs} gestao={gestao} /> :
       ehCadernos ? <Cadernos API={API} gestao={gestao} comps={comps} /> :
-      ehCruz ? <Cruzamento API={API} /> :
+      ehCruz ? <Cruzamento API={API} comps={comps} classifs={classifs} /> :
       ehEnvios ? <Envios API={API} gestao={gestao} /> :
       carreg && !d ? <div style={UI.card}>⏳ Carregando…</div> : !d ? <div style={UI.card}>⚠️ Não foi possível carregar (ERP indisponível ou erro). Tente Atualizar.</div> : d.erro ? <div style={UI.card}>⚠️ {d.erro}</div> : d.semComprador ? <div style={UI.card}>O comprador selecionado não tem grupos/classificações vinculados.</div> : <>
         <KpiGrid>
@@ -271,6 +271,7 @@ function PesquisaPreco({ API, comps, classifs, gestao }) {
 // ── Fase 2: cadernos de oferta — frequência de conferência + validador de execução ────────────────
 function Cadernos({ API, gestao, comps }) {
   const [cadernos, setCadernos] = useState([]); const [resumo, setResumo] = useState(null); const [cadsErp, setCadsErp] = useState([]);
+  const [compF, setCompF] = useState(''); // filtro por comprador responsável
   const vazio = { nome: '', frequencia_dias: 15, responsavel_tipo: 'comprador', responsavel_nome: '', proxima_conferencia: '' };
   const [form, setForm] = useState(null); // null = fechado; objeto = criando/editando
   const carregar = () => API.get('/precificacao/cadernos').then(r => { setCadernos(r.data.cadernos || []); setResumo(r.data.resumo); }).catch(() => {});
@@ -280,6 +281,8 @@ function Cadernos({ API, gestao, comps }) {
   const remover = (id) => API.delete('/precificacao/cadernos/' + id).then(carregar).catch(() => {});
   const stChip = s => s === 'atrasado' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Atrasado' } : s === 'proximo' ? { bg: '#fffbeb', c: '#B45309', t: 'Vence em breve' } : s === 'inativo' ? { bg: '#f1f5f9', c: CORES.fraco, t: 'Inativo' } : { bg: '#ecfdf5', c: CORES.ok, t: 'Em dia' };
   const dBR = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—';
+  const compNome = (comps || []).find(x => x.id === compF)?.nome || '';
+  const cadernosVis = cadernos.filter(c => !compF || (c.responsavel_tipo === 'comprador' && c.responsavel_nome === compNome));
   return (<>
     <KpiGrid>
       <Kpi label="Cadernos ativos" valor={num(resumo?.total || 0)} />
@@ -308,11 +311,15 @@ function Cadernos({ API, gestao, comps }) {
         <span style={{ fontSize: 11.5, color: CORES.suave, alignSelf: 'center' }}>Deixe a data em branco pra calcular pela frequência.</span>
       </div>
     </div>}
+    <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <label style={UI.fld}>Comprador (responsável)<select value={compF} onChange={e => setCompF(e.target.value)} style={UI.inp}><option value="">Todos</option>{(comps || []).map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
+      {compF && <span style={{ fontSize: 11, color: CORES.suave }}>{cadernosVis.length} de {cadernos.length} caderno(s)</span>}
+    </div>
     <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
       <table style={UI.tabela}><thead><tr>{['Caderno', 'Frequência', 'Responsável', 'Próxima conferência', 'Status', 'Última', ''].map(h => <th key={h} style={UI.th}>{h}</th>)}</tr></thead>
         <tbody>
-          {cadernos.length === 0 && <tr><td colSpan={7} style={{ ...UI.td, padding: 16, color: CORES.fraco }}>Nenhum caderno cadastrado{gestao ? ' — clique em "Novo caderno".' : '.'}</td></tr>}
-          {cadernos.map(c => { const sc = stChip(c.status); return (
+          {cadernosVis.length === 0 && <tr><td colSpan={7} style={{ ...UI.td, padding: 16, color: CORES.fraco }}>{cadernos.length === 0 ? `Nenhum caderno cadastrado${gestao ? ' — clique em "Novo caderno".' : '.'}` : 'Nenhum caderno desse comprador.'}</td></tr>}
+          {cadernosVis.map(c => { const sc = stChip(c.status); return (
             <tr key={c.id}>
               <td style={{ ...UI.td, fontWeight: 600 }}>{c.nome}</td>
               <td style={UI.td}>{c.frequencia_dias ? c.frequencia_dias + ' dias' : '—'}</td>
@@ -333,11 +340,21 @@ function Cadernos({ API, gestao, comps }) {
 }
 
 // ── Fase 3: cruzamento do retorno da empresa × preço atual do Alpha ────────────────────────────────
-function Cruzamento({ API }) {
+function Cruzamento({ API, comps, classifs }) {
   const [filiais, setFiliais] = useState([]); const [filialRef, setFilialRef] = useState('entrerios');
   const [d, setD] = useState(null); const [carregando, setCarregando] = useState(false); const [erro, setErro] = useState(''); const [filtro, setFiltro] = useState('');
   const [b64, setB64] = useState(''); const [arqNome, setArqNome] = useState(''); const [abertos, setAbertos] = useState([]); const [vinc, setVinc] = useState(''); const [salvoMsg, setSalvoMsg] = useState('');
+  const [comprador, setComprador] = useState(''); const [classif, setClassif] = useState(''); const [escopoEans, setEscopoEans] = useState(null); // Set de EAN p/ filtrar por comprador/classificação (null = sem escopo)
   useEffect(() => { API.get('/precificacao/pesquisa/filiais').then(r => setFiliais(r.data.filiais || [])).catch(() => {}); }, [API]);
+  // Escopo por comprador/classificação: busca os EANs daquele recorte (reusa o endpoint da Pesquisa) e filtra os itens cruzados.
+  useEffect(() => {
+    if (!comprador && !classif) { setEscopoEans(null); return; }
+    let vivo = true;
+    API.get('/precificacao/pesquisa/produtos', { params: { comprador: comprador || undefined, classificacao: classif || undefined, limite: 5000 } })
+      .then(r => { if (vivo) setEscopoEans(new Set((r.data.itens || []).map(i => String(i.ean)).filter(Boolean))); })
+      .catch(() => { if (vivo) setEscopoEans(new Set()); });
+    return () => { vivo = false; };
+  }, [API, comprador, classif]);
   const onFile = e => { const f = e.target.files && e.target.files[0]; if (!f) return; setErro(''); setCarregando(true); setSalvoMsg(''); setVinc('');
     const fr = new FileReader(); fr.onload = () => { const b = String(fr.result).split(',')[1] || '';
       API.post('/precificacao/pesquisa/cruzar', { base64: b, filialRef }).then(r => {
@@ -349,12 +366,19 @@ function Cruzamento({ API }) {
   const salvarNovoRetorno = () => { API.post('/precificacao/pesquisa/envios/retorno', { devolutiva_nome: arqNome, devolutiva_b64: b64, cidades: (d.cidades || []).join(', ') }).then(() => setSalvoMsg('✅ Retorno registrado no controle de envios (Devolvido).')).catch(er => setSalvoMsg('⚠️ ' + (er.response?.data?.erro || 'erro ao salvar'))); };
   const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
   const pm = !!(d && d.porCidade);
-  const itens = (d?.itens || []).filter(i => !filtro || i.status === filtro);
+  const noEsc = i => !escopoEans || escopoEans.has(String(i.ean)); // dentro do escopo comprador/classificação?
+  const itens = (d?.itens || []).filter(i => (!filtro || i.status === filtro) && noEsc(i));
   const conc = d?.concorrentes || [];
+  // resumo recalculado quando há escopo (senão usa o resumo que veio do backend)
+  const itensEsc = escopoEans ? (d?.itens || []).filter(noEsc) : null;
+  const resumoNP = itensEsc ? { total: itensEsc.length, maisCaro: itensEsc.filter(i => i.status === 'mais_caro').length, maisBarato: itensEsc.filter(i => i.status === 'mais_barato').length, semConc: itensEsc.filter(i => i.status === 'sem_conc' || i.status === 'sem_concorrente').length } : (d?.resumo || {});
   return (<>
     <div style={{ ...UI.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
       <b style={{ fontSize: 13 }}>🔀 Cruzar retorno da pesquisa × Alpha</b>
       <label style={UI.fld}>Nosso preço (filial)<select value={filialRef} onChange={e => setFilialRef(e.target.value)} style={UI.inp}>{filiais.map(f => <option key={f.chave} value={f.chave}>{f.nome}</option>)}</select></label>
+      <label style={UI.fld}>Comprador<select value={comprador} onChange={e => setComprador(e.target.value)} style={UI.inp}><option value="">Todos</option>{(comps || []).map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
+      <label style={UI.fld}>Classificação<select value={classif} onChange={e => setClassif(e.target.value)} style={{ ...UI.inp, minWidth: 160 }}><option value="">Todas</option>{(classifs || []).map(x => <option key={x.id} value={x.id}>{x.principal ? x.nome : '— ' + x.nome}</option>)}</select></label>
+      {escopoEans && <span style={{ fontSize: 11, color: CORES.suave }}>escopo: {escopoEans.size} EAN</span>}
       <label style={{ ...UI.btn, cursor: 'pointer', background: CORES.marca, color: '#fff', borderColor: 'transparent' }}>⬆️ Subir planilha devolvida<input type="file" accept=".xlsx,.xls" onChange={onFile} style={{ display: 'none' }} /></label>
       {carregando && <span style={{ fontSize: 12, color: CORES.suave }}>⏳ lendo…</span>}
       {erro && <span style={{ fontSize: 12, color: CORES.alerta }}>⚠️ {erro}</span>}
@@ -372,13 +396,13 @@ function Cruzamento({ API }) {
         <button onClick={salvarNovoRetorno} style={{ ...UI.btn, cursor: 'pointer' }}>➕ Salvar como novo registro</button>
       </>}
     </div>}
-    {d && pm && <AlertaPricemet d={d} />}
+    {d && pm && <AlertaPricemet d={d} escopoEans={escopoEans} />}
     {d && !pm && <>
       <KpiGrid>
-        <Kpi label="Produtos cruzados" valor={num(d.resumo?.total || 0)} />
-        <Kpi label="Estamos MAIS CAROS" valor={num(d.resumo?.maisCaro || 0)} cor={(d.resumo?.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="acima do menor concorrente" />
-        <Kpi label="Estamos mais baratos" valor={num(d.resumo?.maisBarato || 0)} cor={CORES.ok} />
-        <Kpi label="Sem preço de concorrente" valor={num(d.resumo?.semConc || 0)} cor={CORES.fraco} />
+        <Kpi label="Produtos cruzados" valor={num(resumoNP.total || 0)} />
+        <Kpi label="Estamos MAIS CAROS" valor={num(resumoNP.maisCaro || 0)} cor={(resumoNP.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="acima do menor concorrente" />
+        <Kpi label="Estamos mais baratos" valor={num(resumoNP.maisBarato || 0)} cor={CORES.ok} />
+        <Kpi label="Sem preço de concorrente" valor={num(resumoNP.semConc || 0)} cor={CORES.fraco} />
       </KpiGrid>
       <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <b style={{ fontSize: 12.5 }}>Filtrar:</b>
@@ -407,10 +431,13 @@ function Cruzamento({ API }) {
 }
 
 // Alerta da devolutiva Pricemet (por cidade) — usado no Cruzamento e no detalhe de um Envio devolvido.
-function AlertaPricemet({ d }) {
+function AlertaPricemet({ d, escopoEans }) {
   const [filtro, setFiltro] = useState('mais_caro'); const [cidadeF, setCidadeF] = useState('');
   const stChip = s => s === 'mais_caro' ? { bg: '#fef2f2', c: CORES.alerta, t: 'Mais caro' } : s === 'mais_barato' ? { bg: '#ecfdf5', c: CORES.ok, t: 'Mais barato' } : s === 'igual' ? { bg: '#eff6ff', c: '#2563eb', t: 'Igual' } : s === 'sem_nosso' ? { bg: '#fffbeb', c: '#B45309', t: 'Sem preço nosso' } : { bg: '#f1f5f9', c: CORES.fraco, t: 'Sem concorrente' };
-  const itens = (d.itens || []).filter(i => (!filtro || i.status === filtro) && (!cidadeF || i.cidade === cidadeF));
+  const noEsc = i => !escopoEans || escopoEans.has(String(i.ean)); // escopo comprador/classificação
+  const base = (d.itens || []).filter(noEsc);
+  const resumo = escopoEans ? { total: base.length, cidades: new Set(base.map(i => i.cidade)).size, maisCaro: base.filter(i => i.status === 'mais_caro').length, maisBarato: base.filter(i => i.status === 'mais_barato').length, igual: base.filter(i => i.status === 'igual').length } : (d.resumo || {});
+  const itens = base.filter(i => (!filtro || i.status === filtro) && (!cidadeF || i.cidade === cidadeF));
   const exportar = () => {
     const vn = v => v == null ? '' : String(v).replace('.', ',');       // decimal com vírgula (Excel pt-BR)
     const esc = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
@@ -422,10 +449,10 @@ function AlertaPricemet({ d }) {
   };
   return (<>
     <KpiGrid>
-      <Kpi label="Comparações" valor={num(d.resumo?.total || 0)} sub={(d.resumo?.cidades || 0) + ' cidade(s)'} />
-      <Kpi label="⚠️ Precisa ajustar" valor={num(d.resumo?.maisCaro || 0)} cor={(d.resumo?.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="estamos acima do concorrente" />
-      <Kpi label="Estamos mais baratos" valor={num(d.resumo?.maisBarato || 0)} cor={CORES.ok} />
-      <Kpi label="Preço igual" valor={num(d.resumo?.igual || 0)} cor="#2563eb" />
+      <Kpi label="Comparações" valor={num(resumo.total || 0)} sub={(resumo.cidades || 0) + ' cidade(s)'} />
+      <Kpi label="⚠️ Precisa ajustar" valor={num(resumo.maisCaro || 0)} cor={(resumo.maisCaro || 0) ? CORES.alerta : CORES.ok} sub="estamos acima do concorrente" />
+      <Kpi label="Estamos mais baratos" valor={num(resumo.maisBarato || 0)} cor={CORES.ok} />
+      <Kpi label="Preço igual" valor={num(resumo.igual || 0)} cor="#2563eb" />
     </KpiGrid>
     <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
       <b style={{ fontSize: 12.5 }}>Filtrar:</b>
