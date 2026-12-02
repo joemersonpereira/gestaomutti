@@ -142,10 +142,42 @@ function alertas(empresaId, cidade, ano, mes) {
   if (naoFarmaciaFeriado.length) push('nao_farmacia_feriado', true, `Loja que não é farmácia em plantão de feriado — precisa de autorização na convenção da categoria.`, 'Portaria MTE 1.316/2026', naoFarmaciaFeriado);
   if (dom6h.length) push('domingo_6h', false, `${dom6h.length} domingo(s) com horário acima de ${regra.jornada_max_dom_fer}h — dividir em turnos.`, 'CCT cl. 7ª §2º', dom6h);
 
+  // 16b — CARGA HORÁRIA: a jornada DIÁRIA do horário cadastrado tem que fechar no alvo (carga ÷ dias do
+  // regime). 5x2 = 42h → 8h24/dia; estagiário 6x1/30h → 5h/dia. Avisa quem está fora (Joe 2026-12-02).
+  const cargaFora = [];
+  try {
+    for (const p of esc.listarPessoas(empresaId, cidade)) {
+      if (!p.ativo) continue;
+      const jornada = horasDoHorario(p.horario_semana, regra.intervalo_horas); if (jornada == null) continue; // sem horário cadastrado
+      const alvo = esc.cargaDia(regra, p);
+      const diff = Math.round((jornada - alvo) * 100) / 100;
+      if (Math.abs(diff) > 0.17) { // ~10min de tolerância
+        const diasReg = (p.regime || regra.regime) === '6x1' ? 6 : 5;
+        cargaFora.push({ pessoa: p.nome, jornada, alvo, diff, semana: Math.round(jornada * diasReg * 100) / 100, alvoSemana: Math.round(alvo * diasReg * 100) / 100, estagiario: !!p.estagiario });
+      }
+    }
+  } catch (e) { /* sem pessoas */ }
+  if (cargaFora.length) push('carga_horaria', false, `${cargaFora.length} pessoa(s) com a jornada diária fora da carga alvo (5x2 = 42h → 8h24/dia; estagiário 30h → 5h/dia).`, 'CLT art. 58', cargaFora);
+
   // 17 — abonos do mês
   out.abonos = apurarAbonos(ctx, cel);
   out.alertas = A.sort((a, b) => (b.grave - a.grave));
   return out;
+}
+
+// Horas trabalhadas por dia do horário cadastrado. Turno quebrado ("07:00-11:00 / 13:00-17:00" → 8): as
+// faixas já são o líquido (o almoço é o vão). Faixa ÚNICA longa (>6h, ex.: "08:00-17:00") desconta o
+// intervalo (almoço dentro do vão). Faixa única curta (≤6h, ex.: estagiário "08:00-13:00") = cheia. null=sem.
+function horasDoHorario(str, intervalo) {
+  if (!str) return null;
+  let tot = 0, n = 0;
+  String(str).split(/[/;,]+/).forEach(faixa => {
+    const m = faixa.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    if (m) { n++; const a = Number(m[1]) + Number(m[2]) / 60; let d = (Number(m[3]) + Number(m[4]) / 60) - a; if (d < 0) d += 24; tot += d; }
+  });
+  if (!n) return null;
+  if (n === 1 && tot > 6) tot -= (Number(intervalo) || 1); // faixa única longa: tira o almoço
+  return Math.round(tot * 100) / 100;
 }
 
 // Abonos: domingo além dos compensáveis (ou domingo pago) + plantão de feriado.

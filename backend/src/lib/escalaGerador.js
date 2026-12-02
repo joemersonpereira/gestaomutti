@@ -59,6 +59,8 @@ function carregar(empresaId, cidade, ano, mes) {
     id: p.colaborador_id, nome: p.nome, lojaBase: p.loja_base_id, volante: p.volante,
     funcao: p.funcao_escala || '', fechaNoite: p.fecha_noite, domQuinzenal: p.domingo_quinzenal,
     tambemCaixa: p.tambem_caixa, entrada: horaNum(p.horario_semana),
+    // Escala v2: regime próprio (null = global), pode trabalhar domingo, e estagiário (fora da necessidade CLT).
+    regime: p.regime || null, podeDomingo: !!p.pode_domingo, estagiario: !!p.estagiario,
   }));
   const dias = montarDias(ano, mes);
   // férias → mapa colaborador→Set(dias)
@@ -94,6 +96,7 @@ function demandaDia(loja, dia, feriados) {
     minCaixa: abre ? (loja.min_caixa[dow] || 0) : 0,
     minPerf: abre ? (loja.min_perfumista[dow] || 0) : 0,
     minEntreg: abre ? (loja.min_entregador[dow] || 0) : 0,
+    minOnline: abre ? ((loja.min_online && loja.min_online[dow]) || 0) : 0,
     fechamNoite: abre ? (loja.fecham_noite[dow] || 0) : 0,
     fechaHora: horaNum(loja.fechamento[dow]), abreHora: horaNum(loja.abertura[dow]),
   };
@@ -138,19 +141,22 @@ function custoDia(ctx, cel, di) {
   for (const lid of Object.keys(lojas)) {
     const loja = lojas[lid]; const dem = demandaDia(loja, dias[di], feriados);
     if (!dem.abre) continue;
-    let n = 0, caixa = 0, perf = 0, entreg = 0, fecha = 0;
+    let n = 0, caixa = 0, perf = 0, entreg = 0, online = 0, fecha = 0;
     for (let pi = 0; pi < pessoas.length; pi++) {
       const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
-      n++; const p = pessoas[pi];
+      const p = pessoas[pi];
+      if (!p.estagiario) n++;                 // estagiário é mão EXTRA: não conta na necessidade CLT da loja
       if (p.funcao === 'Caixa' || p.tambemCaixa) caixa++;
       if (p.funcao === 'Perfumaria') perf++;
       if (p.funcao === 'Entregador') entreg++;
+      if (p.funcao === 'Online') online++;
       if (p.fechaNoite) fecha++;
     }
     if (n < dem.nec) c += (dem.nec - n) * PESOS.faltaPessoa; else c += (n - dem.nec) * PESOS.excesso;
     if (caixa < dem.minCaixa) c += (dem.minCaixa - caixa) * PESOS.faltaFuncao;
     if (perf < dem.minPerf) c += (dem.minPerf - perf) * PESOS.faltaFuncao;
     if (entreg < dem.minEntreg) c += (dem.minEntreg - entreg) * PESOS.faltaFuncao;
+    if (online < dem.minOnline) c += (dem.minOnline - online) * PESOS.faltaFuncao;
     if (fecha < dem.fechamNoite) c += (dem.fechamNoite - fecha) * PESOS.faltaFechaNoite;
   }
   return c;
@@ -166,8 +172,9 @@ function custoPessoa(ctx, cel, pi) {
     if (TRAB.has(row[di].t)) { streak++; if (streak > regra.max_dias_seguidos) c += PESOS.diasSeguidos; }
     else streak = 0;
   }
-  // folgas por semana (pula semanas com férias) + folgas não seguidas (5x2)
-  const folgasReq = regra.regime === '6x1' ? 1 : 2;
+  // folgas por semana (pula semanas com férias) + folgas não seguidas (5x2). Regime da PESSOA manda (ex.:
+  // estagiário 6x1 enquanto a loja é 5x2) — senão cai no global.
+  const folgasReq = (p.regime || regra.regime) === '6x1' ? 1 : 2;
   const porSemana = {};
   dias.forEach((d, di) => { (porSemana[d.semana] = porSemana[d.semana] || []).push(di); });
   for (const w of Object.keys(porSemana)) {
@@ -183,23 +190,26 @@ function custoPessoa(ctx, cel, pi) {
       if (!seguidas) c += PESOS.folgasNaoSeguidas;
     }
   }
-  // domingos
+  // domingos — quem PODE domingo (ex.: estagiário) não leva as travas de domingo (trabalha livre, só a
+  // folga/semana do regime vale).
   const domingos = dias.map((d, di) => ({ di, dom: d.dow === 6 })).filter(x => x.dom);
   const trabDom = domingos.filter(x => TRAB.has(row[x.di].t));
-  let seguidosDom = 0;
-  for (let k = 0; k < domingos.length; k++) {
-    const trab = TRAB.has(row[domingos[k].di].t);
-    if (trab) { seguidosDom++;
-      if (seguidosDom > regra.max_domingos_seguidos) c += PESOS.domingosSeguidos;
-      if (p.domQuinzenal && seguidosDom >= 2) c += PESOS.domingosSeguidos;
-      if (regra.preferir_domingos_alternados && seguidosDom >= 2) c += PESOS.doisDomingos;
-    } else seguidosDom = 0;
+  if (!p.podeDomingo) {
+    let seguidosDom = 0;
+    for (let k = 0; k < domingos.length; k++) {
+      const trab = TRAB.has(row[domingos[k].di].t);
+      if (trab) { seguidosDom++;
+        if (seguidosDom > regra.max_domingos_seguidos) c += PESOS.domingosSeguidos;
+        if (p.domQuinzenal && seguidosDom >= 2) c += PESOS.domingosSeguidos;
+        if (regra.preferir_domingos_alternados && seguidosDom >= 2) c += PESOS.doisDomingos;
+      } else seguidosDom = 0;
+    }
+    const domNoMes = domingos.filter(x => dias[x.di].noMes && TRAB.has(row[x.di].t)).length;
+    if (domNoMes > regra.domingos_compensaveis_mes) c += (domNoMes - regra.domingos_compensaveis_mes) * PESOS.domingoExtra;
   }
-  const domNoMes = domingos.filter(x => dias[x.di].noMes && TRAB.has(row[x.di].t)).length;
-  if (domNoMes > regra.domingos_compensaveis_mes) c += (domNoMes - regra.domingos_compensaveis_mes) * PESOS.domingoExtra;
-  // divisão justa: domingos + feriados plantão trabalhados
+  // divisão justa: domingos + feriados plantão trabalhados (não penaliza quem pode domingo livre)
   const nFer = dias.filter((d, di) => feriados[d.iso] && row[di].t === 'plantao').length;
-  const n = trabDom.length + nFer;
+  const n = (p.podeDomingo ? 0 : trabDom.length) + nFer;
   if (n > 1) c += 3 * (n - 1) * (n - 1);
   // fora da loja base
   for (let di = 0; di < dias.length; di++) {

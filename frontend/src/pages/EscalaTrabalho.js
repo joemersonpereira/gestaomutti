@@ -261,7 +261,7 @@ function LojaForm({ edit, setEdit, onSalvar }) {
         <tbody>
           <Row lbl="Abre? (1/0)" k="abre" /><Row lbl="Abertura" k="abertura" type="text" /><Row lbl="Fechamento" k="fechamento" type="text" />
           <Row lbl="Necessidade" k="necessidade" /><Row lbl="Mín. caixa" k="min_caixa" /><Row lbl="Mín. perfumista" k="min_perfumista" />
-          <Row lbl="Mín. entregador" k="min_entregador" /><Row lbl="Fecham à noite" k="fecham_noite" />
+          <Row lbl="Mín. entregador" k="min_entregador" /><Row lbl="Mín. online" k="min_online" /><Row lbl="Fecham à noite" k="fecham_noite" />
         </tbody>
       </table>
       <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent', marginTop: 8 }} onClick={() => onSalvar(edit)}>Salvar loja</button>
@@ -272,18 +272,25 @@ function LojaForm({ edit, setEdit, onSalvar }) {
 function CadPessoas({ API, cidade, opc }) {
   const [pessoas, setPessoas] = useState([]);
   const [lojas, setLojas] = useState([]);
+  const [regra, setRegra] = useState({});
   const carregar = useCallback(() => {
     API.get('/escala-trabalho/pessoas', { params: { cidade } }).then(r => setPessoas(r.data.pessoas || [])).catch(() => {});
     API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {});
+    API.get('/escala-trabalho/regras').then(r => setRegra(r.data || {})).catch(() => {});
   }, [API, cidade]);
   useEffect(() => { carregar(); }, [carregar]);
   const salvar = (p) => API.put(`/escala-trabalho/pessoas/${p.colaborador_id}`, p).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro'));
   const upd = (i, k, v) => setPessoas(ps => ps.map((p, j) => j === i ? { ...p, [k]: v } : p));
+  // jornada ALVO/dia = carga ÷ dias do regime (5x2=42h→8h24; estagiário 30h/6x1→5h). hh:mm p/ mostrar.
+  const cargaGlobal = Number(regra.carga_semanal_horas) || 42;
+  const alvoDia = (p) => { const regime = p.regime || regra.regime || '5x2'; const dias = regime === '6x1' ? 6 : 5; const carga = (p.carga_semanal_horas != null ? Number(p.carga_semanal_horas) : (p.estagiario ? 30 : cargaGlobal)); return Math.round((carga / dias) * 100) / 100; };
+  const horasDia = (str) => { if (!str) return null; let t = 0, n = 0; String(str).split(/[/;,]+/).forEach(f => { const m = f.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/); if (m) { n++; const a = Number(m[1]) + Number(m[2]) / 60; let d = (Number(m[3]) + Number(m[4]) / 60) - a; if (d < 0) d += 24; t += d; } }); if (!n) return null; if (n === 1 && t > 6) t -= (Number(regra.intervalo_horas) || 1); return Math.round(t * 100) / 100; };
+  const hhmm = (h) => { if (h == null) return '—'; const H = Math.floor(h); const M = Math.round((h - H) * 60); return M ? `${H}h${String(M).padStart(2, '0')}` : `${H}h`; };
   return (
     <div style={{ ...UI.card, overflowX: 'auto' }}>
-      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 8 }}>As pessoas vêm do cadastro de colaboradores (estagiários ficam fora). Aqui você só define a escala. Salva ao clicar ✓.</div>
+      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 8 }}>As pessoas vêm do cadastro de colaboradores. <b>Estagiário</b> entra na escala com regime próprio (6x1, carga própria, pode domingo, fora da necessidade CLT). <b>Função Online</b> p/ atendimento online. O <b>alvo</b> embaixo do horário é a jornada/dia da carga. Salva ao clicar ✓.</div>
       <table style={UI.tabela}>
-        <thead><tr>{['Pessoa', 'Função cad.', 'Loja base', 'Volante', 'Função escala', 'Horário semana', 'Fecha noite', 'Dom. quinz.', 'Faz caixa', ''].map(h => <th key={h} style={UI.th}>{h}</th>)}</tr></thead>
+        <thead><tr>{['Pessoa', 'Função cad.', 'Loja base', 'Volante', 'Função escala', 'Horário semana', 'Estag.', 'Regime', 'Pode dom.', 'Carga sem.', 'Fecha noite', 'Dom. quinz.', 'Faz caixa', ''].map(h => <th key={h} style={UI.th}>{h}</th>)}</tr></thead>
         <tbody>
           {pessoas.map((p, i) => (
             <tr key={p.colaborador_id}>
@@ -292,7 +299,14 @@ function CadPessoas({ API, cidade, opc }) {
               <td style={UI.td}><select style={{ ...UI.inp, padding: '3px 5px', fontSize: 11 }} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(i, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></td>
               <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.volante} onChange={e => upd(i, 'volante', e.target.checked)} /></td>
               <td style={UI.td}><select style={{ ...UI.inp, padding: '3px 5px', fontSize: 11 }} value={p.funcao_escala || ''} onChange={e => upd(i, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></td>
-              <td style={UI.td}><input style={{ ...UI.inp, padding: '3px 5px', fontSize: 11, width: 120 }} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(i, 'horario_semana', e.target.value)} /></td>
+              <td style={UI.td}>
+                <input style={{ ...UI.inp, padding: '3px 5px', fontSize: 11, width: 120 }} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(i, 'horario_semana', e.target.value)} />
+                {(() => { const alvo = alvoDia(p); const j = horasDia(p.horario_semana); if (alvo == null) return null; return <div style={{ fontSize: 9.5, marginTop: 2, color: j == null ? CORES.suave : (Math.abs(j - alvo) <= 0.17 ? '#15803d' : '#b45309') }}>alvo {hhmm(alvo)}/dia{j != null ? ` · tem ${hhmm(j)}${Math.abs(j - alvo) <= 0.17 ? ' ✓' : ' ⚠️'}` : ''}</div>; })()}
+              </td>
+              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.estagiario} onChange={e => upd(i, 'estagiario', e.target.checked)} title="Estagiário: 6x1, carga própria, pode domingo, fora da necessidade CLT" /></td>
+              <td style={UI.td}><select style={{ ...UI.inp, padding: '3px 5px', fontSize: 11 }} value={p.regime || ''} onChange={e => upd(i, 'regime', e.target.value)}><option value="">(global)</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></td>
+              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.pode_domingo} onChange={e => upd(i, 'pode_domingo', e.target.checked)} title="Pode ser escalado no domingo sem as travas de domingo" /></td>
+              <td style={UI.td}><input type="number" step="0.5" style={{ ...UI.inp, padding: '3px 5px', fontSize: 11, width: 56 }} value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder="global" onChange={e => upd(i, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></td>
               <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.fecha_noite} onChange={e => upd(i, 'fecha_noite', e.target.checked)} /></td>
               <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.domingo_quinzenal} onChange={e => upd(i, 'domingo_quinzenal', e.target.checked)} /></td>
               <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.tambem_caixa} onChange={e => upd(i, 'tambem_caixa', e.target.checked)} /></td>
@@ -389,6 +403,8 @@ function CadRegras({ API }) {
         <Num lbl="Abono feriado vedado" k="abono_feriado_vedado" />
         <Num lbl="Jornada máx dom/feriado (h)" k="jornada_max_dom_fer" />
         <Num lbl="Descanso mínimo (h)" k="descanso_min_horas" />
+        <Num lbl="Carga semanal (h) — 5x2" k="carga_semanal_horas" />
+        <Num lbl="Intervalo/almoço (h)" k="intervalo_horas" />
         <label style={{ ...UI.fld, flexDirection: 'row', alignItems: 'center', gap: 6 }}><input type="checkbox" checked={!!r.preferir_domingos_alternados} onChange={e => set('preferir_domingos_alternados', e.target.checked)} />Preferir domingos alternados</label>
       </div>
       <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent', marginTop: 12 }} onClick={salvar}>Salvar regras</button>
