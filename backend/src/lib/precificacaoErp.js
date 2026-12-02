@@ -42,6 +42,17 @@ async function escopo(empresaId, { lojaId, compradorId, classificacaoId }) {
 // unitário médio = total ÷ quantidade (p/ a tela de preço comparar preço de venda × custo por unidade).
 const unit = (total, qtd) => { const q = Number(qtd) || 0; return q ? r2(Number(total) / q) : null; };
 
+// Validação de embalagem MÃE-FILHA (Joe 2026-12-02): às vezes a baixa pega o custo da CAIXA (mãe) e aplica
+// na venda da UNIDADE (filha) — ex.: Tylenol unidade vende R$ 8,88 mas aparece custo R$ 137,77 (= custo da
+// caixa), dando "-1550%". Não é perda real, é erro de cadastro/baixa. Detecta pelo CADASTRO do item: o custo
+// unitário é mais que FATOR× o preço de venda unitário E existe OUTRA embalagem do mesmo produto cujo preço
+// de venda já é ≥ esse custo (a caixa). Esses itens não aparecem na lista (ficam num bucket p/ revisar cadastro).
+const FATOR_ERRO_EMB = 4; // venda < 1/4 do custo unitário = provável custo da caixa na unidade
+function ehErroEmbalagem(custoUnit, vendaUnit, caixaPreco) {
+  const cu = Number(custoUnit) || 0, vu = Number(vendaUnit) || 0, cx = Number(caixaPreco) || 0;
+  return cu > 0 && vu > 0 && cu > vu * FATOR_ERRO_EMB && cx >= cu;
+}
+
 // Produtos vendidos ABAIXO DO CUSTO no período (venda < custo). Retorna lista + perda.
 async function vendidoAbaixoCusto(empresaId, { lojaId = '', compradorId = null, classificacaoId = null, dias = 30, ini = '', fim = '', limite = 300 } = {}) {
   if (!habilitado()) return { erp: false };
@@ -58,7 +69,8 @@ async function vendidoAbaixoCusto(empresaId, { lojaId = '', compradorId = null, 
       to_char(max(v.datahorafechamento),'YYYY-MM-DD') data_iso,
       sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) qtd,
       count(*) FILTER (WHERE iv.pbmid IS NOT NULL) pbm_itens, count(*) itens,
-      max(cof.nome) caderno, max(pb.nome) pbm_nome
+      max(cof.nome) caderno, max(pb.nome) pbm_nome,
+      (SELECT max(e2.precovenda) FROM embalagem e2 WHERE e2.produtoid=em.produtoid)::float8 caixa_preco
     FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
       JOIN embalagem em ON em.id=iv.embalagemid JOIN produto pr ON pr.id=em.produtoid
       LEFT JOIN cadernooferta cof ON cof.id=iv.cadernoofertaid LEFT JOIN pbm pb ON pb.id=iv.pbmid
@@ -71,14 +83,18 @@ async function vendidoAbaixoCusto(empresaId, { lojaId = '', compradorId = null, 
   const itens = rows.map(r => {
     const venda = r2(r.venda), custo = r2(r.custo), nit = Number(r.itens) || 0, pbmIt = Number(r.pbm_itens) || 0;
     const pbmPct = nit ? Math.round(pbmIt / nit * 100) : 0;
+    const custoUnit = unit(r.custo, r.qtd), vendaUnit = unit(r.venda, r.qtd);
+    const erroEmbalagem = ehErroEmbalagem(custoUnit, vendaUnit, r.caixa_preco); // custo da caixa na unidade (cadastro mãe-filha)
     return { produtoId: Number(r.produtoid), produto: (r.descricao || '').trim(), uni: Number(r.uni), loja: nomeLoja(Number(r.uni)),
       ean: r.ean || null, ultima: r.ultima, dataISO: r.data_iso, venda, custo, qtd: ri(r.qtd),
-      vendaUnit: unit(r.venda, r.qtd), custoUnit: unit(r.custo, r.qtd), perda: r2(custo - venda),
+      vendaUnit, custoUnit, perda: r2(custo - venda), erroEmbalagem,
       pbmPct, pbm: r.pbm_nome || null, caderno: r.caderno || null,
       legitima: pbmPct >= 50 || !!r.caderno }; // perda provavelmente legítima (PBM/convênio ou caderno de oferta)
   });
-  return { erp: true, dias, perdaTotal: r2(itens.reduce((a, i) => a + i.perda, 0)),
-    perdaErro: r2(itens.filter(i => !i.legitima).reduce((a, i) => a + i.perda, 0)), itens };
+  const reais = itens.filter(i => !i.erroEmbalagem); // perda só conta os de verdade (fora erro de embalagem)
+  return { erp: true, dias, perdaTotal: r2(reais.reduce((a, i) => a + i.perda, 0)),
+    perdaErro: r2(reais.filter(i => !i.legitima).reduce((a, i) => a + i.perda, 0)),
+    erroEmbCount: itens.length - reais.length, itens };
 }
 
 // Produtos vendidos ABAIXO DA MARGEM mínima (margem% < margemMin). margem = (venda-custo)/venda.
@@ -96,7 +112,8 @@ async function vendidoAbaixoMargem(empresaId, { lojaId = '', compradorId = null,
       max(em.codigobarras) ean, to_char(max(v.datahorafechamento),'DD/MM') ultima,
       to_char(max(v.datahorafechamento),'YYYY-MM-DD') data_iso,
       sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) qtd,
-      count(*) FILTER (WHERE iv.pbmid IS NOT NULL) pbm_itens, count(*) itens, max(cof.nome) caderno, max(pb.nome) pbm_nome
+      count(*) FILTER (WHERE iv.pbmid IS NOT NULL) pbm_itens, count(*) itens, max(cof.nome) caderno, max(pb.nome) pbm_nome,
+      (SELECT max(e2.precovenda) FROM embalagem e2 WHERE e2.produtoid=em.produtoid)::float8 caixa_preco
     FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
       JOIN embalagem em ON em.id=iv.embalagemid JOIN produto pr ON pr.id=em.produtoid
       LEFT JOIN cadernooferta cof ON cof.id=iv.cadernoofertaid LEFT JOIN pbm pb ON pb.id=iv.pbmid
@@ -107,10 +124,12 @@ async function vendidoAbaixoMargem(empresaId, { lojaId = '', compradorId = null,
     ORDER BY (sum(iv.valortotal)-sum(me.custo*abs(me.quantidade)))/sum(iv.valortotal) ASC
     LIMIT ${Number(limite) || 400}`, params);
   const itens = rows.map(r => { const venda = r2(r.venda), custo = r2(r.custo), nit = Number(r.itens) || 0, pbmIt = Number(r.pbm_itens) || 0; const pbmPct = nit ? Math.round(pbmIt / nit * 100) : 0;
+    const custoUnit = unit(r.custo, r.qtd), vendaUnit = unit(r.venda, r.qtd);
+    const erroEmbalagem = ehErroEmbalagem(custoUnit, vendaUnit, r.caixa_preco);
     return { produtoId: Number(r.produtoid), produto: (r.descricao || '').trim(), uni: Number(r.uni), loja: nomeLoja(Number(r.uni)), ean: r.ean || null, ultima: r.ultima, dataISO: r.data_iso, venda, custo, qtd: ri(r.qtd),
-      vendaUnit: unit(r.venda, r.qtd), custoUnit: unit(r.custo, r.qtd),
+      vendaUnit, custoUnit, erroEmbalagem,
       margem: venda ? Math.round((venda - custo) / venda * 1000) / 10 : null, pbmPct, pbm: r.pbm_nome || null, caderno: r.caderno || null }; });
-  return { erp: true, dias, margemMin: mm, itens };
+  return { erp: true, dias, margemMin: mm, erroEmbCount: itens.filter(i => i.erroEmbalagem).length, itens };
 }
 
 // Produtos COMPRADOS mais caro / mais barato que a ÚLTIMA entrada (valorunitario da NF). dir: 'caro'|'barato'.

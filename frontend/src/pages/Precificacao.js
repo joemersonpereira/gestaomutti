@@ -22,6 +22,44 @@ const ABAS = {
   metas: { label: '⚙️ Metas & Premiações' },
 };
 
+// Seletor de cadernos (ocultar/mostrar) — popover com busca, "todos/nenhum" e "só este".
+// Troca a parede de chips: pra focar em 1-2 cadernos não precisa mais ocultar os outros um a um.
+function CadernoFiltro({ cadernos, ocultos, setOcultos }) {
+  const [aberto, setAberto] = useState(false);
+  const [q, setQ] = useState('');
+  const visiveis = cadernos.length - ocultos.size;
+  const filtrados = cadernos.filter(c => c.toLowerCase().includes(q.toLowerCase()));
+  const toggle = c => setOcultos(s => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
+  const soEste = c => setOcultos(new Set(cadernos.filter(x => x !== c)));
+  return (
+    <div style={{ position: 'relative' }}>
+      <button onClick={() => setAberto(a => !a)} style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', background: '#fef7e8', color: '#8a5a00', borderColor: '#f0ddb0', fontWeight: 600 }}>
+        📒 Cadernos: <b>{visiveis}</b> de {cadernos.length} {aberto ? '▲' : '▼'}
+      </button>
+      {aberto && <>
+        <div onClick={() => setAberto(false)} style={{ position: 'fixed', inset: 0, zIndex: 20 }} />
+        <div style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4, zIndex: 21, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, boxShadow: '0 8px 24px rgba(0,0,0,.14)', width: 340, maxWidth: '92vw', padding: 10 }}>
+          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar caderno…" style={{ ...UI.inp, width: '100%', fontSize: 12, marginBottom: 8, boxSizing: 'border-box' }} />
+          <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+            <button onClick={() => setOcultos(new Set())} style={{ ...UI.btn, cursor: 'pointer', fontSize: 11, padding: '4px 8px', flex: 1 }}>✓ Mostrar todos</button>
+            <button onClick={() => setOcultos(new Set(cadernos))} style={{ ...UI.btn, cursor: 'pointer', fontSize: 11, padding: '4px 8px', flex: 1 }}>Ocultar todos</button>
+          </div>
+          <div style={{ maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
+            {filtrados.length === 0 && <div style={{ fontSize: 12, color: CORES.suave, padding: 6 }}>Nenhum caderno encontrado.</div>}
+            {filtrados.map(c => { const vis = !ocultos.has(c); return (
+              <label key={c} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, padding: '5px 6px', borderRadius: 6, cursor: 'pointer', background: vis ? '#fffdf7' : '#fff' }}>
+                <input type="checkbox" checked={vis} onChange={() => toggle(c)} />
+                <span style={{ flex: 1, color: vis ? '#1e293b' : '#94a3b8', textDecoration: vis ? 'none' : 'line-through', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>📒 {c}</span>
+                <button onClick={e => { e.preventDefault(); soEste(c); }} title="Mostrar só este caderno" style={{ ...UI.btn, cursor: 'pointer', fontSize: 10, padding: '1px 7px', flexShrink: 0 }}>só este</button>
+              </label>
+            ); })}
+          </div>
+        </div>
+      </>}
+    </div>
+  );
+}
+
 export default function Precificacao() {
   const { API, usuario } = useAuth();
   const gestao = GESTAO.includes(usuario?.funcao);
@@ -32,7 +70,9 @@ export default function Precificacao() {
   const [aba, setAba] = useState('abaixo_custo');
   const [d, setD] = useState(null); const [carreg, setCarreg] = useState(false);
   const [sel, setSel] = useState(() => new Set()); const [cadsOcultos, setCadsOcultos] = useState(() => new Set());
-  useEffect(() => { setSel(new Set()); setCadsOcultos(new Set()); }, [aba]);           // troca de aba zera seleção/ocultos
+  const [ocultarPbm, setOcultarPbm] = useState(false); // esconder itens de PBM (preço baixo esperado, não erro)
+  const [verErroEmb, setVerErroEmb] = useState(false); // revelar itens com erro de embalagem mãe-filha (custo da caixa na unidade)
+  useEffect(() => { setSel(new Set()); setCadsOcultos(new Set()); setOcultarPbm(false); setVerErroEmb(false); }, [aba]);  // troca de aba zera filtros
   useEffect(() => { setSel(new Set()); }, [d]);                                          // recarregou dados → limpa seleção
   useEffect(() => {
     API.get('/precificacao/lojas').then(r => setLojas(r.data.lojas || [])).catch(() => {});
@@ -65,9 +105,11 @@ export default function Precificacao() {
   const ehLista = aba === 'abaixo_custo' || aba === 'abaixo_margem';
   const keyIt = (it) => it.produtoId + ':' + (it.uni || 0);
   const cadernos = ehLista ? [...new Set(itens.map(i => i.caderno).filter(Boolean))].sort() : [];
-  const itensVis = ehLista ? itens.filter(i => !cadsOcultos.has(i.caderno)) : itens;
+  const temPbm = ehLista && itens.some(i => i.pbm);
+  const temErroEmb = ehLista && itens.some(i => i.erroEmbalagem);
+  // erro de embalagem (custo da caixa na unidade) sai da lista por padrão — Joe: "antes de aparecer aqui, validar mãe-filha".
+  const itensVis = ehLista ? itens.filter(i => !cadsOcultos.has(i.caderno) && !(ocultarPbm && i.pbm) && (verErroEmb || !i.erroEmbalagem)) : itens;
   const visPendentes = itensVis.filter(i => !efetivo(i));
-  const toggleCad = (c) => setCadsOcultos(s => { const n = new Set(s); n.has(c) ? n.delete(c) : n.add(c); return n; });
   const toggleSel = (it) => setSel(s => { const n = new Set(s); const k = keyIt(it); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const allSel = visPendentes.length > 0 && visPendentes.every(i => sel.has(keyIt(i)));
   const toggleAll = () => setSel(allSel ? new Set() : new Set(visPendentes.map(keyIt)));
@@ -103,13 +145,14 @@ export default function Precificacao() {
           <Kpi label="Itens no período" valor={num(itens.length)} sub={d.margemMin != null ? `margem < ${d.margemMin}%` : (cfg.label)} />
         </KpiGrid>
 
-        {ehLista && (cadernos.length > 0 || (gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {ehLista && (cadernos.length > 0 || temPbm || temErroEmb || (gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {cadernos.length > 0 && <>
-            <b style={{ fontSize: 12.5 }}>Ocultar caderno:</b>
-            {cadernos.map(c => { const off = cadsOcultos.has(c); return <button key={c} onClick={() => toggleCad(c)} title={off ? 'oculto — clique p/ mostrar' : 'clique p/ ocultar'} style={{ ...UI.btn, cursor: 'pointer', fontSize: 11, padding: '3px 9px', ...(off ? { background: '#f1f5f9', color: '#94a3b8', textDecoration: 'line-through', borderColor: '#e2e8f0' } : { background: '#fef7e8', color: '#8a5a00', borderColor: '#f0ddb0' }) }}>📒 {c}</button>; })}
-            {cadsOcultos.size > 0 && <button onClick={() => setCadsOcultos(new Set())} style={{ ...UI.btn, cursor: 'pointer', fontSize: 11, padding: '3px 9px' }}>limpar</button>}
-            {cadsOcultos.size > 0 && <span style={{ fontSize: 11, color: CORES.suave }}>({itens.length - itensVis.length} ocultos)</span>}
+            <b style={{ fontSize: 12.5 }}>Cadernos:</b>
+            <CadernoFiltro cadernos={cadernos} ocultos={cadsOcultos} setOcultos={setCadsOcultos} />
           </>}
+          {temPbm && <button onClick={() => setOcultarPbm(v => !v)} title="PBM tem preço baixo por natureza (não é erro) — oculte pra focar nos erros de preço" style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(ocultarPbm ? { background: '#2c5577', color: '#fff', borderColor: 'transparent' } : { background: '#eef2fb', color: '#2c5577', borderColor: '#d6e0f0' }) }}>💊 {ocultarPbm ? 'PBM ocultos' : 'Ocultar PBM'}</button>}
+          {temErroEmb && <button onClick={() => setVerErroEmb(v => !v)} title="Custo da CAIXA lançado na venda da UNIDADE (erro de cadastro mãe-filha) — saem da lista por padrão; clique p/ revisar o cadastro" style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(verErroEmb ? { background: '#b45309', color: '#fff', borderColor: 'transparent' } : { background: '#fef3e2', color: '#b45309', borderColor: '#f5d9a8' }) }}>📦 {verErroEmb ? 'Ocultar erros de embalagem' : `Erros de embalagem (${itens.filter(i => i.erroEmbalagem).length})`}</button>}
+          {(cadsOcultos.size > 0 || ocultarPbm || verErroEmb) && <span style={{ fontSize: 11, color: CORES.suave }}>{itensVis.length} à mostra · {itens.length - itensVis.length} ocultos</span>}
           {gestao && sel.size > 0 && <button onClick={marcarLote} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', background: CORES.marcaEsc, color: '#fff', borderColor: 'transparent', fontWeight: 700 }}>✓ Marcar {sel.size} selecionado(s) como corrigido</button>}
         </div>}
 
@@ -124,12 +167,13 @@ export default function Precificacao() {
             <tbody>
               {itensVis.length === 0 && <tr><td colSpan={(aba === 'comprado' ? 5 : 6) + (ehLista && gestao ? 1 : 0)} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum produto {aba === 'comprado' ? (dir === 'caro' ? 'comprado mais caro' : 'comprado mais barato') : aba === 'abaixo_custo' ? 'abaixo do custo' : 'abaixo da margem'} no período.</td></tr>}
               {itensVis.map(it => { const cor = corrOf(it); const ok = efetivo(it); const volt = voltou(it); return (
-                <tr key={it.produtoId + ':' + (it.uni || 0)} style={{ background: ok ? '#f0fdf4' : volt ? '#fff7ed' : '#fff', opacity: ok ? .75 : 1 }}>
+                <tr key={it.produtoId + ':' + (it.uni || 0)} style={{ background: it.erroEmbalagem ? '#fef6ec' : ok ? '#f0fdf4' : volt ? '#fff7ed' : '#fff', opacity: ok ? .75 : 1 }}>
                   {ehLista && gestao && <td style={{ ...UI.td, textAlign: 'center' }}>{!ok && <input type="checkbox" checked={sel.has(keyIt(it))} onChange={() => toggleSel(it)} />}</td>}
                   <td style={{ ...UI.td, fontWeight: 600 }}>{ok && '✓ '}{it.produto}
                     {(it.ean || it.loja || it.ultima || it.fornecedor) && <div style={{ fontSize: 10, color: CORES.fraco, fontWeight: 400 }}>{it.ean ? '🔖 ' + it.ean : ''}{it.loja ? ' · ' + it.loja : ''}{it.fornecedor ? ' · 🏭 ' + it.fornecedor : ''}{it.ultima ? ' · últ. ' + it.ultima : ''}</div>}
                     {ok && <div style={{ fontSize: 10.5, color: CORES.ok }}>corrigido por {cor.corrigido_por || '—'}</div>}
-                    {volt && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>⚠️ voltou a ocorrer após a correção ({cor.corrigido_em ? String(cor.corrigido_em).slice(0, 10).split('-').reverse().join('/') : ''})</div>}</td>
+                    {volt && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>⚠️ voltou a ocorrer após a correção ({cor.corrigido_em ? String(cor.corrigido_em).slice(0, 10).split('-').reverse().join('/') : ''})</div>}
+                    {it.erroEmbalagem && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>📦 provável erro de embalagem (custo da caixa na unidade) — revisar cadastro mãe-filha</div>}</td>
                   {aba === 'comprado' ? <>
                     <td style={{ ...tdR, color: CORES.suave }}>{brl(it.anterior)}</td>
                     <td style={{ ...tdR, fontWeight: 700 }}>{brl(it.atual)} <span style={{ fontSize: 10, color: '#cbd5e1' }}>{it.emDia}</span></td>
