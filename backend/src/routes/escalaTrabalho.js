@@ -57,6 +57,10 @@ router.put('/grade/ajuste', exigePerfil(...GESTAO), (req, res) => ok(res, () => 
 }));
 router.get('/previsao-ferias', (req, res) => ok(res, () => al.previsaoFerias(emp(req), req.query.cidade, Number(req.query.ano))));
 
+// coberturas do dia (anotação livre: moto-taxi etc.)
+router.get('/coberturas', (req, res) => ok(res, () => { const a = alvo(req); return { coberturas: esc.coberturas(emp(req), a.cidade, a.ano, a.mes) }; }));
+router.put('/coberturas', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.setCobertura(emp(req), { ...req.body, usuario: req.usuario })));
+
 // Importar FOLGAS já liberadas (planilha xlsx) e TRAVAR na grade. preview=1 só mostra o casamento dos nomes;
 // sem preview, aplica as folgas como células manuais (o gerador respeita no 5x2). Datas Jan = ano+1.
 router.post('/importar-folgas', exigePerfil(...GESTAO), (req, res) => ok(res, () => {

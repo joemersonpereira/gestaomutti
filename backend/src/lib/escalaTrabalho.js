@@ -271,8 +271,28 @@ function salvarRegra(empresaId, b) {
   return getRegra(empresaId);
 }
 
+// ---- COBERTURAS (anotação livre por dia: moto-taxi etc.) ----------------------------------------
+// Mapa { 'yyyy-MM-dd': texto } das coberturas de uma cidade num mês.
+function coberturas(empresaId, cidade, ano, mes) {
+  const pre = `${ano}-${String(mes).padStart(2, '0')}-`;
+  const rows = db.prepare('SELECT data, texto FROM esc_cobertura WHERE empresa_id=? AND cidade=? AND data LIKE ?').all(empresaId, cidade, pre + '%');
+  const m = {}; rows.forEach(r => { if (r.texto) m[r.data] = r.texto; });
+  return m;
+}
+// Grava/limpa a cobertura de um dia (texto vazio = apaga).
+function setCobertura(empresaId, { cidade, data, texto, usuario } = {}) {
+  if (!cidade || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || ''))) throw new Error('Informe cidade e data.');
+  const t = String(texto || '').trim();
+  if (!t) { db.prepare('DELETE FROM esc_cobertura WHERE empresa_id=? AND cidade=? AND data=?').run(empresaId, cidade, data); return { ok: true, texto: '' }; }
+  db.prepare(`INSERT INTO esc_cobertura (empresa_id, cidade, data, texto, criado_por, atualizado_em)
+    VALUES (?,?,?,?,?,datetime('now'))
+    ON CONFLICT(empresa_id, cidade, data) DO UPDATE SET texto=excluded.texto, criado_por=excluded.criado_por, atualizado_em=datetime('now')`)
+    .run(empresaId, cidade, data, t, (usuario && (usuario.nome || usuario.email)) || null);
+  return { ok: true, texto: t };
+}
+
 module.exports = {
-  DIAS, FUNCOES_ESCALA,
+  DIAS, FUNCOES_ESCALA, coberturas, setCobertura,
   cidades, listarLojas, salvarLoja, listarPessoas, salvarPessoa,
   listarFerias, salvarFerias, excluirFerias,
   listarFeriados, salvarFeriado, excluirFeriado,

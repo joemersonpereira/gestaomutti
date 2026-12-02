@@ -62,12 +62,15 @@ function GradeView({ API, alvo }) {
   const [menu, setMenu] = useState(null); // {pi, pessoa, dia}
   const corLoja = useMemo(() => { const m = {}; (grade?.lojas || []).forEach((l, i) => { m[l.id] = LOJA_CORES[i % LOJA_CORES.length]; }); return m; }, [grade]);
 
+  const [cober, setCober] = useState({}); // { 'yyyy-MM-dd': texto } — cobertura do dia (moto-taxi etc.)
   const carregar = useCallback(() => {
     if (!alvo.cidade) return;
     API.get('/escala-trabalho/grade', { params: alvo }).then(r => setGrade(r.data.temGrade ? r.data : null)).catch(() => setGrade(null));
     API.get('/escala-trabalho/alertas', { params: alvo }).then(r => setAl(r.data)).catch(() => setAl(null));
+    API.get('/escala-trabalho/coberturas', { params: alvo }).then(r => setCober(r.data.coberturas || {})).catch(() => setCober({}));
   }, [API, alvo.cidade, alvo.ano, alvo.mes]); // eslint-disable-line
   useEffect(() => { carregar(); }, [carregar]);
+  const salvarCober = (data, texto) => { setCober(c => ({ ...c, [data]: texto })); API.put('/escala-trabalho/coberturas', { cidade: alvo.cidade, data, texto }).catch(() => {}); };
 
   const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', alvo).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
   const ajustar = (body) => { API.put('/escala-trabalho/grade/ajuste', { ...alvo, ...body }).then(() => { setMenu(null); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
@@ -107,7 +110,7 @@ function GradeView({ API, alvo }) {
 
       {!grade && <div style={UI.card}><div style={{ color: CORES.suave, fontSize: 13 }}>Nenhuma escala gerada para {alvo.cidade} · {MESES[alvo.mes]}/{alvo.ano}. Configure lojas e pessoas na aba Cadastros e clique em <b>Gerar escala</b>.</div></div>}
 
-      {grade && <GradeTabela grade={grade} corLoja={corLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} />}
+      {grade && <GradeTabela grade={grade} corLoja={corLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
       {grade && al && <Alertas al={al} />}
       {grade && al && al.abonos && al.abonos.lista.length > 0 && <Abonos abonos={al.abonos} />}
 
@@ -116,7 +119,7 @@ function GradeView({ API, alvo }) {
   );
 }
 
-function GradeTabela({ grade, corLoja, onCelula }) {
+function GradeTabela({ grade, corLoja, onCelula, coberturas = {}, onCobertura }) {
   const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
   const cel = (c) => {
     if (c.t === 'folga') return { txt: 'F', bg: '#f1f5f9', fg: '#94a3b8' };
@@ -157,6 +160,15 @@ function GradeTabela({ grade, corLoja, onCelula }) {
               ); })}
             </tr>
           ))}
+          {onCobertura && <tr>
+            <td style={{ ...UI.td, position: 'sticky', left: 0, background: '#fff', zIndex: 1, fontWeight: 600, whiteSpace: 'nowrap', borderTop: '2px solid #e5e7eb' }} title="Quem cobriu a entrega naquele dia (ex.: moto-taxi na folga do entregador)">🏍️ Cobertura</td>
+            {grade.dias.map((d, di) => { const t = coberturas[d.iso]; return (
+              <td key={di} onClick={() => { const v = window.prompt('Quem cobriu a entrega em ' + diaNum(d.iso) + '/' + MESES[grade.mes || Number(d.iso.slice(5, 7))] + '? (vazio = limpar)', t || ''); if (v !== null) onCobertura(d.iso, v.trim()); }}
+                title={t || 'clique p/ anotar quem cobriu'} style={{ ...UI.td, textAlign: 'center', padding: 0, cursor: 'pointer', borderTop: '2px solid #e5e7eb', opacity: d.noMes ? 1 : 0.5 }}>
+                <div style={{ background: t ? '#e0f2fe' : 'transparent', color: '#0369a1', fontSize: 8.5, fontWeight: 700, padding: '5px 1px', borderRadius: 4, margin: 1, minHeight: 15, overflow: 'hidden' }}>{t ? (t.length > 9 ? t.slice(0, 8) + '…' : t) : '+'}</div>
+              </td>
+            ); })}
+          </tr>}
         </tbody>
       </table>
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontSize: 10.5, color: CORES.suave }}>
