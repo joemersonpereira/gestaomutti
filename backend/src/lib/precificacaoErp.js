@@ -152,19 +152,29 @@ async function compradoVariacao(empresaId, { lojaId = '', compradorId = null, cl
         JOIN produto pr ON pr.id=em.produtoid
       WHERE nf.unidadenegocioid=ANY($1::bigint[]) AND nf.tipooperacao='1' AND nf.status NOT IN ('X','E')
         AND ii.valorunitario>0 AND ${w.clause}${pf})
-    SELECT u.produtoid, u.uni, u.descricao, u.valorunitario atual, a.valorunitario anterior,
-      to_char(u.datahoraentrada,'DD/MM') em_dia, to_char(u.datahoraentrada,'YYYY-MM-DD') data_iso,
-      (SELECT em2.codigobarras FROM embalagem em2 WHERE em2.produtoid=u.produtoid AND em2.codigobarras IS NOT NULL ORDER BY length(em2.codigobarras) DESC LIMIT 1) ean,
-      COALESCE(fp.razaosocial, fp.nome) fornecedor
-    FROM ent u JOIN ent a ON a.embalagemid=u.embalagemid AND a.uni=u.uni AND a.rn=2
-    LEFT JOIN fornecedor f ON f.id=u.fornecedorid LEFT JOIN pessoa fp ON fp.id=f.pessoaid
-    WHERE u.rn=1 AND u.valorunitario ${op} a.valorunitario
-      -- só variações realistas (2%..100%); fora disso é troca de embalagem/erro de digitação, não mudança de preço
-      AND abs(u.valorunitario - a.valorunitario) / a.valorunitario BETWEEN 0.02 AND 1.0
-    ORDER BY abs(u.valorunitario-a.valorunitario)/a.valorunitario DESC
-    LIMIT ${Number(limite) || 300}`, params);
-  const itens = rows.map(r => { const atual = r2(r.atual), ant = r2(r.anterior); return { produtoId: Number(r.produtoid), uni: Number(r.uni), loja: nomeLoja(Number(r.uni)), produto: (r.descricao || '').trim(), ean: r.ean || null, fornecedor: (r.fornecedor || '').trim() || null, atual, anterior: ant, variacao: ant ? Math.round((atual - ant) / ant * 1000) / 10 : null, emDia: r.em_dia, dataISO: r.data_iso }; });
-  return { erp: true, dias, dir, itens };
+    SELECT * FROM (
+      SELECT q.*, row_number() OVER (PARTITION BY (q.varratio > 1.0) ORDER BY q.varratio DESC) rnk
+      FROM (
+        SELECT u.produtoid, u.uni, u.descricao, u.valorunitario atual, a.valorunitario anterior,
+          to_char(u.datahoraentrada,'DD/MM') em_dia, to_char(u.datahoraentrada,'YYYY-MM-DD') data_iso,
+          (SELECT em2.codigobarras FROM embalagem em2 WHERE em2.produtoid=u.produtoid AND em2.codigobarras IS NOT NULL ORDER BY length(em2.codigobarras) DESC LIMIT 1) ean,
+          COALESCE(fp.razaosocial, fp.nome) fornecedor,
+          abs(u.valorunitario - a.valorunitario) / a.valorunitario varratio
+        FROM ent u JOIN ent a ON a.embalagemid=u.embalagemid AND a.uni=u.uni AND a.rn=2
+        LEFT JOIN fornecedor f ON f.id=u.fornecedorid LEFT JOIN pessoa fp ON fp.id=f.pessoaid
+        WHERE u.rn=1 AND u.valorunitario ${op} a.valorunitario
+          -- piso de 2% (abaixo é ruído). O TETO de 100% não exclui mais: variação > 100% quase sempre é
+          -- troca de embalagem (entrada da CAIXA × UNIDADE) — vem marcada como erroEmbalagem p/ filtrar.
+          AND abs(u.valorunitario - a.valorunitario) / a.valorunitario >= 0.02
+      ) q
+    ) z
+    -- top N de CADA bucket (variação real ≤100% e erro de embalagem >100%): os erros não empurram os legítimos pra fora.
+    WHERE rnk <= ${Number(limite) || 300}
+    ORDER BY (varratio > 1.0) ASC, varratio DESC`, params);
+  const itens = rows.map(r => { const atual = r2(r.atual), ant = r2(r.anterior);
+    const erroEmbalagem = ant ? Math.abs((atual - ant) / ant) > 1.0 : false; // >100% = provável troca de embalagem (caixa × unidade)
+    return { produtoId: Number(r.produtoid), uni: Number(r.uni), loja: nomeLoja(Number(r.uni)), produto: (r.descricao || '').trim(), ean: r.ean || null, fornecedor: (r.fornecedor || '').trim() || null, atual, anterior: ant, variacao: ant ? Math.round((atual - ant) / ant * 1000) / 10 : null, erroEmbalagem, emDia: r.em_dia, dataISO: r.data_iso }; });
+  return { erp: true, dias, dir, erroEmbCount: itens.filter(i => i.erroEmbalagem).length, itens };
 }
 
 // ── Correções (app DB): o comprador marca "corrigido" por PRODUTO + LOJA (uni). uni=0 = todas as lojas. ──

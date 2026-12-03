@@ -106,9 +106,13 @@ export default function Precificacao() {
   const keyIt = (it) => it.produtoId + ':' + (it.uni || 0);
   const cadernos = ehLista ? [...new Set(itens.map(i => i.caderno).filter(Boolean))].sort() : [];
   const temPbm = ehLista && itens.some(i => i.pbm);
-  const temErroEmb = ehLista && itens.some(i => i.erroEmbalagem);
-  // erro de embalagem (custo da caixa na unidade) sai da lista por padrão — Joe: "antes de aparecer aqui, validar mãe-filha".
-  const itensVis = ehLista ? itens.filter(i => !cadsOcultos.has(i.caderno) && !(ocultarPbm && i.pbm) && (verErroEmb || !i.erroEmbalagem)) : itens;
+  const temErroEmb = (ehLista || aba === 'comprado') && itens.some(i => i.erroEmbalagem); // vale p/ abaixo custo/margem e comprado mais caro
+  // erro de embalagem (custo/entrada da caixa na unidade) sai da lista por padrão — Joe: "validar mãe-filha antes de aparecer".
+  const itensVis = ehLista
+    ? itens.filter(i => !cadsOcultos.has(i.caderno) && !(ocultarPbm && i.pbm) && (verErroEmb || !i.erroEmbalagem))
+    : aba === 'comprado'
+      ? itens.filter(i => verErroEmb || !i.erroEmbalagem)
+      : itens;
   const visPendentes = itensVis.filter(i => !efetivo(i));
   const toggleSel = (it) => setSel(s => { const n = new Set(s); const k = keyIt(it); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const allSel = visPendentes.length > 0 && visPendentes.every(i => sel.has(keyIt(i)));
@@ -145,13 +149,13 @@ export default function Precificacao() {
           <Kpi label="Itens no período" valor={num(itens.length)} sub={d.margemMin != null ? `margem < ${d.margemMin}%` : (cfg.label)} />
         </KpiGrid>
 
-        {ehLista && (cadernos.length > 0 || temPbm || temErroEmb || (gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {(ehLista || aba === 'comprado') && (cadernos.length > 0 || temPbm || temErroEmb || (ehLista && gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {cadernos.length > 0 && <>
             <b style={{ fontSize: 12.5 }}>Cadernos:</b>
             <CadernoFiltro cadernos={cadernos} ocultos={cadsOcultos} setOcultos={setCadsOcultos} />
           </>}
           {temPbm && <button onClick={() => setOcultarPbm(v => !v)} title="PBM tem preço baixo por natureza (não é erro) — oculte pra focar nos erros de preço" style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(ocultarPbm ? { background: '#2c5577', color: '#fff', borderColor: 'transparent' } : { background: '#eef2fb', color: '#2c5577', borderColor: '#d6e0f0' }) }}>💊 {ocultarPbm ? 'PBM ocultos' : 'Ocultar PBM'}</button>}
-          {temErroEmb && <button onClick={() => setVerErroEmb(v => !v)} title="Custo da CAIXA lançado na venda da UNIDADE (erro de cadastro mãe-filha) — saem da lista por padrão; clique p/ revisar o cadastro" style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(verErroEmb ? { background: '#b45309', color: '#fff', borderColor: 'transparent' } : { background: '#fef3e2', color: '#b45309', borderColor: '#f5d9a8' }) }}>📦 {verErroEmb ? 'Ocultar erros de embalagem' : `Erros de embalagem (${itens.filter(i => i.erroEmbalagem).length})`}</button>}
+          {temErroEmb && <button onClick={() => setVerErroEmb(v => !v)} title={aba === 'comprado' ? 'Variação > 100% quase sempre é troca de embalagem na entrada (caixa × unidade), não aumento de preço — fora da lista por padrão; clique p/ revisar' : 'Custo da CAIXA lançado na venda da UNIDADE (erro de cadastro mãe-filha) — saem da lista por padrão; clique p/ revisar o cadastro'} style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(verErroEmb ? { background: '#b45309', color: '#fff', borderColor: 'transparent' } : { background: '#fef3e2', color: '#b45309', borderColor: '#f5d9a8' }) }}>📦 {verErroEmb ? 'Ocultar erros de embalagem' : `Erros de embalagem (${itens.filter(i => i.erroEmbalagem).length})`}</button>}
           {(cadsOcultos.size > 0 || ocultarPbm || verErroEmb) && <span style={{ fontSize: 11, color: CORES.suave }}>{itensVis.length} à mostra · {itens.length - itensVis.length} ocultos</span>}
           {gestao && sel.size > 0 && <button onClick={marcarLote} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', background: CORES.marcaEsc, color: '#fff', borderColor: 'transparent', fontWeight: 700 }}>✓ Marcar {sel.size} selecionado(s) como corrigido</button>}
         </div>}
@@ -173,7 +177,7 @@ export default function Precificacao() {
                     {(it.ean || it.loja || it.ultima || it.fornecedor) && <div style={{ fontSize: 10, color: CORES.fraco, fontWeight: 400 }}>{it.ean ? '🔖 ' + it.ean : ''}{it.loja ? ' · ' + it.loja : ''}{it.fornecedor ? ' · 🏭 ' + it.fornecedor : ''}{it.ultima ? ' · últ. ' + it.ultima : ''}</div>}
                     {ok && <div style={{ fontSize: 10.5, color: CORES.ok }}>corrigido por {cor.corrigido_por || '—'}</div>}
                     {volt && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>⚠️ voltou a ocorrer após a correção ({cor.corrigido_em ? String(cor.corrigido_em).slice(0, 10).split('-').reverse().join('/') : ''})</div>}
-                    {it.erroEmbalagem && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>📦 provável erro de embalagem (custo da caixa na unidade) — revisar cadastro mãe-filha</div>}</td>
+                    {it.erroEmbalagem && <div style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>📦 {aba === 'comprado' ? 'provável troca de embalagem na entrada (caixa × unidade) — não é aumento de preço' : 'provável erro de embalagem (custo da caixa na unidade) — revisar cadastro mãe-filha'}</div>}</td>
                   {aba === 'comprado' ? <>
                     <td style={{ ...tdR, color: CORES.suave }}>{brl(it.anterior)}</td>
                     <td style={{ ...tdR, fontWeight: 700 }}>{brl(it.atual)} <span style={{ fontSize: 10, color: '#cbd5e1' }}>{it.emDia}</span></td>
