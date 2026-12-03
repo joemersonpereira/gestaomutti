@@ -139,7 +139,8 @@ router.get('/pontos/lancamentos-periodo', soGestao, (req, res) => res.json(cpont
 const _pontosMin = (emp) => { try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='pontos_minimo_premiacao'").get(emp); return r ? (Number(r.valor) || 0) : 30; } catch (e) { return 30; } };
 router.get('/pontos/regras', soGestao, (req, res) => {
   const emp = req.usuario.empresa_id;
-  const regras = db.prepare('SELECT chave, label, pontos, tipo, desclassifica, ordem, ativo FROM caixa_pontos_regra WHERE empresa_id=? ORDER BY ordem, label').all(emp);
+  const regras = db.prepare('SELECT chave, label, pontos, tipo, desclassifica, ordem, ativo FROM caixa_pontos_regra WHERE empresa_id=? ORDER BY ordem, label').all(emp)
+    .map(r => ({ ...r, motor: CHAVES_MOTOR.has(r.chave) }));
   res.json({ regras, minimo: _pontosMin(emp) });
 });
 router.put('/pontos/regras', soDiretoriaMeta, (req, res) => {
@@ -153,6 +154,35 @@ router.put('/pontos/regras', soDiretoriaMeta, (req, res) => {
     if (ex) db.prepare("UPDATE tesouraria_config SET valor=? WHERE empresa_id=? AND chave='pontos_minimo_premiacao'").run(v, emp);
     else db.prepare("INSERT INTO tesouraria_config (empresa_id, chave, valor) VALUES (?, 'pontos_minimo_premiacao', ?)").run(emp, v);
   }
+  res.json({ ok: true });
+});
+// Critérios de pontos AUTOMÁTICOS do motor (saem do ERP/ponto) — NÃO podem ser apagados (a engine lê por
+// estas chaves). Os demais critérios são MANUAIS (lançados pela gestão) e podem ser criados/removidos.
+const CHAVES_MOTOR = new Set(['acerto_caixa', 'dif_ate30', 'dif_30a100', 'dif_acima100', 'sem_erro_1sem', 'sem_erro_2sem', 'sem_erro_3sem', 'sem_erro_4sem', 'erro_3dias', 'erro_5dias', 'pontual_1015', 'pontual_1630', 'pontual_mais30', 'correcao_cartao']);
+const _slug = (s) => 'cx_' + String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+// Criar um critério NOVO (Joe 2026-12-03): label + tipo (auto/manual) + pontos (+/-) + desclassifica.
+router.post('/pontos/regras/nova', soDiretoriaMeta, (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const label = String(req.body.label || '').trim();
+  if (!label) return res.status(400).json({ erro: 'Informe o nome do critério.' });
+  const tipo = req.body.tipo === 'auto' ? 'auto' : 'manual';
+  const pontos = Number(req.body.pontos) || 0;
+  const desclassifica = req.body.desclassifica ? 1 : 0;
+  let chave = _slug(label); if (!chave || chave === 'cx_') chave = 'cx_' + Date.now();
+  // garante unicidade da chave
+  let base = chave, n = 2;
+  while (db.prepare('SELECT 1 FROM caixa_pontos_regra WHERE empresa_id=? AND chave=?').get(emp, chave)) { chave = base + '_' + (n++); }
+  const ordem = ((db.prepare('SELECT COALESCE(MAX(ordem),0)+1 n FROM caixa_pontos_regra WHERE empresa_id=?').get(emp) || {}).n) || 1;
+  const id = require('crypto').randomUUID();
+  db.prepare(`INSERT INTO caixa_pontos_regra (id, empresa_id, chave, label, pontos, tipo, desclassifica, ordem, ativo)
+    VALUES (?,?,?,?,?,?,?,?,1)`).run(id, emp, chave, label, pontos, tipo, desclassifica, ordem);
+  res.json({ ok: true, chave });
+});
+// Remover um critério — só os que NÃO são do motor automático.
+router.delete('/pontos/regras/:chave', soDiretoriaMeta, (req, res) => {
+  const chave = String(req.params.chave || '');
+  if (CHAVES_MOTOR.has(chave)) return res.status(400).json({ erro: 'Critério automático do sistema — não pode ser removido (só desative ou zere os pontos).' });
+  db.prepare('DELETE FROM caixa_pontos_regra WHERE empresa_id=? AND chave=?').run(req.usuario.empresa_id, chave);
   res.json({ ok: true });
 });
 

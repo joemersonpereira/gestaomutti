@@ -161,6 +161,7 @@ function CriteriosPontos({ API }) {
   const [regras, setRegras] = useState([]);
   const [minimo, setMinimo] = useState(30);
   const [msg, setMsg] = useState('');
+  const [novo, setNovo] = useState({ label: '', tipo: 'manual', pontos: '', desclassifica: false });
   const carregar = useCallback(() => {
     API.get('/tesouraria/pontos/regras').then(r => { setRegras(r.data.regras || []); if (r.data.minimo != null) setMinimo(r.data.minimo); }).catch(() => {});
   }, [API]);
@@ -169,6 +170,13 @@ function CriteriosPontos({ API }) {
   const setAtivo = (chave, v) => setRegras(rs => rs.map(r => r.chave === chave ? { ...r, ativo: v ? 1 : 0 } : r));
   const salvar = () => API.put('/tesouraria/pontos/regras', { regras: regras.map(r => ({ chave: r.chave, pontos: Number(r.pontos) || 0, desclassifica: r.desclassifica, ativo: r.ativo !== 0 })), minimo: Number(minimo) || 0 })
     .then(() => { setMsg('✅ Critérios salvos.'); setTimeout(() => setMsg(''), 2500); carregar(); }).catch(() => { setMsg('⚠️ Erro ao salvar.'); setTimeout(() => setMsg(''), 3000); });
+  const criar = () => {
+    if (!novo.label.trim()) { setMsg('⚠️ Dê um nome ao critério.'); setTimeout(() => setMsg(''), 2500); return; }
+    API.post('/tesouraria/pontos/regras/nova', { label: novo.label.trim(), tipo: novo.tipo, pontos: Number(novo.pontos) || 0, desclassifica: novo.desclassifica })
+      .then(() => { setMsg('✅ Critério criado.'); setTimeout(() => setMsg(''), 2500); setNovo({ label: '', tipo: 'manual', pontos: '', desclassifica: false }); carregar(); })
+      .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro ao criar.')); setTimeout(() => setMsg(''), 3500); });
+  };
+  const remover = (r) => { if (!window.confirm(`Remover o critério "${r.label}"?`)) return; API.delete('/tesouraria/pontos/regras/' + r.chave).then(() => carregar()).catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3500); }); };
   const AUTO = { bg: '#eaf4ff', cor: '#1d4ed8', txt: '⚙️ Automático' };
   const MAN = { bg: '#fdf0e6', cor: '#b45309', txt: '✍️ Avulso' };
   return (
@@ -186,7 +194,7 @@ function CriteriosPontos({ API }) {
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
             <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>
-              {['Critério', 'Como é apurado', 'Pontos', 'Ativo'].map(h => <th key={h} style={{ padding: '7px 8px' }}>{h}</th>)}
+              {['Critério', 'Como é apurado', 'Pontos', 'Ativo', ''].map((h, i) => <th key={i} style={{ padding: '7px 8px' }}>{h}</th>)}
             </tr></thead>
             <tbody>{regras.map(r => { const b = r.tipo === 'auto' ? AUTO : MAN; return (
               <tr key={r.chave} style={{ borderTop: '1px solid #f2f2f2', opacity: r.ativo === 0 ? 0.5 : 1 }}>
@@ -198,15 +206,27 @@ function CriteriosPontos({ API }) {
                     : <input type="number" value={r.pontos} onChange={e => setPt(r.chave, e.target.value)} style={{ width: 64, border: '1px solid #cbd5e1', borderRadius: 7, padding: '5px 7px', fontSize: 13, color: Number(r.pontos) < 0 ? '#b91c1c' : '#15803d', fontWeight: 700 }} />}
                 </td>
                 <td style={{ padding: '7px 8px' }}><input type="checkbox" checked={r.ativo !== 0} onChange={e => setAtivo(r.chave, e.target.checked)} /></td>
+                <td style={{ padding: '7px 8px' }}>{r.motor ? <span style={{ fontSize: 10, color: '#cbd5e1' }} title="Critério automático do sistema — não pode ser removido">🔒</span> : <button onClick={() => remover(r)} title="Remover critério" style={{ border: 'none', background: 'none', color: '#c0392b', fontSize: 15, cursor: 'pointer' }}>✕</button>}</td>
               </tr>
             ); })}</tbody>
           </table>
+        </div>
+        {/* ➕ Criar critério novo (Joe 2026-12-03) */}
+        <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px dashed #e5e7eb' }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>➕ Novo critério</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ ...cd.lab }}>Nome<input value={novo.label} onChange={e => setNovo({ ...novo, label: e.target.value })} placeholder="ex.: Organização do caixa" style={{ ...cd.inp, minWidth: 220 }} /></label>
+            <label style={{ ...cd.lab }}>Tipo<select value={novo.tipo} onChange={e => setNovo({ ...novo, tipo: e.target.value })} style={cd.inp}><option value="manual">✍️ Avulso (lançado pela gestão)</option><option value="auto">⚙️ Automático</option></select></label>
+            <label style={{ ...cd.lab }}>Pontos (+/−)<input type="number" value={novo.pontos} onChange={e => setNovo({ ...novo, pontos: e.target.value })} style={{ ...cd.inp, width: 90 }} placeholder="ex.: 5 ou -3" /></label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#64748b', fontWeight: 600 }}><input type="checkbox" checked={novo.desclassifica} onChange={e => setNovo({ ...novo, desclassifica: e.target.checked })} /> desclassifica</label>
+            <button onClick={criar} style={{ padding: '9px 14px', borderRadius: 8, border: 'none', background: '#0d6b5e', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>+ Criar</button>
+          </div>
+          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>Critérios <b>avulsos</b> aparecem no menu ⭐ da aba Diferenças e no lançamento de pontos. Os <b>automáticos</b> são calculados do ERP/ponto — os 🔒 já vêm no sistema; um automático novo precisa de um sinal do ERP mapeado para pontuar sozinho.</div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12 }}>
           <button onClick={salvar} style={{ padding: '9px 16px', borderRadius: 8, border: 'none', background: '#0d6b5e', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>💾 Salvar critérios</button>
           {msg && <span style={{ fontSize: 13, fontWeight: 600, color: msg.startsWith('⚠️') ? '#b91c1c' : '#15803d' }}>{msg}</span>}
         </div>
-        <p style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 10 }}>Em breve: ranking por pontos do trimestre (com o critério que gerou cada ponto), lançamento avulso de pontos e de diferenças, e a apuração do destaque.</p>
       </div>
     </div>
   );
