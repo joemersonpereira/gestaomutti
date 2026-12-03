@@ -821,7 +821,7 @@ function QuebrasErp({ API, soControle }) {
                 : <span style={{ color: '#bbb' }} title="o gerente ainda não apurou esta diferença">—</span>}</td>
               <td style={{ ...s.td, fontSize: 11, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>
                 <span style={{ color: '#999' }}>{q.observacao || q.justificativaErp || ''}</span>
-                {q.avulso && <button onClick={() => removerAv(q)} style={{ marginLeft: 6, border: 'none', background: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 11 }} title="remover diferença avulsa">🗑</button>}
+                {q.avulso && <button onClick={() => removerAv(q)} style={{ marginLeft: 8, border: '1px solid #f0c7c7', background: '#fdf0f0', color: '#b91c1c', cursor: 'pointer', fontSize: 10.5, fontWeight: 700, borderRadius: 999, padding: '1px 9px', whiteSpace: 'nowrap' }} title="remover esta diferença avulsa">🗑 remover</button>}
               </td>
             </tr>); })}</tbody>
         </table></div>}
