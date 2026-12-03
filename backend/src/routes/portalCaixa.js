@@ -182,9 +182,31 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
     try { db.prepare(`SELECT data, SUM(pontos) pontos FROM caixa_pontos_lancamento WHERE empresa_id=? AND operador_nome=? AND data>=? AND data<=? GROUP BY data`).all(EMP, opNome || s.nome, ini, fim).forEach(r => { manByDay[r.data] = Number(r.pontos) || 0; }); } catch (e) { /* */ }
     diferencas.forEach(d => { d.pontosDia = (autoByDay[d.data] || 0) + (manByDay[d.data] || 0); });
   }
+  // justificativas que ESTE operador já mandou no período (demanda 10) — anexa à diferença pela data.
+  try {
+    const js = db.prepare(`SELECT id, ref_data, ref_valor, texto, visto, criado_em FROM tesouraria_justificativa
+      WHERE empresa_id=? AND operador=? AND (ref_data IS NULL OR (ref_data>=? AND ref_data<=?)) ORDER BY criado_em DESC`).all(EMP, s.nome, ini, fim);
+    const byDia = {}; js.forEach(j => { if (j.ref_data) { (byDia[j.ref_data] = byDia[j.ref_data] || []).push(j); } });
+    diferencas.forEach(d => { if (byDia[d.data] && byDia[d.data].length) d.justificativa = byDia[d.data][0].texto; });
+  } catch (e) { /* sem tabela: segue */ }
   res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim }, dataMinima: dmin,
     pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
     diferencas, resumoDif, diferencaCobrar, pontosPeriodo, regrasAuto, lojasOperou, erpVinculado: uids.size > 0 });
+});
+
+// CAIXA (demanda 10): justificar uma diferença/pontuação minha. A justificativa volta pra gestão
+// (aba Diferença de Caixa). Amarra no operador da sessão + a referência (data/valor/tipo/loja).
+router.post('/justificar', exigePortal, (req, res) => {
+  const s = req.portal, b = req.body || {};
+  const texto = String(b.texto || '').trim();
+  if (!texto) return res.status(400).json({ erro: 'Escreva a justificativa.' });
+  if (texto.length > 1500) return res.status(400).json({ erro: 'Justificativa muito longa.' });
+  const refData = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : null;
+  const id = uuid();
+  db.prepare(`INSERT INTO tesouraria_justificativa (id, empresa_id, cpf, operador, loja_id, ref_data, ref_valor, ref_tipo, texto, visto)
+    VALUES (?,?,?,?,?,?,?,?,?,0)`).run(id, EMP, s.cpf || null, s.nome, b.loja_id || s.loja_id || null, refData,
+    b.valor != null && b.valor !== '' ? Number(b.valor) : null, b.tipo || 'ponto', texto);
+  res.status(201).json({ ok: true, id });
 });
 
 // CAIXA: pontos do Caixa Destaque que EU fiz num dia (engine), inclui ajustes manuais. Sob demanda.
@@ -278,6 +300,32 @@ router.get('/indicadores', exigePortal, soGerente, async (req, res) => {
       atendimento: top ? { operador: top.operador, cupons: top.cupons, valor: top.valor } : null,
     });
   } catch (e) { res.json({ data, loja_id: lojaAtual, erro: 'Indicadores indisponíveis.' }); }
+});
+
+// ── GERENTE (demanda 9): DETALHE de um indicador do dia (cancelamentos, estornos, erros de cartão).
+// Clicar no card abre a lista — sem precisar ir no "Atendimento TOP". Escopado na loja do gerente.
+router.get('/indicadores-detalhe', exigePortal, soGerente, async (req, res) => {
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
+  const tipo = String(req.query.tipo || '');
+  const lojaAtual = gerenteLojaAtual(req);
+  if (antesDoMin(data)) return res.json({ tipo, data, bloqueado: true, dataMinima: dataMin(), itens: [] });
+  if (!habilitado() || !lojaAtual) return res.json({ tipo, data, erp: false, semLoja: !lojaAtual, itens: [] });
+  try {
+    let itens = [];
+    if (tipo === 'cancelamentos') {
+      const c = await tes.cancelamentos(EMP, { ini: data, fim: data, lojaId: lojaAtual });
+      itens = (c.cancelamentos || []).map(x => ({ data: x.data, valor: x.valor, caixa: x.caixa || '—', autoriz: x.gerente || '—', situacao: x.situacao }));
+    } else if (tipo === 'estornos') {
+      const e = await tes.estornosLista(EMP, { ini: data, fim: data, lojaId: lojaAtual });
+      itens = (e.itens || []).map(x => ({ data: x.data, valor: x.valor, operador: x.operador, motivo: x.motivo }));
+    } else if (tipo === 'cartao') {
+      const c = await cc.correcoes(EMP, { ini: data, fim: data, lojaId: lojaAtual });
+      itens = (c.itens || []).map(x => ({ data: x.data, valor: x.valor, operador: x.operador, troca: x.troca, quem: x.quem }));
+    } else {
+      return res.status(400).json({ erro: 'Indicador inválido.' });
+    }
+    res.json({ ok: true, tipo, data, loja_id: lojaAtual, itens });
+  } catch (e) { res.json({ tipo, data, erro: 'Detalhe indisponível.', itens: [] }); }
 });
 
 // ── GERENTE: Orçamento da loja (verba × gasto × saldo do mês, SEMPRE visível) + despesas do Alpha 7

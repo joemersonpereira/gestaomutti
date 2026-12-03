@@ -90,6 +90,15 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
     api('/meu-resumo?' + qs.toString(), { token }).then(setR).catch(() => {}); setPts({});
   }, [token, de, ate, lojasSel]);
   const toggleLoja = (id) => setLojasSel(ls => ls.includes(id) ? ls.filter(x => x !== id) : [...ls, id]);
+  const [just, setJust] = useState({}); // { [i]: { open, texto, enviando, enviada } }
+  const abrirJust = (i, textoAtual) => setJust(j => ({ ...j, [i]: j[i]?.open ? { ...j[i], open: false } : { open: true, texto: j[i]?.texto || textoAtual || '', enviada: !!textoAtual } }));
+  const enviarJust = (i, x) => {
+    const texto = String(just[i]?.texto || '').trim(); if (!texto) return;
+    setJust(j => ({ ...j, [i]: { ...j[i], enviando: true } }));
+    api('/justificar', { method: 'POST', token, body: { data: x.data, loja_id: x.lojaId, valor: x.valor, tipo: x.origem === 'correcao_cartao' ? 'correcao_cartao' : x.tipo, texto } })
+      .then(() => setJust(j => ({ ...j, [i]: { open: true, texto, enviando: false, enviada: true } })))
+      .catch(() => setJust(j => ({ ...j, [i]: { ...j[i], enviando: false, erro: true } })));
+  };
   const verPontos = (data) => {
     if (pts[data] && !pts[data].erro) { setPts(p => ({ ...p, [data]: { ...p[data], open: !p[data].open } })); return; }
     setPts(p => ({ ...p, [data]: { loading: true, open: true } }));
@@ -133,7 +142,16 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
             {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
             {x.pontosDia != null && <span style={{ fontSize: 12, fontWeight: 800, color: x.pontosDia < 0 ? '#c0392b' : x.pontosDia > 0 ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }} title="pontos do dia (líquido: automático + manual)">{x.pontosDia > 0 ? '+' : ''}{x.pontosDia}pt</span>}
             <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐</button>
+            <button onClick={() => abrirJust(i, x.justificativa)} title="justificar esta diferença/pontuação para a gestão" style={{ border: '1px solid ' + ((just[i]?.enviada || x.justificativa) ? '#15803d' : '#e5e7eb'), background: (just[i]?.enviada || x.justificativa) ? '#eafaf0' : '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: (just[i]?.enviada || x.justificativa) ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }}>💬{(just[i]?.enviada || x.justificativa) ? ' ✓' : ''}</button>
           </div>
+          {just[i]?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb' }}>
+            <textarea value={just[i].texto} onChange={e => setJust(j => ({ ...j, [i]: { ...j[i], texto: e.target.value, enviada: false } }))} placeholder="Explique o que aconteceu nessa diferença…" rows={2} style={{ width: '100%', boxSizing: 'border-box', border: '1px solid #d7dee0', borderRadius: 8, padding: 8, fontSize: 12.5, resize: 'vertical' }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+              <button onClick={() => enviarJust(i, x)} disabled={just[i].enviando || !String(just[i].texto || '').trim()} style={{ background: MARCA, color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', opacity: (just[i].enviando || !String(just[i].texto || '').trim()) ? 0.6 : 1 }}>{just[i].enviando ? 'Enviando…' : (just[i].enviada ? 'Reenviar' : 'Enviar para a gestão')}</button>
+              {just[i].enviada && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }}>✓ enviada</span>}
+              {just[i].erro && <span style={{ fontSize: 11.5, color: '#c0392b' }}>falhou, tente de novo</span>}
+            </div>
+          </div>}
           {pt?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb', fontSize: 12 }}>
             {pt.loading ? <span style={{ color: '#94a3b8' }}>calculando…</span> : pt.erro ? <span style={{ color: '#c0392b' }}>indisponível</span> : <>
               <b style={{ color: '#7A4FB0' }}>{pt.total ?? 0} pts</b> no Caixa Destaque neste dia
@@ -151,6 +169,13 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
   const [lojaSel, setLojaSel] = useState(sessao?.loja_id || ''); // loja atual escolhida
   const [tipo, setTipo] = useState('deposito'); const [desc, setDesc] = useState(''); const [valor, setValor] = useState(''); const [arq, setArq] = useState(null);
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
+  const [det, setDet] = useState(null); // demanda 9: detalhe do indicador clicado { tipo, loading, itens }
+  const verDetalhe = (t) => {
+    if (det && det.tipo === t) { setDet(null); return; } // clicar de novo fecha
+    setDet({ tipo: t, loading: true });
+    api('/indicadores-detalhe?tipo=' + t + '&data=' + data + lojaQS, { token }).then(r => setDet({ tipo: t, loading: false, itens: r.itens || [], erro: r.erro })).catch(() => setDet({ tipo: t, loading: false, itens: [], erro: 'indisponível' }));
+  };
+  useEffect(() => { setDet(null); }, [data, lojaSel]);
   // lojas que ESTE responsável pode ver: do login (sessao.lojas) ou do /caixas (dia.lojas, sempre presente).
   const lojasAcesso = (dia && dia.lojas && dia.lojas.length) ? dia.lojas : (sessao?.lojas || []);
   const lojaQS = lojaSel ? '&loja=' + encodeURIComponent(lojaSel) : '';
@@ -206,12 +231,29 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     {ind && (ind.cancelamentos || ind.cartaoErros) && <div style={{ ...card }}><div style={{ padding: 16 }}>
       <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>📊 Indicadores do dia</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 8 }}>
-        <div style={{ background: '#fef2f2', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>🚫 Cancelamentos</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.cancelamentos.qtd}{ind.cancelamentos.taxa != null ? <span style={{ fontSize: 12, color: '#94a3b8' }}> · {ind.cancelamentos.taxa}%</span> : ''}</div>{ind.cancelamentos.fora > 0 && <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 700 }}>⏰ {ind.cancelamentos.fora} fora do horário{ind.cancelamentos.valorFora ? ' · ' + brl(ind.cancelamentos.valorFora) : ''}</div>}</div>
-        <div style={{ background: '#eff6ff', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>↩️ Estornos</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.estornos.qtd}{ind.estornos.taxa != null ? <span style={{ fontSize: 12, color: '#94a3b8' }}> · {ind.estornos.taxa}%</span> : ''}</div></div>
-        <div style={{ background: '#fffbeb', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>💳 Erros de cartão</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.cartaoErros.qtd}</div>{ind.cartaoErros.trocaDeForma > 0 && <div style={{ fontSize: 11, color: '#b45309' }}>{ind.cartaoErros.trocaDeForma} troca de forma</div>}</div>
+        <div onClick={() => verDetalhe('cancelamentos')} style={{ background: '#fef2f2', borderRadius: 8, padding: 10, cursor: 'pointer', boxShadow: det?.tipo === 'cancelamentos' ? '0 0 0 2px #c0392b' : 'none' }}><div style={{ fontSize: 11.5, color: '#64748b' }}>🚫 Cancelamentos {det?.tipo === 'cancelamentos' ? '▾' : '▸'}</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.cancelamentos.qtd}{ind.cancelamentos.taxa != null ? <span style={{ fontSize: 12, color: '#94a3b8' }}> · {ind.cancelamentos.taxa}%</span> : ''}</div>{ind.cancelamentos.fora > 0 && <div style={{ fontSize: 11, color: '#b91c1c', fontWeight: 700 }}>⏰ {ind.cancelamentos.fora} fora do horário{ind.cancelamentos.valorFora ? ' · ' + brl(ind.cancelamentos.valorFora) : ''}</div>}</div>
+        <div onClick={() => verDetalhe('estornos')} style={{ background: '#eff6ff', borderRadius: 8, padding: 10, cursor: 'pointer', boxShadow: det?.tipo === 'estornos' ? '0 0 0 2px #2563eb' : 'none' }}><div style={{ fontSize: 11.5, color: '#64748b' }}>↩️ Estornos {det?.tipo === 'estornos' ? '▾' : '▸'}</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.estornos.qtd}{ind.estornos.taxa != null ? <span style={{ fontSize: 12, color: '#94a3b8' }}> · {ind.estornos.taxa}%</span> : ''}</div></div>
+        <div onClick={() => verDetalhe('cartao')} style={{ background: '#fffbeb', borderRadius: 8, padding: 10, cursor: 'pointer', boxShadow: det?.tipo === 'cartao' ? '0 0 0 2px #b45309' : 'none' }}><div style={{ fontSize: 11.5, color: '#64748b' }}>💳 Erros de cartão {det?.tipo === 'cartao' ? '▾' : '▸'}</div><div style={{ fontSize: 18, fontWeight: 800 }}>{ind.cartaoErros.qtd}</div>{ind.cartaoErros.trocaDeForma > 0 && <div style={{ fontSize: 11, color: '#b45309' }}>{ind.cartaoErros.trocaDeForma} troca de forma</div>}</div>
         <div style={{ background: '#f5f8f7', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11.5, color: '#64748b' }}>🏅 Atendimento (top)</div>{ind.atendimento ? <><div style={{ fontWeight: 700, fontSize: 12.5 }}>{ind.atendimento.operador}</div><div style={{ fontSize: 11, color: '#475569' }}>{ind.atendimento.cupons} cupons · {brl(ind.atendimento.valor)}</div></> : <div style={{ color: '#94a3b8', fontSize: 12 }}>—</div>}</div>
       </div>
-      <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Cancelamentos, estornos e erros de cartão são para acompanhamento — o detalhe fica com a gestão.</div>
+      {det && <div style={{ marginTop: 10, background: '#fff', border: '1px solid #eef2f7', borderRadius: 8, padding: 10 }}>
+        {det.loading ? <div style={{ fontSize: 12, color: '#94a3b8' }}>carregando detalhe…</div>
+          : det.erro ? <div style={{ fontSize: 12, color: '#c0392b' }}>{det.erro}</div>
+          : !det.itens.length ? <div style={{ fontSize: 12, color: '#94a3b8' }}>Nenhum lançamento desse tipo no dia. 👏</div>
+          : <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead><tr style={{ textAlign: 'left', color: '#94a3b8' }}>
+                {det.tipo === 'cancelamentos' && ['Valor', 'Operador', 'Autorizou', 'Horário'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}
+                {det.tipo === 'estornos' && ['Valor', 'Operador', 'Motivo'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}
+                {det.tipo === 'cartao' && ['Valor', 'Operador', 'Troca de forma', 'Quem corrigiu'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}
+              </tr></thead>
+              <tbody>{det.itens.map((it, j) => <tr key={j} style={{ borderTop: '1px solid #f2f2f2' }}>
+                {det.tipo === 'cancelamentos' && <><td style={{ padding: '3px 6px', fontWeight: 700 }}>{brl(it.valor)}</td><td style={{ padding: '3px 6px' }}>{it.caixa}</td><td style={{ padding: '3px 6px', color: '#64748b' }}>{it.autoriz}</td><td style={{ padding: '3px 6px', color: it.situacao === 'fora' ? '#b91c1c' : '#64748b' }}>{it.situacao === 'fora' ? '⏰ fora' : it.situacao === 'dentro' ? 'no horário' : '—'}</td></>}
+                {det.tipo === 'estornos' && <><td style={{ padding: '3px 6px', fontWeight: 700 }}>{brl(it.valor)}</td><td style={{ padding: '3px 6px' }}>{it.operador}</td><td style={{ padding: '3px 6px', color: '#64748b' }}>{it.motivo || '—'}</td></>}
+                {det.tipo === 'cartao' && <><td style={{ padding: '3px 6px', fontWeight: 700 }}>{brl(it.valor)}</td><td style={{ padding: '3px 6px' }}>{it.operador}</td><td style={{ padding: '3px 6px', color: '#b45309' }}>{it.troca}</td><td style={{ padding: '3px 6px', color: '#64748b' }}>{it.quem || '—'}</td></>}
+              </tr>)}</tbody>
+            </table>}
+      </div>}
+      <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Clique no card pra ver o detalhe dos lançamentos do dia.</div>
     </div></div>}
 
     {orc && orc.erp && <div style={{ ...card }}><div style={{ padding: 16 }}>

@@ -662,6 +662,12 @@ function QuebrasErp({ API, soControle }) {
   const carregarLancPeriodo = useCallback(() => { if (ini && fim) API.get('/tesouraria/pontos/lancamentos-periodo', { params: { ini, fim } }).then(r => setLancPeriodo(r.data.itens || [])).catch(() => setLancPeriodo([])); }, [API, ini, fim]);
   useEffect(() => { carregarLancPeriodo(); }, [carregarLancPeriodo]);
   const [limiar, setLimiar] = useState(5); const [busca, setBusca] = useState(''); const [exp, setExp] = useState(null);
+  // demanda 10: justificativas que os caixas mandaram pelo portal (link CPF) — aviso ao lado do nome.
+  const [justif, setJustif] = useState({ itens: [], porOperador: {} });
+  const [justOp, setJustOp] = useState(null); // operador cujas justificativas estão abertas
+  const carregarJustif = useCallback(() => { if (ini && fim) API.get('/tesouraria/justificativas', { params: { ini, fim } }).then(r => setJustif(r.data || { itens: [], porOperador: {} })).catch(() => setJustif({ itens: [], porOperador: {} })); }, [API, ini, fim]);
+  useEffect(() => { carregarJustif(); }, [carregarJustif]);
+  const marcarJustVisto = (id) => { API.post('/tesouraria/justificativas/' + id + '/visto', {}).then(carregarJustif).catch(() => {}); };
   const [nomesAv, setNomesAv] = useState([]); const [avAberto, setAvAberto] = useState(false);
   const [avF, setAvF] = useState({ operador: '', valor: '', tipo: 'falta', data: hojeISO(), obs: '', loja_id: '', origem: 'caixa' });
   useEffect(() => { API.get('/tesouraria/colaboradores-nomes').then(r => setNomesAv(r.data.nomes || [])).catch(() => {}); }, [API]);
@@ -806,7 +812,7 @@ function QuebrasErp({ API, soControle }) {
             return (
             <React.Fragment key={o.operador}>
             <tr onClick={() => setExp(aberto ? null : o.operador)} style={{ borderTop: '1px solid #f2f2f2', cursor: 'pointer', background: aberto ? '#f8fafc' : '#fff' }}>
-              <td style={{ ...s.td, fontWeight: 600 }}><span style={{ color: '#94a3b8', marginRight: 4 }}>{aberto ? '▾' : '▸'}</span>{o.operador}{o.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {o.login}</span> : ''}</td>
+              <td style={{ ...s.td, fontWeight: 600 }}><span style={{ color: '#94a3b8', marginRight: 4 }}>{aberto ? '▾' : '▸'}</span>{o.operador}{o.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {o.login}</span> : ''}{justif.porOperador[o.operador] && <button onClick={(e) => { e.stopPropagation(); setJustOp(justOp === o.operador ? null : o.operador); }} title={justif.porOperador[o.operador].naoLidas ? justif.porOperador[o.operador].naoLidas + ' justificativa(s) não lida(s)' : 'justificativas do portal'} style={{ marginLeft: 8, border: '1px solid ' + (justif.porOperador[o.operador].naoLidas ? '#b45309' : '#cbd5e1'), background: justif.porOperador[o.operador].naoLidas ? '#fff7ed' : '#f8fafc', color: justif.porOperador[o.operador].naoLidas ? '#b45309' : '#64748b', borderRadius: 999, padding: '1px 8px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>💬 {justif.porOperador[o.operador].n}{justif.porOperador[o.operador].naoLidas ? ' •' : ''}</button>}</td>
               <td style={{ ...s.td, color: '#666' }}>{o.lojas || '—'}</td>
               <td style={s.td}>{o.n}</td>
               <td style={{ ...s.td, fontWeight: 800, color: '#C0392B' }}>−{brl(o.acumulado)}</td>
@@ -834,6 +840,27 @@ function QuebrasErp({ API, soControle }) {
             </React.Fragment>); })}</tbody>
         </table></div>}
       </div>
+      {justOp && <div onClick={() => setJustOp(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
+        <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 12, padding: 18, maxWidth: 560, width: '100%', maxHeight: '80vh', overflow: 'auto' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <div style={{ fontWeight: 800, fontSize: 15 }}>💬 Justificativas de {justOp}</div>
+            <button onClick={() => setJustOp(null)} style={{ border: 'none', background: 'none', fontSize: 18, cursor: 'pointer', color: '#94a3b8' }}>✕</button>
+          </div>
+          <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 10 }}>Enviadas pelo próprio colaborador no portal (link CPF).</div>
+          {justif.itens.filter(j => (j.operador || '').trim() === justOp).map(j => (
+            <div key={j.id} style={{ border: '1px solid #eef2f7', borderRadius: 8, padding: 10, marginBottom: 8, background: j.visto ? '#fff' : '#fff7ed' }}>
+              <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 4 }}>{j.ref_data ? dBR(j.ref_data) : 'sem data'}{j.ref_valor != null ? ' · ' + (j.ref_tipo === 'sobra' ? 'sobra' : j.ref_tipo === 'correcao_cartao' ? 'correção de cartão' : 'falta') + ' ' + brl(Math.abs(j.ref_valor)) : ''}{j.loja_id ? ' · ' + ((lojas.find(l => l.id === j.loja_id) || {}).nome || j.loja_id) : ''}</div>
+              <div style={{ fontSize: 13, whiteSpace: 'pre-wrap' }}>{j.texto}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+                <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{j.criado_em}</span>
+                {j.visto ? <span style={{ fontSize: 10.5, color: '#15803d', fontWeight: 700 }}>✓ lida</span>
+                  : <button onClick={() => marcarJustVisto(j.id)} style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#0d6b5e' }}>marcar como lida</button>}
+              </div>
+            </div>
+          ))}
+          {!justif.itens.filter(j => (j.operador || '').trim() === justOp).length && <div style={{ fontSize: 12, color: '#94a3b8' }}>Nenhuma justificativa.</div>}
+        </div>
+      </div>}
       {pontosForm && <div onClick={() => setPontosForm(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
         <div onClick={e => e.stopPropagation()} style={{ ...s.card, maxWidth: 480, width: '100%', margin: 0 }}>
           <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>⭐ Pontos do dia — {pontosForm.q.operador}</div>

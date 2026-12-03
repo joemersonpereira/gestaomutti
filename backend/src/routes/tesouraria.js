@@ -312,6 +312,25 @@ router.post('/diferenca-avulsa', soGestao, tesInval, (req, res) => {
 });
 router.delete('/diferenca-avulsa/:id', soGestao, tesInval, (req, res) => res.json(t.removerDiferencaAvulsa(req.usuario.empresa_id, req.params.id)));
 
+// Justificativas que os caixas mandaram pelo Portal (link CPF) — aparecem na aba Diferença de Caixa
+// ao lado do nome (demanda 10). Lista por período + marcar como lida.
+router.get('/justificativas', soGestao, (req, res) => {
+  const re = /^\d{4}-\d{2}-\d{2}$/; const ini = re.test(req.query.ini || '') ? req.query.ini : null; const fim = re.test(req.query.fim || '') ? req.query.fim : null;
+  try {
+    let sql = `SELECT id, cpf, operador, loja_id, ref_data, ref_valor, ref_tipo, texto, visto, criado_em FROM tesouraria_justificativa WHERE empresa_id=?`;
+    const args = [req.usuario.empresa_id];
+    if (ini && fim) { sql += ` AND (ref_data IS NULL OR (ref_data>=? AND ref_data<=?))`; args.push(ini, fim); }
+    sql += ` ORDER BY visto ASC, criado_em DESC`;
+    const itens = db.prepare(sql).all(...args);
+    const porOperador = {}; itens.forEach(j => { const k = (j.operador || '—').trim(); (porOperador[k] = porOperador[k] || { n: 0, naoLidas: 0 }); porOperador[k].n++; if (!j.visto) porOperador[k].naoLidas++; });
+    res.json({ ok: true, itens, porOperador });
+  } catch (e) { res.json({ ok: true, itens: [], porOperador: {} }); }
+});
+router.post('/justificativas/:id/visto', soGestao, (req, res) => {
+  try { db.prepare(`UPDATE tesouraria_justificativa SET visto=? WHERE empresa_id=? AND id=?`).run(req.body && req.body.visto === false ? 0 : 1, req.usuario.empresa_id, req.params.id); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
+});
+
 // Marca decisão de cobrança de uma quebra (cobrado/perdoado/pontuado/pendente)
 router.post('/quebras/cobranca', soGestao, tesInval, async (req, res) => {
   const { quebra, status, valorCobrado, observacao } = req.body || {};
