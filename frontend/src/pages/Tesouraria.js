@@ -681,7 +681,6 @@ function useLojasTes(API) {
 }
 
 // ── Aba: Quebras de caixa do ERP + cobrança do operador ─────────────────────
-const ST_COBR = { pendente: ['#B7791F', 'pendente'], cobrado: ['#1E874B', 'cobrado'], perdoado: ['#2E5C9E', 'perdoado'], pontuado: ['#7A4FB0', 'só pontuado'] };
 function QuebrasErp({ API, soControle }) {
   const lojas = useLojasTes(API);
   const [ini, setIni] = useState(inicioMes()); const [fim, setFim] = useState(hojeISO());
@@ -689,7 +688,7 @@ function QuebrasErp({ API, soControle }) {
   const [lancPeriodo, setLancPeriodo] = useState([]);
   const carregarLancPeriodo = useCallback(() => { if (ini && fim) API.get('/tesouraria/pontos/lancamentos-periodo', { params: { ini, fim } }).then(r => setLancPeriodo(r.data.itens || [])).catch(() => setLancPeriodo([])); }, [API, ini, fim]);
   useEffect(() => { carregarLancPeriodo(); }, [carregarLancPeriodo]);
-  const [limiar, setLimiar] = useState(5); const [soRel, setSoRel] = useState(false); const [soPend, setSoPend] = useState(false); const [busca, setBusca] = useState('');
+  const [limiar, setLimiar] = useState(5); const [busca, setBusca] = useState(''); const [exp, setExp] = useState(null);
   const [nomesAv, setNomesAv] = useState([]); const [avAberto, setAvAberto] = useState(false);
   const [avF, setAvF] = useState({ operador: '', valor: '', tipo: 'falta', data: hojeISO(), obs: '' });
   useEffect(() => { API.get('/tesouraria/colaboradores-nomes').then(r => setNomesAv(r.data.nomes || [])).catch(() => {}); }, [API]);
@@ -701,9 +700,8 @@ function QuebrasErp({ API, soControle }) {
   };
   const removerAv = (q) => { if (!window.confirm('Remover esta diferença avulsa?')) return; API.delete('/tesouraria/diferenca-avulsa/' + String(q.id).replace('av:', '')).then(carregar); };
   const [pontosQuebra, setPontosQuebra] = useState(0); const [czCfg, setCzCfg] = useState(100); const [msg, setMsg] = useState('');
-  const [motivos, setMotivos] = useState([]); const [perdoarForm, setPerdoarForm] = useState(null); const [pontosForm, setPontosForm] = useState(null);
+  const [pontosForm, setPontosForm] = useState(null);
   const [regrasMan, setRegrasMan] = useState([]); const [regrasAuto, setRegrasAuto] = useState(null);
-  useEffect(() => { API.get('/tesouraria/motivos').then(r => setMotivos(r.data.motivos || [])).catch(() => {}); }, [API]);
   useEffect(() => { API.get('/tesouraria/pontos/regras-manuais').then(r => setRegrasMan(r.data.regras || [])).catch(() => {}); }, [API]);
   useEffect(() => { API.get('/tesouraria/pontos/regras-auto').then(r => setRegrasAuto(r.data)).catch(() => {}); }, [API]);
   // pontos automáticos de UMA diferença (pelo valor): acerto (±limiar) ou faixa.
@@ -719,19 +717,6 @@ function QuebrasErp({ API, soControle }) {
   const salvarLimiar = () => API.post('/tesouraria/config', { limiar }).then(carregar);
   const salvarPontos = () => API.post('/tesouraria/config', { pontosDescontoQuebra: pontosQuebra }).then(() => setMsg('Pontos salvos.')).then(() => setTimeout(() => setMsg(''), 2500));
   const salvarCz = () => API.post('/tesouraria/config', { pontosCaixaZerado: czCfg }).then(() => setMsg('Pontos do caixa zerado salvos.')).then(() => setTimeout(() => setMsg(''), 2500));
-  const marcar = (q, status, observacao) => API.post('/tesouraria/quebras/cobranca', { quebra: q, status, valorCobrado: status === 'cobrado' ? Math.abs(q.valor) : 0, observacao: observacao || undefined })
-    .then(r => { const p = r.data?.pontos; if (p?.descontado) setMsg(`−${p.descontado} pts de ${p.colaborador}.`); else if (p?.removido) setMsg('Desconto de pontos revertido.'); else if (p?.semColaborador && status === 'pontuado') setMsg('⚠️ Operador sem colaborador vinculado por CPF — pontos não descontados.'); if (p?.descontado || p?.removido || p?.semColaborador) setTimeout(() => setMsg(''), 3500); return carregar(); });
-  // Perdoar exige justificativa + decidir se CONSIDERA os pontos (Joe 2026-11-11): às vezes a diferença
-  // não foi culpa do caixa (mexeram nele) — aí perdoa SEM descontar pontos. A justificativa e a decisão
-  // ficam guardadas na apuração (a engine de pontos respeita o "sem pontos").
-  // Abre o modal de perdoar: escolhe um MOTIVO cadastrado (ou nenhum) + sugestão livre + com/sem pontos.
-  const perdoar = (q) => setPerdoarForm({ q, motivo: '', texto: '', comPontos: true });
-  const confirmarPerdoar = () => {
-    const f = perdoarForm; if (!f) return;
-    const txt = [f.motivo, f.texto.trim()].filter(Boolean).join(' — ');
-    if (!txt) { setMsg('⚠️ Escolha um motivo ou escreva a justificativa.'); setTimeout(() => setMsg(''), 2500); return; }
-    marcar(f.q, 'perdoado', (f.comPontos ? '[com pontos] ' : '[sem pontos] ') + txt).then(() => setPerdoarForm(null));
-  };
   // Painel de PONTOS do operador NAQUELE dia (engine do Caixa Destaque) + ajuste manual com justificativa.
   const carregarPontos = (q) => {
     API.get('/tesouraria/pontos/dia', { params: { operador: q.operador, data: q.data, loja: q.lojaId || undefined } }).then(r => setPontosForm(p => p && p.q.id === q.id ? { ...p, loading: false, info: r.data } : p)).catch(() => setPontosForm(p => p ? { ...p, loading: false, info: { erro: true } } : p));
@@ -752,19 +737,8 @@ function QuebrasErp({ API, soControle }) {
       .then(() => { setMsg('✅ Ponto avulso lançado.'); setTimeout(() => setMsg(''), 2500); setPontosForm(p => p ? { ...p, pontos: '', obs: '' } : p); carregarPontos(f.q); carregarLancPeriodo(); })
       .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3000); });
   };
-  // A pagar + contato (Agilidade): registra que a gestão falou com o operador (às X) e ele retornou (às Y).
-  const [apForm, setApForm] = useState(null); const [apMsg, setApMsg] = useState(''); const [slaH, setSlaH] = useState(4);
-  useEffect(() => { API.get('/tesouraria/apagar-config').then(r => setSlaH(r.data.slaHoras || 4)).catch(() => {}); }, [API]);
-  const ajustarSla = () => { const v = window.prompt('SLA de retorno da Agilidade (horas) — tempo máx. pro operador responder no contato de desconto:', slaH); if (v == null) return; const n = Math.max(1, Number(v) || 4); API.put('/tesouraria/apagar-config', { slaHoras: n }).then(() => setSlaH(n)).catch(() => {}); };
-  const abrirApagar = (q) => setApForm({ operador: q.operador, loja_id: loja || '', valor: Math.abs(Number(q.valor) || 0).toFixed(2), de: q.data, ate: q.data, contato_em: '', retorno_em: '', obs: '', motivo: '' });
-  const salvarApagar = () => {
-    const f = apForm; if (!f) return;
-    API.post('/tesouraria/apagar', { operador: f.operador, loja_id: f.loja_id || null, de: f.de, ate: f.ate, valor: Number(String(f.valor).replace(',', '.')), obs: [f.motivo, f.obs].filter(Boolean).join(' — '), contato_em: f.contato_em || null, retorno_em: f.retorno_em || null })
-      .then(r => { setApMsg(r.data.no_prazo === 1 ? '✅ Lançado — retorno no prazo (ganha Agilidade).' : r.data.no_prazo === 0 ? '✅ Lançado — retorno fora do prazo (sem Agilidade).' : '✅ Lançado a pagar.'); setApForm(null); setTimeout(() => setApMsg(''), 4000); })
-      .catch(e => setApMsg('⚠️ ' + (e.response?.data?.erro || 'Falha.')));
-  };
   const R = d?.resumo;
-  const linhas = (d?.quebras || []).filter(q => !soRel || q.relevante).filter(q => !soPend || (q.relevante && q.cobranca?.status !== 'perdoado')).filter(q => !busca.trim() || (q.operador || '').toLowerCase().includes(busca.trim().toLowerCase()) || (q.login || '').toLowerCase().includes(busca.trim().toLowerCase()));
+  const linhas = (d?.quebras || []).filter(q => !busca.trim() || (q.operador || '').toLowerCase().includes(busca.trim().toLowerCase()) || (q.login || '').toLowerCase().includes(busca.trim().toLowerCase()));
   // Pontos LÍQUIDOS por operador+dia = automático (acerto/faixa das diferenças, usando o apurado) + manual
   // lançado naquele dia. É o número que aparece na linha (ex.: Daniele apurada 0,25 = +2, sangria −2 = 0).
   const pontosLiq = (() => {
@@ -774,15 +748,27 @@ function QuebrasErp({ API, soControle }) {
     const net = {}; [...new Set([...Object.keys(auto), ...Object.keys(man)])].forEach(k => { net[k] = (auto[k] || 0) + (man[k] || 0); });
     return net;
   })();
+  // Acumulação POR CAIXA (Joe 2026-12-03): sobra NÃO abate falta — soma em MÓDULO tudo que ficou FORA de
+  // ±limiar, usando o valor APURADO quando houver. Correção de cartão não é dívida de caixa → fica fora.
+  // (ex.: falta 9,01 + sobra 7,43 + sobra 25,46 = acumulado 41,90). O que entra aqui vai pra Débitos por caixa.
+  const limiarCx = d?.limiar != null ? Number(d.limiar) : 5;
+  const mapaCx = {};
+  linhas.forEach(q => {
+    if (q.origem === 'correcao_cartao') return;
+    const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
+    if (Math.abs(ef) <= limiarCx) return;
+    const k = (q.operador || '—').trim();
+    if (!mapaCx[k]) mapaCx[k] = { operador: k, login: q.login, n: 0, acumulado: 0, lojasSet: new Set() };
+    mapaCx[k].n++; mapaCx[k].acumulado += Math.abs(ef); if (q.loja) mapaCx[k].lojasSet.add(q.loja);
+  });
+  const linhasCaixa = Object.values(mapaCx).map(o => ({ ...o, lojas: [...o.lojasSet].join(', ') }));
   const COLS = [
-    { k: 'data', label: 'Data', tipo: 'txt', get: q => q.data || '' },
-    { k: 'operador', label: 'Operador', tipo: 'txt', get: q => q.operador || '' },
-    { k: 'loja', label: 'Loja', tipo: 'txt', get: q => q.loja || '' },
-    { k: 'diferenca', label: 'Diferença', tipo: 'num', get: q => Number(q.valor) || 0 },
-    { k: 'cobranca', label: soControle ? 'Apuração' : 'Cobrança', tipo: 'txt', get: q => soControle ? (q.cobranca?.status === 'perdoado' ? 'perdoado' : '—') : (q.cobranca?.status || 'pendente') },
-    { k: 'obs', label: 'Obs.', tipo: 'txt', get: q => q.observacao || '' },
+    { k: 'operador', label: 'Caixa', tipo: 'txt', get: o => o.operador || '' },
+    { k: 'lojas', label: 'Loja', tipo: 'txt', get: o => o.lojas || '' },
+    { k: 'n', label: 'Diferenças', tipo: 'num', get: o => o.n },
+    { k: 'acumulado', label: 'Acumulado (módulo)', tipo: 'num', get: o => o.acumulado },
   ];
-  const { linhas: linhasOrd, ordem, clicar, seta } = useOrdenavel(linhas, COLS, { col: 'data', dir: 'desc' });
+  const { linhas: linhasOrd, ordem, clicar, seta } = useOrdenavel(linhasCaixa, COLS, { col: 'acumulado', dir: 'desc' });
   return (
     <>
       <PeriodoTes {...{ ini, setIni, fim, setFim, loja, setLoja, lojas }}>
@@ -804,19 +790,9 @@ function QuebrasErp({ API, soControle }) {
             <button onClick={salvarCz} style={s.btnMini}>salvar</button>
           </span>
         </label>}
-        <label style={{ ...s.fld, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <input type="checkbox" checked={soRel} onChange={e => setSoRel(e.target.checked)} /> só relevantes (&gt; R${limiar})
-        </label>
-        {soControle && <label style={{ ...s.fld, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <input type="checkbox" checked={soPend} onChange={e => setSoPend(e.target.checked)} /> só ação pendente
-        </label>}
         <label style={s.fld}>🔍 Pessoa<input value={busca} onChange={e => setBusca(e.target.value)} placeholder="nome do operador" style={{ ...s.inp, minWidth: 160 }} /></label>
       </PeriodoTes>
-      {soControle && <div style={{ ...s.card, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5, color: '#64748b', padding: '8px 12px' }}>
-        🕐 <b style={{ color: '#334' }}>SLA de agilidade:</b> <b style={{ color: '#0d6b5e' }}>{slaH}h</b>
-        <button onClick={ajustarSla} style={s.mv}>ajustar</button>
-        <span style={{ color: '#94a3b8' }}>— tempo máximo pro operador responder no <b>contato</b> do "a pagar"; dentro do prazo = ponto de Agilidade no Caixa Destaque.</span>
-      </div>}
+      <div style={{ ...s.card, fontSize: 12, color: '#64748b', padding: '8px 12px' }}>💡 Diferenças <b>por caixa</b>, acumuladas em <b>módulo</b> (sobra <b>não</b> abate falta) — tudo que ficou <b>fora de ±R${limiarCx.toFixed(2).replace('.', ',')}</b> (usando o valor apurado quando o gerente já corrigiu). Clique no caixa pra ver cada diferença e a data. Esse acumulado é o que vai pra <b>Débitos por caixa</b> (quitação). Correção de cartão não entra (não é dívida de caixa).</div>
       {msg && <div style={{ fontSize: 12, color: msg.startsWith('⚠️') ? '#C0392B' : '#7A4FB0', margin: '0 0 8px' }}>{msg}</div>}
       {d?.erro && <div style={s.erroBox}>⚠️ {d.erro}</div>}
       {R && <div style={{ ...s.card, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -839,92 +815,44 @@ function QuebrasErp({ API, soControle }) {
         </div>}
       </div>
       <div style={s.card}>
-        {carreg ? <div style={s.vazio}>carregando…</div> : !linhas.length ? <div style={s.vazio}>Nenhuma quebra no período.</div> :
+        {carreg ? <div style={s.vazio}>carregando…</div> : !linhasOrd.length ? <div style={s.vazio}>Nenhuma diferença fora de ±R${limiarCx.toFixed(2).replace('.', ',')} no período.</div> :
         <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-          <thead><tr>{COLS.map((c) => (<React.Fragment key={c.k}><ThOrd c={c} ordem={ordem} clicar={clicar} seta={seta} base={s.th} />{c.k === 'cobranca' && <th style={s.th}>Ação</th>}</React.Fragment>))}</tr></thead>
-          <tbody>{linhasOrd.map(q => { const [cor, lab] = ST_COBR[q.cobranca?.status] || ST_COBR.pendente;
+          <thead><tr>{COLS.map((c) => <ThOrd key={c.k} c={c} ordem={ordem} clicar={clicar} seta={seta} base={s.th} />)}</tr></thead>
+          <tbody>{linhasOrd.map(o => {
+            const difsOp = linhas.filter(q => (q.operador || '').trim() === o.operador).sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+            const aberto = exp === o.operador;
             return (
-            <tr key={q.id} style={{ borderTop: '1px solid #f2f2f2', background: q.acobrar && q.cobranca?.status === 'pendente' ? '#FFFCF5' : '#fff' }}>
-              <td style={s.td}>{dBR(q.data)}</td>
-              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}{q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}{q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}{q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}{!q.avulso && q.origem !== 'correcao_cartao' && (() => { const pd = pontosLiq[(q.operador || '').trim() + '|' + q.data]; return pd != null ? <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pd < 0 ? '#C0392B' : pd > 0 ? '#1E874B' : '#64748b' }} title="pontos do operador neste dia (líquido: automático + manual)">{pd > 0 ? '+' : ''}{pd}pt</span> : null; })()}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}</td>
-              <td style={{ ...s.td, color: '#666' }}>{q.loja}</td>
-              <td style={{ ...s.td, fontWeight: 700, color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>
-                {q.tipo === 'falta' ? '▼ falta ' : '▲ sobra '}{brl(Math.abs(q.valor))}{q.relevante ? <span style={{ fontSize: 10, marginLeft: 4, color: '#B7791F' }}>●</span> : ''}
-              </td>
-              <td style={s.td}>{soControle
-                ? (q.valorApurado != null
-                    ? <span style={{ fontWeight: 700, fontSize: 11.5, color: q.valorApurado === 0 ? '#15803d' : '#334' }} title={q.justificativaErp || ''}>{brl(q.valorApurado)}{q.valorApurado === 0 ? ' · ok' : ''}{q.justificativaErp ? ' ⓘ' : ''}</span>
-                    : <span style={{ color: '#bbb' }} title="o gerente ainda não apurou esta diferença">—</span>)
-                : <><span style={{ color: cor, fontWeight: 700, fontSize: 11.5 }}>{lab}</span>{q.cobranca?.valorCobrado > 0 ? <span style={{ color: '#888' }}> · {brl(q.cobranca.valorCobrado)}</span> : ''}</>}</td>
-              <td style={s.td}>{q.avulso
-                ? <button onClick={() => removerAv(q)} style={{ ...s.actGray, color: '#b91c1c' }}>🗑 remover</button>
-                : soControle
-                ? (q.relevante
-                    ? (q.cobranca?.status === 'perdoado'
-                        ? <button onClick={() => marcar(q, 'pendente')} style={s.actGray}>reabrir</button>
-                        : <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}><button onClick={() => perdoar(q)} style={s.actGray}>perdoar</button><button onClick={() => abrirApagar(q)} style={{ ...s.actGreen, background: '#fff', color: '#b45309', border: '1px solid #f0c27a' }}>💰 a pagar</button></span>)
-                    : <span style={{ color: '#bbb' }}>—</span>)
-                : (q.cobranca?.status === 'pendente'
-                  ? <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                      <button onClick={() => marcar(q, 'cobrado')} style={s.actGreen}>cobrar {brl(Math.abs(q.valor))}</button>
-                      <button onClick={() => marcar(q, 'pontuado')} style={s.actGray}>só pontuar</button>
-                      <button onClick={() => perdoar(q)} style={s.actGray}>perdoar</button>
-                    </span>
-                  : <button onClick={() => marcar(q, 'pendente')} style={s.actGray}>reabrir</button>)}
-              </td>
-              <td style={{ ...s.td, fontSize: 11, maxWidth: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>{(q.cobranca?.status === 'perdoado' || q.cobranca?.status === 'cobrado') ? <span style={{ color: '#1E874B', fontWeight: 600 }}>✓ resolvido{q.observacao ? ' · ' + q.observacao : ''}</span> : <span style={{ color: '#999' }}>{q.observacao || q.justificativaErp || ''}</span>}</td>
-            </tr>); })}</tbody>
+            <React.Fragment key={o.operador}>
+            <tr onClick={() => setExp(aberto ? null : o.operador)} style={{ borderTop: '1px solid #f2f2f2', cursor: 'pointer', background: aberto ? '#f8fafc' : '#fff' }}>
+              <td style={{ ...s.td, fontWeight: 600 }}><span style={{ color: '#94a3b8', marginRight: 4 }}>{aberto ? '▾' : '▸'}</span>{o.operador}{o.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {o.login}</span> : ''}</td>
+              <td style={{ ...s.td, color: '#666' }}>{o.lojas || '—'}</td>
+              <td style={s.td}>{o.n}</td>
+              <td style={{ ...s.td, fontWeight: 800, color: '#C0392B' }}>−{brl(o.acumulado)}</td>
+            </tr>
+            {aberto && <tr><td colSpan={4} style={{ padding: '2px 8px 10px 28px', background: '#fafbfc' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
+                <thead><tr style={{ textAlign: 'left', color: '#94a3b8' }}>{['Data', 'Loja', 'Tipo', 'Valor', 'Apurado', 'Origem', 'Pontos', 'Obs.'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}</tr></thead>
+                <tbody>{difsOp.map(q => {
+                  const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
+                  const conta = q.origem !== 'correcao_cartao' && Math.abs(ef) > limiarCx;   // entra no acumulado?
+                  const pd = (!q.avulso && q.origem !== 'correcao_cartao') ? pontosLiq[(q.operador || '').trim() + '|' + q.data] : null;
+                  return (
+                  <tr key={q.id} style={{ opacity: conta ? 1 : 0.5 }}>
+                    <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{dBR(q.data)}</td>
+                    <td style={{ padding: '3px 6px', color: '#666' }}>{q.loja}</td>
+                    <td style={{ padding: '3px 6px', color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta' : '▲ sobra'}{q.origem === 'correcao_cartao' ? ' 💳' : q.origem === 'sangria' ? ' 💸' : q.origem === 'avulso' ? ' ✍️' : ''}</td>
+                    <td style={{ padding: '3px 6px', fontWeight: 600 }}>{brl(Math.abs(q.valor))}</td>
+                    <td style={{ padding: '3px 6px', color: q.valorApurado != null ? (q.valorApurado === 0 ? '#15803d' : '#334') : '#cbd5e1' }} title={q.justificativaErp || ''}>{q.valorApurado != null ? brl(q.valorApurado) + (q.valorApurado === 0 ? ' · ok' : '') + (q.justificativaErp ? ' ⓘ' : '') : '—'}</td>
+                    <td style={{ padding: '3px 6px', color: '#7c3aed' }}>{q.origem === 'correcao_cartao' ? '💳 cartão' : q.origem === 'sangria' ? '💸 sangria' : q.origem === 'avulso' ? '✍️ avulso' : 'fechamento'}</td>
+                    <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{pd != null && <span style={{ fontWeight: 800, color: pd < 0 ? '#C0392B' : pd > 0 ? '#1E874B' : '#64748b' }} title="pontos do operador neste dia (líquido)">{pd > 0 ? '+' : ''}{pd}pt</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={(e) => { e.stopPropagation(); abrirPontos(q); }} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}{q.avulso && <button onClick={(e) => { e.stopPropagation(); removerAv(q); }} style={{ marginLeft: 6, border: 'none', background: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 11 }} title="remover diferença avulsa">🗑</button>}</td>
+                    <td style={{ padding: '3px 6px', color: '#999', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>{q.observacao || q.justificativaErp || ''}</td>
+                  </tr>); })}</tbody>
+              </table>
+            </td></tr>}
+            </React.Fragment>); })}</tbody>
         </table></div>}
       </div>
-      {apMsg && <div style={{ ...s.card, fontSize: 12.5, color: apMsg[0] === '✅' ? '#1E874B' : '#B7791F' }}>{apMsg}</div>}
-      {apForm && <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }} onClick={() => setApForm(null)}>
-      <div onClick={e => e.stopPropagation()} style={{ ...s.card, border: '1px solid #f0c27a', background: '#fffdf7', maxWidth: 560, width: '100%', margin: 0, maxHeight: '90vh', overflowY: 'auto' }}>
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: '#b45309' }}>💰 A pagar — {apForm.operador}</div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <label style={s.fld}>Valor (R$)<input value={apForm.valor} onChange={e => setApForm({ ...apForm, valor: e.target.value })} style={{ ...s.inp, width: 110 }} /></label>
-          <label style={s.fld}>Data<input type="date" value={apForm.de} onChange={e => setApForm({ ...apForm, de: e.target.value, ate: e.target.value })} style={s.inp} /></label>
-          <label style={s.fld}>Motivo<select value={apForm.motivo || ''} onChange={e => setApForm({ ...apForm, motivo: e.target.value })} style={s.inp}><option value="">— Nenhum —</option>{motivos.map(m => <option key={m} value={m}>{m}</option>)}</select></label>
-          <label style={s.fld}>Obs.<input value={apForm.obs} onChange={e => setApForm({ ...apForm, obs: e.target.value })} style={{ ...s.inp, minWidth: 160 }} placeholder="opcional" /></label>
-        </div>
-        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed #f0c27a' }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginBottom: 6 }}>🕐 Contato com o colaborador (mede a <b>Agilidade</b> — SLA {slaH}h)</div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <label style={s.fld}>Entrei em contato às<input type="datetime-local" value={apForm.contato_em} onChange={e => setApForm({ ...apForm, contato_em: e.target.value })} style={s.inp} /></label>
-            <label style={s.fld}>Me respondeu às<input type="datetime-local" value={apForm.retorno_em} onChange={e => setApForm({ ...apForm, retorno_em: e.target.value })} style={s.inp} /></label>
-            {apForm.contato_em && apForm.retorno_em && (() => { const h = (new Date(apForm.retorno_em) - new Date(apForm.contato_em)) / 3600000; const ok = h >= 0 && h <= slaH; return <span style={{ fontSize: 12, fontWeight: 700, color: ok ? '#1E874B' : '#C0392B' }}>{h >= 0 ? `${h.toFixed(1)}h → ${ok ? 'no prazo ✓' : 'fora do prazo ✕'}` : 'retorno antes do contato?'}</span>; })()}
-          </div>
-        </div>
-        <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-          <button onClick={salvarApagar} style={s.actGreen}>Lançar a pagar</button>
-          <button onClick={() => setApForm(null)} style={s.actGray}>Cancelar</button>
-        </div>
-        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>O desconto aparece/gerencia na aba <b>Débitos por caixa</b> (quitar, quitar todos, ciclo). Aqui você só lança e registra o contato.</div>
-      </div></div>}
-      {perdoarForm && <div onClick={() => setPerdoarForm(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
-        <div onClick={e => e.stopPropagation()} style={{ ...s.card, maxWidth: 520, width: '100%', margin: 0 }}>
-          <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>Perdoar diferença — {perdoarForm.q.operador}</div>
-          <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>{dBR(perdoarForm.q.data)} · {perdoarForm.q.tipo} {brl(Math.abs(perdoarForm.q.valor))}</div>
-          <label style={s.fld}>Motivo (regra)
-            <select value={perdoarForm.motivo} onChange={e => setPerdoarForm({ ...perdoarForm, motivo: e.target.value })} style={s.inp}>
-              <option value="">— Nenhuma regra —</option>
-              {motivos.map(m => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </label>
-          <label style={{ ...s.fld, marginTop: 8 }}>Sugestão / justificativa
-            <textarea value={perdoarForm.texto} onChange={e => setPerdoarForm({ ...perdoarForm, texto: e.target.value })} style={{ ...s.inp, minHeight: 54, resize: 'vertical' }} placeholder="ex.: foi erro de sangria…" />
-          </label>
-          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 10, fontSize: 12.5 }}>
-            <label style={{ display: 'flex', gap: 5, alignItems: 'center', cursor: 'pointer' }}><input type="radio" checked={perdoarForm.comPontos} onChange={() => setPerdoarForm({ ...perdoarForm, comPontos: true })} /> Foi do caixa (mantém desconto de pontos)</label>
-            <label style={{ display: 'flex', gap: 5, alignItems: 'center', cursor: 'pointer' }}><input type="radio" checked={!perdoarForm.comPontos} onChange={() => setPerdoarForm({ ...perdoarForm, comPontos: false })} /> Não foi do caixa (sem descontar)</label>
-          </div>
-          <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-            <button onClick={confirmarPerdoar} style={s.actGreen}>Perdoar</button>
-            <button onClick={() => setPerdoarForm(null)} style={s.actGray}>Cancelar</button>
-          </div>
-          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Os motivos são cadastráveis na aba <b>Critérios</b>.</div>
-        </div>
-      </div>}
       {pontosForm && <div onClick={() => setPontosForm(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>
         <div onClick={e => e.stopPropagation()} style={{ ...s.card, maxWidth: 480, width: '100%', margin: 0 }}>
           <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>⭐ Pontos do dia — {pontosForm.q.operador}</div>
