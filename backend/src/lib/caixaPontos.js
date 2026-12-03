@@ -141,15 +141,16 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
     const diasComCorrecao = new Map();
     for (const d of (q.quebras || [])) { if (d.origem === 'correcao_cartao') { const k = (d.operador || '—').trim(); if (!diasComCorrecao.has(k)) diasComCorrecao.set(k, new Set()); diasComCorrecao.get(k).add(d.data); } }
     const temCorrecao = (nome, data) => { const s = diasComCorrecao.get((nome || '—').trim()); return !!(s && s.has(data)); };
+    const corrAplicada = new Set(); // correção de cartão penaliza SÓ 1 ponto por operador/dia (Joe 2026-12-03)
     for (const d of (q.quebras || [])) {
       const perdoadoSemPontos = d.cobranca && d.cobranca.status === 'perdoado' && String(d.cobranca.observacao || '').startsWith('[sem pontos]');
       if (perdoadoSemPontos) continue;
       const abs = Math.abs(d.valorApurado != null ? Number(d.valorApurado) : (Number(d.valor) || 0));
-      // CORREÇÃO DE CARTÃO (Joe 2026-12-01): sempre -1 (penalidade), NUNCA +2 de acerto; se o valor apurado
-      // passar da média (±limiar), a diferença ENTRA (aplica a faixa de pontos, igual a uma quebra normal).
+      // CORREÇÃO DE CARTÃO: perde SÓ 1 ponto (o critério correcao_cartao), NUNCA +2 de acerto e NUNCA a
+      // faixa por valor — Joe 2026-12-03 (CORREÇÕES NOVAS): "só perde 1 ponto, tinha caixa perdendo 2".
       if (d.origem === 'correcao_cartao') {
-        if (ativo('correcao_cartao')) add(d.operador, 'correcao_cartao', pts('correcao_cartao'));
-        if (abs > limiar) { const ch = faixaDiferenca(abs); if (ativo(ch)) add(d.operador, ch, pts(ch)); }
+        const kc = (d.operador || '—').trim() + '|' + d.data;
+        if (ativo('correcao_cartao') && !corrAplicada.has(kc)) { add(d.operador, 'correcao_cartao', pts('correcao_cartao')); corrAplicada.add(kc); }
         continue;
       }
       // sangria também é diferença de CASH → entra pelo VALOR. O "erro de sangria" (−2) é MANUAL (a gestão

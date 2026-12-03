@@ -99,10 +99,14 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
            q.usuarioresponsavelid::text operador_id, q.unidadenegocioid::int unidade,
            q.observacao, q.status, u.login, p.nome operador, q.origem origem_cod,
            (q.origemcorrecaocartaoreceberid IS NOT NULL) AS correcao_cartao,
+           sc.usuarioid::text abriu_id, su.login abriu_login, sp.nome abriu_nome,
            ap.dep::float8 deposito_correcao, ap.valorapurado::float8 valor_apurado, ap.justificativa justificativa_apur
     FROM quebracaixa q
     LEFT JOIN usuario u ON u.id=q.usuarioresponsavelid
     LEFT JOIN pessoa p ON p.id=u.pessoaid
+    LEFT JOIN sessaocaixa sc ON sc.id=q.sessaocaixaid
+    LEFT JOIN usuario su ON su.id=sc.usuarioid
+    LEFT JOIN pessoa sp ON sp.id=su.pessoaid
     LEFT JOIN (
       SELECT aq.quebracaixaid, SUM(d.valor) dep, MAX(aq.valorapurado) valorapurado, MAX(aq.justificativa) justificativa
       FROM apuracaoquebracaixa aq
@@ -131,6 +135,12 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
     const acobrar = relevante && tipo === 'falta';    // cobrança monetária do operador só em FALTA
     const c = cobr.get(r.id);
     const loja = mapLoja.get(Number(r.unidade));
+    // Correção de cartão: o erro é do RESPONSÁVEL pelo caixa — o operador que ABRIU a sessão —, não
+    // do usuário de inclusão/responsável que aparece no registro (Joe 2026-12-03, CORREÇÕES NOVAS).
+    const ehCorr = !!(r.correcao_cartao || r.origem_cod === 'D');
+    const opId = ehCorr && r.abriu_id ? r.abriu_id : r.operador_id;
+    const opLogin = ehCorr && r.abriu_id ? r.abriu_login : r.login;
+    const opNome = ehCorr && r.abriu_id ? (r.abriu_nome || r.abriu_login) : (r.operador || r.login);
     resumo.total++;
     if (tipo === 'falta') { resumo.faltas++; resumo.valorFalta += Math.abs(valor); } else { resumo.sobras++; resumo.valorSobra += Math.abs(valor); }
     if (relevante) { resumo.relevantes++; if (tipo === 'sobra') resumo.sobrasRelevantes++; }
@@ -139,7 +149,7 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
       id: r.id, data: r.data, valor, tipo, acobrar, relevante,
       origem: (Number(r.deposito_correcao) || 0) > 0 ? 'sangria' : r.origem_cod === 'C' ? 'sangria' : (r.correcao_cartao || r.origem_cod === 'D') ? 'correcao_cartao' : 'fechamento',
       depositoCorrecao: round(r.deposito_correcao || 0), valorApurado: (r.valor_apurado != null ? round(r.valor_apurado) : null), justificativaErp: r.justificativa_apur || '',
-      operadorId: r.operador_id, operador: (r.operador || r.login || '—').trim(), login: r.login,
+      operadorId: opId, operador: (opNome || '—').trim(), login: opLogin,
       lojaId: loja?.id || null, loja: loja?.nome || ('Unid. ' + r.unidade),
       observacao: r.observacao || '', erpStatus: r.status,
       cobranca: c ? { status: c.status, valorCobrado: c.valor_cobrado, observacao: c.observacao, resolvidoEm: c.resolvido_em } : { status: 'pendente' },

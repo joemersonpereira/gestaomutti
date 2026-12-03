@@ -169,11 +169,12 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
     const limiar = regrasAuto.limiar;
     const faixa = a => a <= 30 ? regrasAuto.ate30 : a <= 100 ? regrasAuto.de30a100 : regrasAuto.acima100;
     const diasCorr = new Set(diferencas.filter(d => d.origem === 'correcao_cartao').map(d => d.data)); // dias sem +2 de acerto
+    const corrAplicada = new Set(); // correção de cartão: só -1 por dia (Joe 2026-12-03)
     const autoByDay = {}, manByDay = {};
     diferencas.forEach(d => {
       const a = Math.abs(Number(d.valorApurado != null ? d.valorApurado : d.valor) || 0);
       let p = 0;
-      if (d.origem === 'correcao_cartao') p = (regrasAuto.correcao || 0) + (a > limiar ? faixa(a) : 0); // -1 (+ faixa se passar da média), nunca +2
+      if (d.origem === 'correcao_cartao') { if (corrAplicada.has(d.data)) p = 0; else { p = (regrasAuto.correcao || 0); corrAplicada.add(d.data); } } // só -1 por dia, nunca +2/faixa
       else if (a <= limiar) p = diasCorr.has(d.data) ? 0 : regrasAuto.acerto;                          // acerto, salvo se teve correção no dia
       else p = faixa(a);
       autoByDay[d.data] = (autoByDay[d.data] || 0) + p;
