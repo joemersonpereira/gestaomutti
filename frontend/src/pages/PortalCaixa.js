@@ -95,9 +95,9 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
   const enviarJust = (i, x) => {
     const texto = String(just[i]?.texto || '').trim(); if (!texto) return;
     setJust(j => ({ ...j, [i]: { ...j[i], enviando: true } }));
-    api('/justificar', { method: 'POST', token, body: { data: x.data, loja_id: x.lojaId, valor: x.valor, tipo: x.origem === 'correcao_cartao' ? 'correcao_cartao' : x.tipo, texto } })
+    api('/justificar', { method: 'POST', token, body: { data: x.data, loja_id: x.lojaId, valor: x.valor, tipo: x.origem === 'correcao_cartao' ? 'correcao_cartao' : x.tipo, texto, operador: r.opNome || r.nome } })
       .then(() => setJust(j => ({ ...j, [i]: { open: true, texto, enviando: false, enviada: true } })))
-      .catch(() => setJust(j => ({ ...j, [i]: { ...j[i], enviando: false, erro: true } })));
+      .catch(e => setJust(j => ({ ...j, [i]: { ...j[i], enviando: false, erro: true, erroDetalhe: (e && e.status ? 'HTTP ' + e.status + ' · ' : '') + (e && e.message ? e.message : 'sem conexão') } })));
   };
   const verPontos = (data) => {
     if (pts[data] && !pts[data].erro) { setPts(p => ({ ...p, [data]: { ...p[data], open: !p[data].open } })); return; }
@@ -140,8 +140,8 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
               <div style={{ fontSize: 11, color: '#94a3b8' }}>{dataBr(x.data)}{x.loja ? ' · ' + x.loja : ''}{x.observacao ? ' · ' + x.observacao : ''}{x.origem === 'correcao_cartao' ? ' · correção de cartão (−1 pt)' : ''}</div>
             </div>
             {x.cobranca && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '2px 7px' }}>{x.cobranca}</span>}
-            {x.pontosDia != null && <span style={{ fontSize: 12, fontWeight: 800, color: x.pontosDia < 0 ? '#c0392b' : x.pontosDia > 0 ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }} title="pontos do dia (líquido: automático + manual)">{x.pontosDia > 0 ? '+' : ''}{x.pontosDia}pt</span>}
-            <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐</button>
+            {x.origem !== 'etiqueta' && x.pontosDia != null && <span style={{ fontSize: 12, fontWeight: 800, color: x.pontosDia < 0 ? '#c0392b' : x.pontosDia > 0 ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }} title="pontos do dia (líquido: automático + manual)">{x.pontosDia > 0 ? '+' : ''}{x.pontosDia}pt</span>}
+            {x.origem !== 'etiqueta' && <button onClick={() => verPontos(x.data)} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0', whiteSpace: 'nowrap' }}>⭐</button>}
             <button onClick={() => abrirJust(i, x.justificativa)} title="justificar esta diferença/pontuação para a gestão" style={{ border: '1px solid ' + ((just[i]?.enviada || x.justificativa) ? '#15803d' : '#e5e7eb'), background: (just[i]?.enviada || x.justificativa) ? '#eafaf0' : '#fff', borderRadius: 6, padding: '3px 8px', fontSize: 11, cursor: 'pointer', fontWeight: 700, color: (just[i]?.enviada || x.justificativa) ? '#15803d' : '#64748b', whiteSpace: 'nowrap' }}>💬{(just[i]?.enviada || x.justificativa) ? ' ✓' : ''}</button>
           </div>
           {just[i]?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb' }}>
@@ -149,7 +149,7 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
               <button onClick={() => enviarJust(i, x)} disabled={just[i].enviando || !String(just[i].texto || '').trim()} style={{ background: MARCA, color: '#fff', border: 'none', borderRadius: 8, padding: '6px 12px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', opacity: (just[i].enviando || !String(just[i].texto || '').trim()) ? 0.6 : 1 }}>{just[i].enviando ? 'Enviando…' : (just[i].enviada ? 'Reenviar' : 'Enviar para a gestão')}</button>
               {just[i].enviada && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }}>✓ enviada</span>}
-              {just[i].erro && <span style={{ fontSize: 11.5, color: '#c0392b' }}>falhou, tente de novo</span>}
+              {just[i].erro && <span style={{ fontSize: 11.5, color: '#c0392b' }}>falhou: {just[i].erroDetalhe || 'tente de novo'}</span>}
             </div>
           </div>}
           {pt?.open && <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e5e7eb', fontSize: 12 }}>

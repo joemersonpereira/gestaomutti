@@ -661,7 +661,7 @@ function QuebrasErp({ API, soControle }) {
   const [lancPeriodo, setLancPeriodo] = useState([]);
   const carregarLancPeriodo = useCallback(() => { if (ini && fim) API.get('/tesouraria/pontos/lancamentos-periodo', { params: { ini, fim } }).then(r => setLancPeriodo(r.data.itens || [])).catch(() => setLancPeriodo([])); }, [API, ini, fim]);
   useEffect(() => { carregarLancPeriodo(); }, [carregarLancPeriodo]);
-  const [limiar, setLimiar] = useState(5); const [busca, setBusca] = useState(''); const [exp, setExp] = useState(null);
+  const [limiar, setLimiar] = useState(5); const [busca, setBusca] = useState(''); const [exp, setExp] = useState(null); const [soRel, setSoRel] = useState(false);
   // demanda 10: justificativas que os caixas mandaram pelo portal (link CPF) — aviso ao lado do nome.
   const [justif, setJustif] = useState({ itens: [], porOperador: {} });
   const [justOp, setJustOp] = useState(null); // operador cujas justificativas estão abertas
@@ -719,7 +719,7 @@ function QuebrasErp({ API, soControle }) {
       .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Erro.')); setTimeout(() => setMsg(''), 3000); });
   };
   const R = d?.resumo;
-  const linhas = (d?.quebras || []).filter(q => !busca.trim() || (q.operador || '').toLowerCase().includes(busca.trim().toLowerCase()) || (q.login || '').toLowerCase().includes(busca.trim().toLowerCase()));
+  const linhas = (d?.quebras || []).filter(q => !soRel || q.relevante).filter(q => !busca.trim() || (q.operador || '').toLowerCase().includes(busca.trim().toLowerCase()) || (q.login || '').toLowerCase().includes(busca.trim().toLowerCase()));
   // Pontos LÍQUIDOS por operador+dia = automático (acerto/faixa das diferenças, usando o apurado) + manual
   // lançado naquele dia. É o número que aparece na linha (ex.: Daniele apurada 0,25 = +2, sangria −2 = 0).
   const pontosLiq = (() => {
@@ -729,28 +729,18 @@ function QuebrasErp({ API, soControle }) {
     const net = {}; [...new Set([...Object.keys(auto), ...Object.keys(man)])].forEach(k => { net[k] = (auto[k] || 0) + (man[k] || 0); });
     return net;
   })();
-  // Acumulação POR CAIXA (Joe 2026-12-03): sobra NÃO abate falta — soma em MÓDULO tudo que ficou FORA de
-  // ±limiar, usando o valor APURADO quando houver. Correção de cartão não é dívida de caixa → fica fora.
-  // (ex.: falta 9,01 + sobra 7,43 + sobra 25,46 = acumulado 41,90). O que entra aqui vai pra Débitos por caixa.
-  const limiarCx = d?.limiar != null ? Number(d.limiar) : 5;
-  const mapaCx = {};
-  linhas.forEach(q => {
-    if (q.origem === 'correcao_cartao') return;
-    const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
-    // ERRO DE ETIQUETA cobra SEMPRE (demanda 6) — soma no montante sem aplicar a regra ±limiar.
-    if (!q.etiqueta && Math.abs(ef) <= limiarCx) return;
-    const k = (q.operador || '—').trim();
-    if (!mapaCx[k]) mapaCx[k] = { operador: k, login: q.login, n: 0, acumulado: 0, lojasSet: new Set() };
-    mapaCx[k].n++; mapaCx[k].acumulado += Math.abs(ef); if (q.loja) mapaCx[k].lojasSet.add(q.loja);
-  });
-  const linhasCaixa = Object.values(mapaCx).map(o => ({ ...o, lojas: [...o.lojasSet].join(', ') }));
+  const limiarCx = d?.limiar != null ? Number(d.limiar) : 5; // usado no texto de ajuda do avulso (etiqueta)
+  // Lista CORRIDA: uma linha por diferença (erros E acertos), com os pontos do dia. A acumulação por
+  // caixa vive na aba "Débitos por caixa" (demanda 2). Aqui mostra tudo detalhado (Joe 2026-12-03).
   const COLS = [
-    { k: 'operador', label: 'Caixa', tipo: 'txt', get: o => o.operador || '' },
-    { k: 'lojas', label: 'Loja', tipo: 'txt', get: o => o.lojas || '' },
-    { k: 'n', label: 'Diferenças', tipo: 'num', get: o => o.n },
-    { k: 'acumulado', label: 'Acumulado (módulo)', tipo: 'num', get: o => o.acumulado },
+    { k: 'data', label: 'Data', tipo: 'txt', get: q => q.data || '' },
+    { k: 'operador', label: 'Operador', tipo: 'txt', get: q => q.operador || '' },
+    { k: 'loja', label: 'Loja', tipo: 'txt', get: q => q.loja || '' },
+    { k: 'diferenca', label: 'Diferença', tipo: 'num', get: q => Number(q.valor) || 0 },
+    { k: 'apuracao', label: 'Apuração', tipo: 'txt', get: q => q.valorApurado != null ? q.valorApurado : '' },
+    { k: 'obs', label: 'Obs.', tipo: 'txt', get: q => q.observacao || '' },
   ];
-  const { linhas: linhasOrd, ordem, clicar, seta } = useOrdenavel(linhasCaixa, COLS, { col: 'acumulado', dir: 'desc' });
+  const { linhas: linhasOrd, ordem, clicar, seta } = useOrdenavel(linhas, COLS, { col: 'data', dir: 'desc' });
   return (
     <>
       <PeriodoTes {...{ ini, setIni, fim, setFim, loja, setLoja, lojas }}>
@@ -772,9 +762,12 @@ function QuebrasErp({ API, soControle }) {
             <button onClick={salvarCz} style={s.btnMini}>salvar</button>
           </span>
         </label>}
+        <label style={{ ...s.fld, flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <input type="checkbox" checked={soRel} onChange={e => setSoRel(e.target.checked)} /> só relevantes (&gt; R${limiar})
+        </label>
         <label style={s.fld}>🔍 Pessoa<input value={busca} onChange={e => setBusca(e.target.value)} placeholder="nome do operador" style={{ ...s.inp, minWidth: 160 }} /></label>
       </PeriodoTes>
-      <div style={{ ...s.card, fontSize: 12, color: '#64748b', padding: '8px 12px' }}>💡 Diferenças <b>por caixa</b>, acumuladas em <b>módulo</b> (sobra <b>não</b> abate falta) — tudo que ficou <b>fora de ±R${limiarCx.toFixed(2).replace('.', ',')}</b> (usando o valor apurado quando o gerente já corrigiu). Clique no caixa pra ver cada diferença e a data. Esse acumulado é o que vai pra <b>Débitos por caixa</b> (quitação). Correção de cartão não entra (não é dívida de caixa).</div>
+      <div style={{ ...s.card, fontSize: 12, color: '#64748b', padding: '8px 12px' }}>💡 Lista detalhada de <b>cada diferença</b> do dia (erros <b>e</b> acertos), com os <b>pontos do dia</b> do operador (⭐ pra ver/lançar manual). A cobrança/quitação acumulada por caixa fica na aba <b>Débitos por caixa</b>.</div>
       {msg && <div style={{ fontSize: 12, color: msg.startsWith('⚠️') ? '#C0392B' : '#7A4FB0', margin: '0 0 8px' }}>{msg}</div>}
       {d?.erro && <div style={s.erroBox}>⚠️ {d.erro}</div>}
       {R && <div style={{ ...s.card, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
@@ -802,42 +795,35 @@ function QuebrasErp({ API, soControle }) {
         </div>}
       </div>
       <div style={s.card}>
-        {carreg ? <div style={s.vazio}>carregando…</div> : !linhasOrd.length ? <div style={s.vazio}>Nenhuma diferença fora de ±R${limiarCx.toFixed(2).replace('.', ',')} no período.</div> :
+        {carreg ? <div style={s.vazio}>carregando…</div> : !linhasOrd.length ? <div style={s.vazio}>Nenhuma diferença no período.</div> :
         <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
           <thead><tr>{COLS.map((c) => <ThOrd key={c.k} c={c} ordem={ordem} clicar={clicar} seta={seta} base={s.th} />)}</tr></thead>
-          <tbody>{linhasOrd.map(o => {
-            const difsOp = linhas.filter(q => (q.operador || '').trim() === o.operador).sort((a, b) => (b.data || '').localeCompare(a.data || ''));
-            const aberto = exp === o.operador;
+          <tbody>{linhasOrd.map(q => {
+            const pd = (!q.avulso && q.origem !== 'correcao_cartao') ? pontosLiq[(q.operador || '').trim() + '|' + q.data] : null;
+            const jp = justif.porOperador[(q.operador || '').trim()];
             return (
-            <React.Fragment key={o.operador}>
-            <tr onClick={() => setExp(aberto ? null : o.operador)} style={{ borderTop: '1px solid #f2f2f2', cursor: 'pointer', background: aberto ? '#f8fafc' : '#fff' }}>
-              <td style={{ ...s.td, fontWeight: 600 }}><span style={{ color: '#94a3b8', marginRight: 4 }}>{aberto ? '▾' : '▸'}</span>{o.operador}{o.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {o.login}</span> : ''}{justif.porOperador[o.operador] && <button onClick={(e) => { e.stopPropagation(); setJustOp(justOp === o.operador ? null : o.operador); }} title={justif.porOperador[o.operador].naoLidas ? justif.porOperador[o.operador].naoLidas + ' justificativa(s) não lida(s)' : 'justificativas do portal'} style={{ marginLeft: 8, border: '1px solid ' + (justif.porOperador[o.operador].naoLidas ? '#b45309' : '#cbd5e1'), background: justif.porOperador[o.operador].naoLidas ? '#fff7ed' : '#f8fafc', color: justif.porOperador[o.operador].naoLidas ? '#b45309' : '#64748b', borderRadius: 999, padding: '1px 8px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>💬 {justif.porOperador[o.operador].n}{justif.porOperador[o.operador].naoLidas ? ' •' : ''}</button>}</td>
-              <td style={{ ...s.td, color: '#666' }}>{o.lojas || '—'}</td>
-              <td style={s.td}>{o.n}</td>
-              <td style={{ ...s.td, fontWeight: 800, color: '#C0392B' }}>−{brl(o.acumulado)}</td>
-            </tr>
-            {aberto && <tr><td colSpan={4} style={{ padding: '2px 8px 10px 28px', background: '#fafbfc' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                <thead><tr style={{ textAlign: 'left', color: '#94a3b8' }}>{['Data', 'Loja', 'Tipo', 'Valor', 'Apurado', 'Origem', 'Pontos', 'Obs.'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}</tr></thead>
-                <tbody>{difsOp.map(q => {
-                  const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
-                  const conta = q.origem !== 'correcao_cartao' && (q.etiqueta || Math.abs(ef) > limiarCx);   // entra no acumulado? (etiqueta sempre)
-                  const pd = (!q.avulso && q.origem !== 'correcao_cartao') ? pontosLiq[(q.operador || '').trim() + '|' + q.data] : null;
-                  return (
-                  <tr key={q.id} style={{ opacity: conta ? 1 : 0.5 }}>
-                    <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{dBR(q.data)}</td>
-                    <td style={{ padding: '3px 6px', color: '#666' }}>{q.loja}</td>
-                    <td style={{ padding: '3px 6px', color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta' : '▲ sobra'}{q.origem === 'correcao_cartao' ? ' 💳' : q.origem === 'sangria' ? ' 💸' : q.origem === 'etiqueta' ? ' 🏷️' : q.origem === 'avulso' ? ' ✍️' : ''}</td>
-                    <td style={{ padding: '3px 6px', fontWeight: 600 }}>{brl(Math.abs(q.valor))}</td>
-                    <td style={{ padding: '3px 6px', color: q.valorApurado != null ? (q.valorApurado === 0 ? '#15803d' : '#334') : '#cbd5e1' }} title={q.justificativaErp || ''}>{q.valorApurado != null ? brl(q.valorApurado) + (q.valorApurado === 0 ? ' · ok' : '') + (q.justificativaErp ? ' ⓘ' : '') : '—'}</td>
-                    <td style={{ padding: '3px 6px', color: '#7c3aed' }}>{q.origem === 'correcao_cartao' ? '💳 cartão' : q.origem === 'sangria' ? '💸 sangria' : q.origem === 'etiqueta' ? '🏷️ etiqueta' : q.origem === 'avulso' ? '✍️ avulso' : 'fechamento'}</td>
-                    <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{pd != null && <span style={{ fontWeight: 800, color: pd < 0 ? '#C0392B' : pd > 0 ? '#1E874B' : '#64748b' }} title="pontos do operador neste dia (líquido)">{pd > 0 ? '+' : ''}{pd}pt</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={(e) => { e.stopPropagation(); abrirPontos(q); }} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}{q.avulso && <button onClick={(e) => { e.stopPropagation(); removerAv(q); }} style={{ marginLeft: 6, border: 'none', background: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 11 }} title="remover diferença avulsa">🗑</button>}</td>
-                    <td style={{ padding: '3px 6px', color: '#999', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>{q.observacao || q.justificativaErp || ''}</td>
-                  </tr>); })}</tbody>
-              </table>
-            </td></tr>}
-            </React.Fragment>); })}</tbody>
+            <tr key={q.id} style={{ borderTop: '1px solid #f2f2f2' }}>
+              <td style={s.td}>{dBR(q.data)}</td>
+              <td style={{ ...s.td, fontWeight: 600 }}>{q.operador}{q.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {q.login}</span> : ''}
+                {q.origem === 'correcao_cartao' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#7c3aed', background: '#f3e8ff', borderRadius: 999, padding: '1px 7px' }}>💳 correção de cartão</span>}
+                {q.origem === 'sangria' && <span title={q.justificativaErp || ''} style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>💸 erro de sangria{q.depositoCorrecao > 0 ? ' · dep. ' + brl(q.depositoCorrecao) : ''}</span>}
+                {q.origem === 'etiqueta' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fdf0e6', borderRadius: 999, padding: '1px 7px' }}>🏷️ erro de etiqueta</span>}
+                {q.origem === 'avulso' && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: '#0d6b5e', background: '#e6f4ef', borderRadius: 999, padding: '1px 7px' }}>✍️ avulso</span>}
+                {pd != null && <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 800, color: pd < 0 ? '#C0392B' : pd > 0 ? '#1E874B' : '#64748b' }} title="pontos do operador neste dia (líquido: automático + manual)">{pd > 0 ? '+' : ''}{pd}pt</span>}
+                {!q.avulso && q.operador && q.operador !== '—' && <button onClick={() => abrirPontos(q)} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}
+                {jp && <button onClick={() => setJustOp(justOp === (q.operador || '').trim() ? null : (q.operador || '').trim())} title={jp.naoLidas ? jp.naoLidas + ' justificativa(s) não lida(s)' : 'justificativas do portal'} style={{ marginLeft: 6, border: '1px solid ' + (jp.naoLidas ? '#b45309' : '#cbd5e1'), background: jp.naoLidas ? '#fff7ed' : '#f8fafc', color: jp.naoLidas ? '#b45309' : '#64748b', borderRadius: 999, padding: '1px 7px', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}>💬 {jp.n}{jp.naoLidas ? ' •' : ''}</button>}
+              </td>
+              <td style={{ ...s.td, color: '#666' }}>{q.loja}</td>
+              <td style={{ ...s.td, fontWeight: 700, color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta ' : '▲ sobra '}{brl(Math.abs(q.valor))}{q.relevante ? <span style={{ fontSize: 10, marginLeft: 4, color: '#B7791F' }}>●</span> : ''}</td>
+              <td style={s.td}>{q.valorApurado != null
+                ? <span style={{ fontWeight: 700, fontSize: 11.5, color: q.valorApurado === 0 ? '#15803d' : '#334' }} title={q.justificativaErp || ''}>{brl(q.valorApurado)}{q.valorApurado === 0 ? ' · ok' : ''}{q.justificativaErp ? ' ⓘ' : ''}</span>
+                : <span style={{ color: '#bbb' }} title="o gerente ainda não apurou esta diferença">—</span>}</td>
+              <td style={{ ...s.td, fontSize: 11, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>
+                <span style={{ color: '#999' }}>{q.observacao || q.justificativaErp || ''}</span>
+                {q.avulso && <button onClick={() => removerAv(q)} style={{ marginLeft: 6, border: 'none', background: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 11 }} title="remover diferença avulsa">🗑</button>}
+              </td>
+            </tr>); })}</tbody>
         </table></div>}
       </div>
       {justOp && <div onClick={() => setJustOp(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }}>

@@ -136,10 +136,16 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
   const lojasSel = new Set(String(req.query.lojas || '').split(',').map(x => x.trim()).filter(Boolean));
   let diferencas = [], resumoDif = { faltas: 0, sobras: 0, valorFalta: 0, valorSobra: 0 }, lojasOperou = [], opNome = '', diferencaCobrar = 0;
   const uids = new Set(String(s.erp_uid || '').split(',').filter(Boolean));
-  if (uids.size && habilitado()) {
+  const nomeSelf = String(s.nome || '').trim().toLowerCase();
+  if ((uids.size || nomeSelf) && habilitado()) {
     try {
       const q = await tes.quebras(EMP, { ini, fim, lojaId: '' }); // TODAS as lojas
-      let rows = (q.quebras || []).filter(x => x.operadorId && uids.has(String(x.operadorId)));
+      const todas = q.quebras || [];
+      // nomes deste operador no ERP (ligados ao erp_uid) + nome do cadastro — p/ casar a diferença AVULSA,
+      // que não tem operadorId (vem com operador por nome). Demanda 6: erro de etiqueta precisa chegar aqui no portal do CPF.
+      const nomesOk = new Set(); if (nomeSelf) nomesOk.add(nomeSelf);
+      todas.forEach(x => { if (x.operadorId && uids.has(String(x.operadorId)) && x.operador) nomesOk.add(x.operador.trim().toLowerCase()); });
+      let rows = todas.filter(x => (x.operadorId && uids.has(String(x.operadorId))) || (x.avulso && x.operador && nomesOk.has(x.operador.trim().toLowerCase())));
       const lm = {}; rows.forEach(x => { if (x.lojaId) lm[x.lojaId] = x.loja; });
       lojasOperou = Object.entries(lm).map(([id, nome]) => ({ id, nome })).sort((a, b) => a.nome.localeCompare(b.nome));
       if (lojasSel.size) rows = rows.filter(x => x.lojaId && lojasSel.has(x.lojaId));
@@ -148,7 +154,7 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
       diferencas.forEach(d => { if (d.tipo === 'falta') { resumoDif.faltas++; resumoDif.valorFalta += Math.abs(d.valor); } else { resumoDif.sobras++; resumoDif.valorSobra += Math.abs(d.valor); } });
       // "diferença a ser cobrada": junta falta+sobra com |valor efetivo| > 5 (sobra entra negativo) → total único.
       // Correção de cartão TAMBÉM entra quando passa da média (Joe 2026-12-01), igual a uma diferença normal.
-      diferencas.forEach(d => { const ef = d.valorApurado != null ? Number(d.valorApurado) : Number(d.valor) || 0; if (Math.abs(ef) > 5) diferencaCobrar -= Math.abs(ef); });
+      diferencas.forEach(d => { const ef = d.valorApurado != null ? Number(d.valorApurado) : Number(d.valor) || 0; if (Math.abs(ef) > 5 || d.origem === 'etiqueta') diferencaCobrar -= Math.abs(ef); });
       diferencaCobrar = Math.round(diferencaCobrar * 100) / 100;
       resumoDif.valorFalta = Math.round(resumoDif.valorFalta * 100) / 100; resumoDif.valorSobra = Math.round(resumoDif.valorSobra * 100) / 100;
     } catch (e) { /* ERP indisponível → mostra só pontos */ }
@@ -172,6 +178,7 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
     const corrAplicada = new Set(); // correção de cartão: só -1 por dia (Joe 2026-12-03)
     const autoByDay = {}, manByDay = {};
     diferencas.forEach(d => {
+      if (d.avulso) return;                                                                            // diferença avulsa (inclui erro de etiqueta) NÃO pontua — igual à gestão (demanda 6)
       const a = Math.abs(Number(d.valorApurado != null ? d.valorApurado : d.valor) || 0);
       let p = 0;
       if (d.origem === 'correcao_cartao') { if (corrAplicada.has(d.data)) p = 0; else { p = (regrasAuto.correcao || 0); corrAplicada.add(d.data); } } // só -1 por dia, nunca +2/faixa
@@ -185,11 +192,11 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
   // justificativas que ESTE operador já mandou no período (demanda 10) — anexa à diferença pela data.
   try {
     const js = db.prepare(`SELECT id, ref_data, ref_valor, texto, visto, criado_em FROM tesouraria_justificativa
-      WHERE empresa_id=? AND operador=? AND (ref_data IS NULL OR (ref_data>=? AND ref_data<=?)) ORDER BY criado_em DESC`).all(EMP, s.nome, ini, fim);
+      WHERE empresa_id=? AND operador=? AND (ref_data IS NULL OR (ref_data>=? AND ref_data<=?)) ORDER BY criado_em DESC`).all(EMP, opNome || s.nome, ini, fim);
     const byDia = {}; js.forEach(j => { if (j.ref_data) { (byDia[j.ref_data] = byDia[j.ref_data] || []).push(j); } });
     diferencas.forEach(d => { if (byDia[d.data] && byDia[d.data].length) d.justificativa = byDia[d.data][0].texto; });
   } catch (e) { /* sem tabela: segue */ }
-  res.json({ ok: true, nome: s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim }, dataMinima: dmin,
+  res.json({ ok: true, nome: s.nome, opNome: opNome || s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim }, dataMinima: dmin,
     pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
     diferencas, resumoDif, diferencaCobrar, pontosPeriodo, regrasAuto, lojasOperou, erpVinculado: uids.size > 0 });
 });
@@ -204,7 +211,7 @@ router.post('/justificar', exigePortal, (req, res) => {
   const refData = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : null;
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_justificativa (id, empresa_id, cpf, operador, loja_id, ref_data, ref_valor, ref_tipo, texto, visto)
-    VALUES (?,?,?,?,?,?,?,?,?,0)`).run(id, EMP, s.cpf || null, s.nome, b.loja_id || s.loja_id || null, refData,
+    VALUES (?,?,?,?,?,?,?,?,?,0)`).run(id, EMP, s.cpf || null, (b.operador && String(b.operador).trim()) || s.nome, b.loja_id || s.loja_id || null, refData,
     b.valor != null && b.valor !== '' ? Number(b.valor) : null, b.tipo || 'ponto', texto);
   res.status(201).json({ ok: true, id });
 });
