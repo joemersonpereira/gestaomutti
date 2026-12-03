@@ -608,6 +608,26 @@ function quitarTodosApagar(emp, { usuario, origem } = {}) {
 }
 function removerApagar(emp, id) { db.prepare('DELETE FROM tesouraria_apagar WHERE empresa_id=? AND id=?').run(emp, id); return { ok: true }; }
 
+// ── Pagamentos (quitação PARCIAL) do débito do caixa — Joe 2026-12-03 ────────
+// O débito é o acumulado em módulo das diferenças (calculado do ERP). Aqui só guardamos os PAGAMENTOS.
+function addPagamentoCaixa(emp, { operador, loja_id, valor, data, obs, usuario } = {}) {
+  if (!operador) throw new Error('Informe o operador.');
+  const v = round(valor);
+  if (!(v > 0)) throw new Error('Informe um valor de pagamento maior que zero.');
+  const id = require('crypto').randomUUID();
+  db.prepare(`INSERT INTO tesouraria_caixa_pagamento (id, empresa_id, operador, loja_id, valor, data, obs, por)
+    VALUES (?,?,?,?,?,?,?,?)`).run(id, emp, String(operador).trim(), loja_id || null, v, (data || new Date().toISOString().slice(0, 10)).slice(0, 10), obs || null, (usuario && (usuario.nome || usuario.id)) || null);
+  return { ok: true, id };
+}
+// Soma paga por operador (mapa nome→total) + lista crua (p/ detalhe/remoção).
+function pagamentosCaixa(emp) {
+  const itens = db.prepare('SELECT id, operador, loja_id, valor, data, obs, por, criado_em FROM tesouraria_caixa_pagamento WHERE empresa_id=? ORDER BY criado_em DESC').all(emp);
+  const porOperador = {};
+  for (const p of itens) { const k = (p.operador || '').trim(); porOperador[k] = round((porOperador[k] || 0) + (Number(p.valor) || 0)); }
+  return { ok: true, itens, porOperador };
+}
+function removerPagamentoCaixa(emp, id) { db.prepare('DELETE FROM tesouraria_caixa_pagamento WHERE empresa_id=? AND id=?').run(emp, id); return { ok: true }; }
+
 // ── Controle de saldo bancário (substitui a planilha) ───────────────────────
 // Lista as contas de banco do ERP + a data da última conciliação e o saldo que o financeiro anotou,
 // mais a referência do sistema (até quando o extrato já foi conciliado) p/ comparar.
@@ -665,4 +685,4 @@ function setConferencia(empresaId, { loja_id, finalizado_ate, observacao, usuari
   return { ok: true };
 }
 
-module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco };
+module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco, addPagamentoCaixa, pagamentosCaixa, removerPagamentoCaixa };

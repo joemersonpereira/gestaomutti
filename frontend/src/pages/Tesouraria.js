@@ -447,111 +447,105 @@ function FaltasPorCaixa({ API }) {
   const lojas = useLojasTes(API);
   const [ini, setIni] = useState(inicioMes()); const [fim, setFim] = useState(hojeISO());
   const [loja, setLoja] = useState(''); const [d, setD] = useState(null); const [busca, setBusca] = useState(''); const [carreg, setCarreg] = useState(false); const [exp, setExp] = useState(null);
-  const [ap, setAp] = useState(null); const [apForm, setApForm] = useState(null); const [apMsg, setApMsg] = useState(''); const [cfgEdit, setCfgEdit] = useState(false);
+  const [pg, setPg] = useState(null); const [soAberto, setSoAberto] = useState(false);
+  const [quitForm, setQuitForm] = useState(null); const [msg, setMsg] = useState('');
   const carregar = useCallback(() => { setCarreg(true); API.get('/tesouraria/quebras', { params: { ini, fim, loja } }).then(r => setD(r.data)).catch(e => setD({ erro: e.response?.data?.erro || e.message })).finally(() => setCarreg(false)); }, [API, ini, fim, loja]);
-  const carregarAp = useCallback(() => API.get('/tesouraria/apagar', { params: { status: 'todos' } }).then(r => setAp(r.data)).catch(() => {}), [API]);
+  const carregarPg = useCallback(() => API.get('/tesouraria/caixa-pagamentos').then(r => setPg(r.data)).catch(() => {}), [API]);
   useEffect(() => { carregar(); }, [carregar]);
-  useEffect(() => { carregarAp(); }, [carregarAp]);
-  const abrirApagar = (o) => { setApForm({ operador: o.operador, loja_id: loja || '', valor: Number(o.vFalta || 0).toFixed(2), de: ini, ate: fim, contato_em: '', retorno_em: '', obs: '' }); };
-  const salvarApagar = () => {
-    const f = apForm; if (!f) return;
-    API.post('/tesouraria/apagar', { operador: f.operador, loja_id: f.loja_id || null, de: f.de, ate: f.ate, valor: Number(String(f.valor).replace(',', '.')), obs: f.obs, contato_em: f.contato_em || null, retorno_em: f.retorno_em || null })
-      .then(r => { setApMsg(r.data.no_prazo === 1 ? '✅ Lançado — retorno no prazo (ganha Agilidade).' : r.data.no_prazo === 0 ? '✅ Lançado — retorno fora do prazo (sem Agilidade).' : '✅ Lançado a pagar.'); setApForm(null); carregarAp(); setTimeout(() => setApMsg(''), 4000); })
-      .catch(e => setApMsg('⚠️ ' + (e.response?.data?.erro || 'Falha.')));
-  };
-  const quitar = (id) => { if (!window.confirm('Marcar este desconto como quitado?')) return; API.post(`/tesouraria/apagar/${id}/quitar`, {}).then(carregarAp); };
-  const quitarTodos = () => { if (!window.confirm('Quitar TODOS os descontos em aberto de uma vez?')) return; API.post('/tesouraria/apagar/quitar-todos', {}).then(carregarAp); };
-  const removerAp = (id) => { if (!window.confirm('Remover este lançamento a pagar?')) return; API.delete(`/tesouraria/apagar/${id}`).then(carregarAp); };
-  const salvarCfg = (diaCorte, slaHoras) => API.put('/tesouraria/apagar-config', { diaCorte, slaHoras }).then(() => { setCfgEdit(false); carregarAp(); });
-  // Débitos por operador: usa o VALOR APURADO quando houver (senão a diferença normal) e só conta
-  // o que está FORA de ±5 (falta < −5,01 / sobra > 5,01). Joe 2026-12-01.
+  useEffect(() => { carregarPg(); }, [carregarPg]);
+  const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+  const limiar = d?.limiar != null ? Number(d.limiar) : 5;
+  // Débito por caixa = ACUMULADO EM MÓDULO (sobra não abate falta) de tudo fora de ±limiar, usando o
+  // apurado quando houver; correção de cartão não entra. "Em aberto" = acumulado − pago (quitação parcial).
   const mapa = {};
   (d?.quebras || []).forEach(q => {
-    if (q.origem === 'correcao_cartao') return; // correção de cartão não é diferença de cash
-    const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0); // apurado tem prioridade
-    if (Math.abs(ef) <= 5) return; // dentro de ±5 não entra (acerto)
-    const k = (q.operador || '—').trim(); if (!mapa[k]) mapa[k] = { operador: k, login: q.login, nFalta: 0, vFalta: 0, nSobra: 0, vSobra: 0 };
-    if (ef > 0) { mapa[k].nFalta++; mapa[k].vFalta += Math.abs(ef); } else { mapa[k].nSobra++; mapa[k].vSobra += Math.abs(ef); }
+    if (q.origem === 'correcao_cartao') return;
+    const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
+    if (Math.abs(ef) <= limiar) return;
+    const k = (q.operador || '—').trim(); if (!mapa[k]) mapa[k] = { operador: k, login: q.login, n: 0, acumulado: 0, lojasSet: new Set() };
+    mapa[k].n++; mapa[k].acumulado += Math.abs(ef); if (q.loja) mapa[k].lojasSet.add(q.loja);
   });
-  const linhasBase = Object.values(mapa).map(o => ({ ...o, saldo: o.vSobra - o.vFalta })).filter(o => !busca.trim() || o.operador.toLowerCase().includes(busca.trim().toLowerCase()));
+  const pagos = pg?.porOperador || {};
+  const linhasBase = Object.values(mapa).map(o => { const pago = Number(pagos[o.operador] || 0); const aberto = Math.max(0, r2(o.acumulado - pago)); return { ...o, acumulado: r2(o.acumulado), lojas: [...o.lojasSet].join(', '), pago: r2(pago), aberto }; })
+    .filter(o => !busca.trim() || o.operador.toLowerCase().includes(busca.trim().toLowerCase()))
+    .filter(o => !soAberto || o.aberto > 0.001);
+  const totalAberto = linhasBase.reduce((a, o) => a + o.aberto, 0);
   const COLS_DEB = [
-    { k: 'operador', label: 'Operador', tipo: 'txt', get: o => o.operador || '' },
-    { k: 'nFalta', label: 'Faltas', tipo: 'num', get: o => o.nFalta },
-    { k: 'vFalta', label: 'Total falta', tipo: 'num', get: o => o.vFalta },
-    { k: 'nSobra', label: 'Sobras', tipo: 'num', get: o => o.nSobra },
-    { k: 'vSobra', label: 'Total sobra', tipo: 'num', get: o => o.vSobra },
-    { k: 'saldo', label: 'Saldo', tipo: 'num', get: o => o.saldo },
+    { k: 'operador', label: 'Caixa', tipo: 'txt', get: o => o.operador || '' },
+    { k: 'lojas', label: 'Loja', tipo: 'txt', get: o => o.lojas || '' },
+    { k: 'n', label: 'Diferenças', tipo: 'num', get: o => o.n },
+    { k: 'acumulado', label: 'Acumulado', tipo: 'num', get: o => o.acumulado },
+    { k: 'pago', label: 'Pago', tipo: 'num', get: o => o.pago },
+    { k: 'aberto', label: 'Em aberto', tipo: 'num', get: o => o.aberto },
   ];
-  const { linhas, ordem: ordemDeb, clicar: clicarDeb, seta: setaDeb } = useOrdenavel(linhasBase, COLS_DEB, { col: 'vFalta', dir: 'desc' });
+  const { linhas, ordem: ordemDeb, clicar: clicarDeb, seta: setaDeb } = useOrdenavel(linhasBase, COLS_DEB, { col: 'aberto', dir: 'desc' });
+  const abrirQuit = (o) => setQuitForm({ operador: o.operador, loja_id: loja || '', valor: Number(o.aberto || 0).toFixed(2), data: hojeISO(), obs: '', aberto: o.aberto });
+  const salvarQuit = () => {
+    const f = quitForm; if (!f) return;
+    const v = Number(String(f.valor).replace(',', '.'));
+    if (!(v > 0)) { setMsg('⚠️ Informe um valor maior que zero.'); setTimeout(() => setMsg(''), 2500); return; }
+    API.post('/tesouraria/caixa-pagamento', { operador: f.operador, loja_id: f.loja_id || null, valor: v, data: f.data, obs: f.obs })
+      .then(() => { setMsg(`✅ Pagamento de ${brl(v)} registrado para ${f.operador}.`); setQuitForm(null); carregarPg(); setTimeout(() => setMsg(''), 3500); })
+      .catch(e => { setMsg('⚠️ ' + (e.response?.data?.erro || 'Falha.')); setTimeout(() => setMsg(''), 3500); });
+  };
+  const removerPg = (id) => { if (!window.confirm('Remover este pagamento?')) return; API.delete('/tesouraria/caixa-pagamento/' + id).then(carregarPg); };
   return (
     <>
       <PeriodoTes {...{ ini, setIni, fim, setFim, loja, setLoja, lojas }}>
         <label style={s.fld}>🔍 Pessoa<input value={busca} onChange={e => setBusca(e.target.value)} style={{ ...s.inp, minWidth: 150 }} placeholder="operador" /></label>
+        <label style={{ ...s.fld, flexDirection: 'row', alignItems: 'center', gap: 5 }}><input type="checkbox" checked={soAberto} onChange={e => setSoAberto(e.target.checked)} /> Em aberto para quitar</label>
       </PeriodoTes>
-      <div style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>💡 Diferença por operador no período, usando o <b>valor apurado</b> quando houver (senão a diferença normal) e só o que está <b>fora de ±5,00</b>. Clique no cabeçalho pra ordenar. Para apurar/perdoar, use a aba <b>Diferenças</b>.</div>
-
-      {apMsg && <div style={{ ...s.card, fontSize: 12.5, color: apMsg[0] === '✅' ? '#1E874B' : '#B7791F' }}>{apMsg}</div>}
-      {/* Seção: A pagar / desconto — no topo da tela */}
-      {ap && <div style={s.card}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
-          <div style={{ fontSize: 13, fontWeight: 700 }}>💸 A pagar / desconto</div>
-          <span style={{ fontSize: 11.5, color: '#64748b' }}>Ciclo de desconto: dia <b>{ap.diaCorte}</b> → {ap.diaCorte} · SLA agilidade <b>{ap.slaHoras}h</b> <button onClick={() => setCfgEdit(v => !v)} style={{ ...s.mv, marginLeft: 4 }}>ajustar</button></span>
-          <div style={{ marginLeft: 'auto', fontSize: 13 }}>Em aberto: <b style={{ color: '#C0392B' }}>{brl(ap.abertoTotal)}</b></div>
-          {ap.abertoTotal > 0 && <button onClick={quitarTodos} style={s.actGreen}>✓ quitar todos</button>}
-        </div>
-        {cfgEdit && <CfgDesconto ap={ap} onSalvar={salvarCfg} onCancelar={() => setCfgEdit(false)} />}
-        {!ap.itens?.length ? <div style={s.vazio}>Nenhum desconto lançado.</div> :
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-            <thead><tr style={{ textAlign: 'left', color: '#7a8a8c' }}>{['Operador', 'Período', 'Valor', 'Contato → retorno', 'Agilidade', 'Status', ''].map(h => <th key={h} style={s.th}>{h}</th>)}</tr></thead>
-            <tbody>{ap.itens.map(it => (
-              <tr key={it.id} style={{ borderTop: '1px solid #f2f2f2', background: it.status === 'pago' ? '#F4FBF6' : '#fff' }}>
-                <td style={{ ...s.td, fontWeight: 600 }}>{it.operador}{it.loja_nome ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {it.loja_nome}</span> : ''}{it.obs ? <span style={{ color: '#aaa', fontWeight: 400 }} title={it.obs}> · obs</span> : ''}</td>
-                <td style={{ ...s.td, color: '#666' }}>{it.de ? dBR(it.de) : ''}{it.ate && it.ate !== it.de ? '–' + dBR(it.ate) : ''}</td>
-                <td style={{ ...s.td, color: '#C0392B', fontWeight: 700 }}>{brl(it.valor)}</td>
-                <td style={{ ...s.td, color: '#666' }}>{it.contato_em ? `${hm(it.contato_em)} → ${it.retorno_em ? hm(it.retorno_em) : '—'}` : <span style={{ color: '#bbb' }}>—</span>}</td>
-                <td style={s.td}>{it.no_prazo === 1 ? <span style={{ color: '#1E874B', fontWeight: 700 }}>no prazo ✓</span> : it.no_prazo === 0 ? <span style={{ color: '#C0392B', fontWeight: 700 }}>fora ✕</span> : <span style={{ color: '#bbb' }}>—</span>}</td>
-                <td style={s.td}>{it.status === 'pago' ? <span style={{ color: '#1E874B', fontWeight: 600 }}>✓ quitado {it.pago_em ? dBR(it.pago_em) : ''}{it.origem_quitacao === 'estagio' ? ' (estágio)' : ''}</span> : <span style={{ color: '#B7791F', fontWeight: 600 }}>em aberto</span>}</td>
-                <td style={s.td}>{it.status === 'aberto' ? <span style={{ display: 'flex', gap: 6 }}><button onClick={() => quitar(it.id)} style={s.actGreen}>quitar</button><button onClick={() => removerAp(it.id)} style={s.mv}>✕</button></span> : <button onClick={() => removerAp(it.id)} style={s.mv}>✕</button>}</td>
-              </tr>))}</tbody>
-          </table>
-        </div>}
-        <div style={s.nota}>💡 Vira desconto no ciclo (dia {ap.diaCorte}). Ao enviar p/ a folha de estágio, marque como quitado. O <b>contato</b> alimenta a <b>Agilidade</b> do Caixa Destaque (retorno dentro do SLA de {ap.slaHoras}h = ponto positivo).</div>
-      </div>}
-
+      <div style={{ fontSize: 12, color: '#64748b', margin: '0 0 8px' }}>💡 Débito <b>por caixa</b>: o <b>acumulado em módulo</b> das diferenças fora de ±R${limiar.toFixed(2).replace('.', ',')} (usando o apurado quando houver). A gestão registra os <b>pagamentos</b> — pode quitar <b>parte</b> (ex.: pagar 30,00 de 41,90 → fica devendo 11,90). O restante segue em aberto; novas diferenças aumentam o acumulado. (Correção de cartão não entra.)</div>
+      {msg && <div style={{ ...s.card, fontSize: 12.5, color: msg[0] === '✅' ? '#1E874B' : '#B7791F' }}>{msg}</div>}
       {d?.erro && <div style={s.erroBox}>⚠️ {d.erro}</div>}
       <div style={s.card}>
-        {carreg ? <div style={s.vazio}>carregando…</div> : !linhas.length ? <div style={s.vazio}>Nenhuma diferença no período.</div> :
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>💵 Débitos por caixa</div>
+          <div style={{ marginLeft: 'auto', fontSize: 13 }}>Total em aberto: <b style={{ color: '#C0392B' }}>{brl(totalAberto)}</b></div>
+        </div>
+        {carreg ? <div style={s.vazio}>carregando…</div> : !linhas.length ? <div style={s.vazio}>{soAberto ? 'Nenhum caixa com débito em aberto.' : 'Nenhuma diferença fora de ±R' + limiar.toFixed(2).replace('.', ',') + ' no período.'}</div> :
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-            <thead><tr style={{ textAlign: 'left', color: '#7a8a8c', borderBottom: '2px solid #eef1f4' }}>{COLS_DEB.map(c => <ThOrd key={c.k} c={c} ordem={ordemDeb} clicar={clicarDeb} seta={setaDeb} base={s.th} />)}<th style={s.th}>Ação</th></tr></thead>
+            <thead><tr style={{ textAlign: 'left', color: '#7a8a8c', borderBottom: '2px solid #eef1f4' }}>{COLS_DEB.map(c => <ThOrd key={c.k} c={c} ordem={ordemDeb} clicar={clicarDeb} seta={setaDeb} base={s.th} />)}<th style={s.th}>Quitar</th></tr></thead>
             <tbody>{linhas.map(o => {
-              const difs = (d?.quebras || []).filter(q => (q.operador || '').trim() === o.operador);
+              const difs = (d?.quebras || []).filter(q => (q.operador || '').trim() === o.operador && q.origem !== 'correcao_cartao');
+              const pgOp = (pg?.itens || []).filter(p => (p.operador || '').trim() === o.operador);
+              const aberto = o.aberto;
               return (
               <React.Fragment key={o.operador}>
-              <tr onClick={() => setExp(exp === o.operador ? null : o.operador)} style={{ borderTop: '1px solid #f2f2f2', cursor: 'pointer', background: exp === o.operador ? '#f8fafc' : '#fff' }}>
+              <tr onClick={() => setExp(exp === o.operador ? null : o.operador)} style={{ borderTop: '1px solid #f2f2f2', cursor: 'pointer', background: exp === o.operador ? '#f8fafc' : (aberto <= 0.001 ? '#F4FBF6' : '#fff') }}>
                 <td style={{ ...s.td, fontWeight: 600 }}><span style={{ color: '#94a3b8', marginRight: 4 }}>{exp === o.operador ? '▾' : '▸'}</span>{o.operador}{o.login ? <span style={{ color: '#aaa', fontWeight: 400 }}> · {o.login}</span> : ''}</td>
-                <td style={s.td}>{o.nFalta}</td>
-                <td style={{ ...s.td, color: '#C0392B', fontWeight: 700 }}>{brl(o.vFalta)}</td>
-                <td style={s.td}>{o.nSobra}</td>
-                <td style={{ ...s.td, color: '#1E874B' }}>{brl(o.vSobra)}</td>
-                <td style={{ ...s.td, fontWeight: 700, color: o.saldo < 0 ? '#C0392B' : '#1E874B' }}>{brl(o.saldo)}</td>
-                <td style={s.td}>{o.vFalta > 0 && <button onClick={e => { e.stopPropagation(); abrirApagar(o); }} style={{ ...s.actGreen, background: '#fff', color: '#b45309', border: '1px solid #f0c27a' }}>💰 a pagar</button>}</td>
+                <td style={{ ...s.td, color: '#666' }}>{o.lojas || '—'}</td>
+                <td style={s.td}>{o.n}</td>
+                <td style={{ ...s.td, fontWeight: 700, color: '#334' }}>{brl(o.acumulado)}</td>
+                <td style={{ ...s.td, color: '#1E874B' }}>{o.pago > 0 ? brl(o.pago) : '—'}</td>
+                <td style={{ ...s.td, fontWeight: 800, color: aberto > 0.001 ? '#C0392B' : '#1E874B' }}>{aberto > 0.001 ? brl(aberto) : '✓ quitado'}</td>
+                <td style={s.td}>{aberto > 0.001 && <button onClick={e => { e.stopPropagation(); abrirQuit(o); }} style={s.actGreen}>registrar pagamento</button>}</td>
               </tr>
               {exp === o.operador && <tr><td colSpan={7} style={{ padding: '2px 8px 10px 28px', background: '#fafbfc' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', margin: '2px 0 4px' }}>Diferenças que geraram o débito</div>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                  <thead><tr style={{ textAlign: 'left', color: '#94a3b8' }}>{['Data', 'Loja', 'Tipo', 'Valor', 'Origem', 'Observação'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}</tr></thead>
-                  <tbody>{difs.map(q => (
-                    <tr key={q.id}>
-                      <td style={{ padding: '3px 6px' }}>{dBR(q.data)}</td>
+                  <thead><tr style={{ textAlign: 'left', color: '#94a3b8' }}>{['Data', 'Loja', 'Tipo', 'Valor', 'Apurado', 'Observação'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}</tr></thead>
+                  <tbody>{difs.map(q => { const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0); const conta = Math.abs(ef) > limiar;
+                    return (
+                    <tr key={q.id} style={{ opacity: conta ? 1 : 0.5 }}>
+                      <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{dBR(q.data)}</td>
                       <td style={{ padding: '3px 6px', color: '#666' }}>{q.loja}</td>
-                      <td style={{ padding: '3px 6px', color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta' : '▲ sobra'}</td>
+                      <td style={{ padding: '3px 6px', color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta' : '▲ sobra'}{q.origem === 'sangria' ? ' 💸' : q.origem === 'avulso' ? ' ✍️' : ''}</td>
                       <td style={{ padding: '3px 6px', fontWeight: 600 }}>{brl(Math.abs(q.valor))}</td>
-                      <td style={{ padding: '3px 6px', color: '#7c3aed' }}>{q.origem === 'correcao_cartao' ? '💳 cartão' : q.origem === 'sangria' ? '💸 sangria' : q.origem === 'avulso' ? '✍️ avulso' : ''}</td>
+                      <td style={{ padding: '3px 6px', color: q.valorApurado != null ? (q.valorApurado === 0 ? '#15803d' : '#334') : '#cbd5e1' }} title={q.justificativaErp || ''}>{q.valorApurado != null ? brl(q.valorApurado) + (q.valorApurado === 0 ? ' · ok' : '') : '—'}</td>
                       <td style={{ padding: '3px 6px', color: '#999' }}>{q.observacao || q.justificativaErp || ''}</td>
-                    </tr>
-                  ))}</tbody>
+                    </tr>); })}</tbody>
                 </table>
+                {pgOp.length > 0 && <>
+                  <div style={{ fontSize: 11.5, fontWeight: 700, color: '#64748b', margin: '8px 0 4px' }}>Pagamentos registrados</div>
+                  {pgOp.map(p => <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, padding: '2px 0', borderTop: '1px solid #f2f2f2' }}>
+                    <span style={{ color: '#64748b', width: 80 }}>{dBR(p.data)}</span>
+                    <b style={{ color: '#1E874B', width: 90 }}>{brl(p.valor)}</b>
+                    <span style={{ flex: 1, color: '#999', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.obs || ''}>{p.obs || ''}{p.por ? ' · ' + p.por : ''}</span>
+                    <button onClick={() => removerPg(p.id)} style={{ ...s.mv, color: '#C0392B', padding: '2px 8px' }}>remover</button>
+                  </div>)}
+                </>}
               </td></tr>}
               </React.Fragment>
               );
@@ -559,46 +553,25 @@ function FaltasPorCaixa({ API }) {
           </table>
         </div>}
       </div>
-
-      {/* Formulário: lançar a pagar + registrar o contato (agilidade) */}
-      {apForm && <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }} onClick={() => setApForm(null)}>
-      <div onClick={e => e.stopPropagation()} style={{ ...s.card, border: '1px solid #f0c27a', background: '#fffdf7', maxWidth: 560, width: '100%', margin: 0, maxHeight: '90vh', overflowY: 'auto' }}>
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8, color: '#b45309' }}>💰 A pagar — {apForm.operador}</div>
+      {quitForm && <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 200, padding: 16 }} onClick={() => setQuitForm(null)}>
+      <div onClick={e => e.stopPropagation()} style={{ ...s.card, maxWidth: 440, width: '100%', margin: 0 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 2 }}>💵 Registrar pagamento — {quitForm.operador}</div>
+        <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Em aberto: <b style={{ color: '#C0392B' }}>{brl(quitForm.aberto)}</b> — pode pagar o total ou uma parte (fica devendo o resto).</div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <label style={s.fld}>Valor (R$)<input value={apForm.valor} onChange={e => setApForm({ ...apForm, valor: e.target.value })} style={{ ...s.inp, width: 110 }} /></label>
-          <label style={s.fld}>De<input type="date" value={apForm.de} onChange={e => setApForm({ ...apForm, de: e.target.value })} style={s.inp} /></label>
-          <label style={s.fld}>Até<input type="date" value={apForm.ate} onChange={e => setApForm({ ...apForm, ate: e.target.value })} style={s.inp} /></label>
-          <label style={s.fld}>Obs.<input value={apForm.obs} onChange={e => setApForm({ ...apForm, obs: e.target.value })} style={{ ...s.inp, minWidth: 160 }} placeholder="opcional" /></label>
+          <label style={s.fld}>Valor pago (R$)<input value={quitForm.valor} onChange={e => setQuitForm({ ...quitForm, valor: e.target.value })} style={{ ...s.inp, width: 120 }} /></label>
+          <label style={s.fld}>Data<input type="date" value={quitForm.data} onChange={e => setQuitForm({ ...quitForm, data: e.target.value })} style={s.inp} /></label>
+          <button type="button" onClick={() => setQuitForm({ ...quitForm, valor: Number(quitForm.aberto).toFixed(2) })} style={s.mv}>total</button>
         </div>
-        <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed #f0c27a' }}>
-          <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginBottom: 6 }}>🕐 Contato com o colaborador (mede a <b>Agilidade</b> — SLA {ap?.slaHoras || 4}h)</div>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <label style={s.fld}>Entrei em contato às<input type="datetime-local" value={apForm.contato_em} onChange={e => setApForm({ ...apForm, contato_em: e.target.value })} style={s.inp} /></label>
-            <label style={s.fld}>Me respondeu às<input type="datetime-local" value={apForm.retorno_em} onChange={e => setApForm({ ...apForm, retorno_em: e.target.value })} style={s.inp} /></label>
-            {apForm.contato_em && apForm.retorno_em && (() => { const h = (new Date(apForm.retorno_em) - new Date(apForm.contato_em)) / 3600000; const ok = h >= 0 && h <= (ap?.slaHoras || 4); return <span style={{ fontSize: 12, fontWeight: 700, color: ok ? '#1E874B' : '#C0392B' }}>{h >= 0 ? `${h.toFixed(1)}h → ${ok ? 'no prazo ✓' : 'fora do prazo ✕'}` : 'retorno antes do contato?'}</span>; })()}
-          </div>
-        </div>
-        <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-          <button onClick={salvarApagar} style={s.actGreen}>Lançar a pagar</button>
-          <button onClick={() => setApForm(null)} style={s.actGray}>Cancelar</button>
+        <label style={{ ...s.fld, marginTop: 8 }}>Obs.<input value={quitForm.obs} onChange={e => setQuitForm({ ...quitForm, obs: e.target.value })} style={{ ...s.inp, minWidth: 220 }} placeholder="ex.: desconto em folha, dinheiro…" /></label>
+        <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+          <button onClick={salvarQuit} style={s.actGreen}>Registrar pagamento</button>
+          <button onClick={() => setQuitForm(null)} style={s.actGray}>Cancelar</button>
         </div>
       </div></div>}
-
     </>
   );
 }
 
-function CfgDesconto({ ap, onSalvar, onCancelar }) {
-  const [dia, setDia] = useState(ap.diaCorte); const [sla, setSla] = useState(ap.slaHoras);
-  return (
-    <div style={{ ...s.card, background: '#f8fafc', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-      <label style={s.fld}>Dia de corte do ciclo<input type="number" min={1} max={28} value={dia} onChange={e => setDia(e.target.value)} style={{ ...s.inp, width: 80 }} /></label>
-      <label style={s.fld}>SLA de retorno (horas)<input type="number" min={1} value={sla} onChange={e => setSla(e.target.value)} style={{ ...s.inp, width: 90 }} /></label>
-      <button onClick={() => onSalvar(Number(dia), Number(sla))} style={s.actGreen}>Salvar</button>
-      <button onClick={onCancelar} style={s.actGray}>Cancelar</button>
-    </div>
-  );
-}
 
 // eslint-disable-next-line no-unused-vars
 function DebitosOperador({ API }) {

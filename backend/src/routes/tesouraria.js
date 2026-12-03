@@ -270,6 +270,10 @@ router.post('/apagar/:id/contato', soGestao, (req, res) => res.json(t.registrarC
 router.post('/apagar/:id/quitar', soGestao, (req, res) => res.json(t.quitarApagar(req.usuario.empresa_id, req.params.id, { usuario: req.usuario, origem: req.body.origem })));
 router.post('/apagar/quitar-todos', soGestao, (req, res) => res.json(t.quitarTodosApagar(req.usuario.empresa_id, { usuario: req.usuario, origem: req.body.origem })));
 router.delete('/apagar/:id', soGestao, (req, res) => res.json(t.removerApagar(req.usuario.empresa_id, req.params.id)));
+// Pagamentos (quitação parcial) do débito do caixa — Joe 2026-12-03.
+router.get('/caixa-pagamentos', soGestao, (req, res) => res.json(t.pagamentosCaixa(req.usuario.empresa_id)));
+router.post('/caixa-pagamento', soGestao, (req, res) => { try { res.json(t.addPagamentoCaixa(req.usuario.empresa_id, { ...req.body, usuario: req.usuario })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.delete('/caixa-pagamento/:id', soGestao, (req, res) => res.json(t.removerPagamentoCaixa(req.usuario.empresa_id, req.params.id)));
 router.get('/apagar-config', soGestao, (req, res) => res.json(t.cfgDesconto(req.usuario.empresa_id)));
 router.put('/apagar-config', soGestao, (req, res) => res.json(t.setCfgDesconto(req.usuario.empresa_id, { diaCorte: req.body.diaCorte, slaHoras: req.body.slaHoras })));
 
