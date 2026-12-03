@@ -461,7 +461,7 @@ function FaltasPorCaixa({ API }) {
   (d?.quebras || []).forEach(q => {
     if (q.origem === 'correcao_cartao') return;
     const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
-    if (Math.abs(ef) <= limiar) return;
+    if (!q.etiqueta && Math.abs(ef) <= limiar) return; // erro de etiqueta cobra sempre (demanda 6)
     const k = (q.operador || '—').trim(); if (!mapa[k]) mapa[k] = { operador: k, login: q.login, n: 0, acumulado: 0, lojasSet: new Set() };
     mapa[k].n++; mapa[k].acumulado += Math.abs(ef); if (q.loja) mapa[k].lojasSet.add(q.loja);
   });
@@ -663,12 +663,14 @@ function QuebrasErp({ API, soControle }) {
   useEffect(() => { carregarLancPeriodo(); }, [carregarLancPeriodo]);
   const [limiar, setLimiar] = useState(5); const [busca, setBusca] = useState(''); const [exp, setExp] = useState(null);
   const [nomesAv, setNomesAv] = useState([]); const [avAberto, setAvAberto] = useState(false);
-  const [avF, setAvF] = useState({ operador: '', valor: '', tipo: 'falta', data: hojeISO(), obs: '' });
+  const [avF, setAvF] = useState({ operador: '', valor: '', tipo: 'falta', data: hojeISO(), obs: '', loja_id: '', origem: 'caixa' });
   useEffect(() => { API.get('/tesouraria/colaboradores-nomes').then(r => setNomesAv(r.data.nomes || [])).catch(() => {}); }, [API]);
   const setAv = (k, v) => setAvF(x => ({ ...x, [k]: v }));
   const addAvulso = () => {
     if (!avF.operador.trim() || avF.valor === '' || Number(avF.valor) === 0) return;
-    API.post('/tesouraria/diferenca-avulsa', { operador: avF.operador, valor: avF.valor, tipo: avF.tipo, data: avF.data, loja_id: loja || null, obs: avF.obs })
+    const lojaDif = avF.loja_id || loja || null;            // demanda 8: em QUAL loja entra a diferença
+    if (!lojaDif) { setMsg('⚠️ Escolha a loja da diferença.'); setTimeout(() => setMsg(''), 2500); return; }
+    API.post('/tesouraria/diferenca-avulsa', { operador: avF.operador, valor: avF.valor, tipo: avF.tipo, data: avF.data, loja_id: lojaDif, obs: avF.obs, etiqueta: avF.origem === 'etiqueta' })
       .then(() => { setAvF(x => ({ ...x, operador: '', valor: '', obs: '' })); carregar(); });
   };
   const removerAv = (q) => { if (!window.confirm('Remover esta diferença avulsa?')) return; API.delete('/tesouraria/diferenca-avulsa/' + String(q.id).replace('av:', '')).then(carregar); };
@@ -729,7 +731,8 @@ function QuebrasErp({ API, soControle }) {
   linhas.forEach(q => {
     if (q.origem === 'correcao_cartao') return;
     const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
-    if (Math.abs(ef) <= limiarCx) return;
+    // ERRO DE ETIQUETA cobra SEMPRE (demanda 6) — soma no montante sem aplicar a regra ±limiar.
+    if (!q.etiqueta && Math.abs(ef) <= limiarCx) return;
     const k = (q.operador || '—').trim();
     if (!mapaCx[k]) mapaCx[k] = { operador: k, login: q.login, n: 0, acumulado: 0, lojasSet: new Set() };
     mapaCx[k].n++; mapaCx[k].acumulado += Math.abs(ef); if (q.loja) mapaCx[k].lojasSet.add(q.loja);
@@ -778,13 +781,18 @@ function QuebrasErp({ API, soControle }) {
       <div style={{ ...s.card, padding: '10px 12px' }}>
         <button onClick={() => setAvAberto(v => !v)} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 700, color: '#0d6b5e', fontSize: 13 }}>{avAberto ? '▾' : '▸'} ➕ Lançar diferença avulsa (falta/sobra)</button>
         {avAberto && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginTop: 10 }}>
+          <label style={s.fld}>É do…<select value={avF.origem} onChange={e => setAv('origem', e.target.value)} style={{ ...s.inp, fontWeight: 700, color: avF.origem === 'etiqueta' ? '#b45309' : '#0d6b5e' }}><option value="caixa">Caixa (regra ±R${limiarCx.toFixed(2).replace('.', ',')})</option><option value="etiqueta">🏷️ Erro de etiqueta</option></select></label>
           <label style={s.fld}>Operador<input list="avColabsDL" value={avF.operador} onChange={e => setAv('operador', e.target.value)} style={{ ...s.inp, minWidth: 200 }} placeholder="buscar na base…" /></label>
+          <label style={s.fld}>Loja<select value={avF.loja_id} onChange={e => setAv('loja_id', e.target.value)} style={s.inp}><option value="">{loja ? '(loja do filtro)' : '— escolha —'}</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
           <label style={s.fld}>Tipo<select value={avF.tipo} onChange={e => setAv('tipo', e.target.value)} style={s.inp}><option value="falta">Falta (−)</option><option value="sobra">Sobra (+)</option></select></label>
           <label style={s.fld}>Valor (R$)<input type="number" step="0.01" value={avF.valor} onChange={e => setAv('valor', e.target.value)} style={{ ...s.inp, width: 110 }} placeholder="0,00" /></label>
           <label style={s.fld}>Data<input type="date" value={avF.data} onChange={e => setAv('data', e.target.value)} style={s.inp} /></label>
           <label style={s.fld}>Obs.<input value={avF.obs} onChange={e => setAv('obs', e.target.value)} style={{ ...s.inp, minWidth: 140 }} /></label>
           <button onClick={addAvulso} style={s.actGreen}>+ Lançar</button>
           <datalist id="avColabsDL">{nomesAv.map(n => <option key={n} value={n} />)}</datalist>
+          <div style={{ flexBasis: '100%', fontSize: 11.5, color: avF.origem === 'etiqueta' ? '#b45309' : '#64748b', marginTop: 2 }}>{avF.origem === 'etiqueta'
+            ? '🏷️ Erro de etiqueta: cobra a diferença independente do valor (ignora o ±limiar), vai pro Débito por caixa e pro link CPF, e NÃO ganha nem perde ponto.'
+            : `Caixa: segue a regra de ±R$${limiarCx.toFixed(2).replace('.', ',')} — só vira débito/ponto se ficar fora dessa faixa.`}</div>
         </div>}
       </div>
       <div style={s.card}>
@@ -808,16 +816,16 @@ function QuebrasErp({ API, soControle }) {
                 <thead><tr style={{ textAlign: 'left', color: '#94a3b8' }}>{['Data', 'Loja', 'Tipo', 'Valor', 'Apurado', 'Origem', 'Pontos', 'Obs.'].map(h => <th key={h} style={{ padding: '3px 6px' }}>{h}</th>)}</tr></thead>
                 <tbody>{difsOp.map(q => {
                   const ef = q.valorApurado != null ? Number(q.valorApurado) : (Number(q.valor) || 0);
-                  const conta = q.origem !== 'correcao_cartao' && Math.abs(ef) > limiarCx;   // entra no acumulado?
+                  const conta = q.origem !== 'correcao_cartao' && (q.etiqueta || Math.abs(ef) > limiarCx);   // entra no acumulado? (etiqueta sempre)
                   const pd = (!q.avulso && q.origem !== 'correcao_cartao') ? pontosLiq[(q.operador || '').trim() + '|' + q.data] : null;
                   return (
                   <tr key={q.id} style={{ opacity: conta ? 1 : 0.5 }}>
                     <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{dBR(q.data)}</td>
                     <td style={{ padding: '3px 6px', color: '#666' }}>{q.loja}</td>
-                    <td style={{ padding: '3px 6px', color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta' : '▲ sobra'}{q.origem === 'correcao_cartao' ? ' 💳' : q.origem === 'sangria' ? ' 💸' : q.origem === 'avulso' ? ' ✍️' : ''}</td>
+                    <td style={{ padding: '3px 6px', color: q.tipo === 'falta' ? '#C0392B' : '#1E874B' }}>{q.tipo === 'falta' ? '▼ falta' : '▲ sobra'}{q.origem === 'correcao_cartao' ? ' 💳' : q.origem === 'sangria' ? ' 💸' : q.origem === 'etiqueta' ? ' 🏷️' : q.origem === 'avulso' ? ' ✍️' : ''}</td>
                     <td style={{ padding: '3px 6px', fontWeight: 600 }}>{brl(Math.abs(q.valor))}</td>
                     <td style={{ padding: '3px 6px', color: q.valorApurado != null ? (q.valorApurado === 0 ? '#15803d' : '#334') : '#cbd5e1' }} title={q.justificativaErp || ''}>{q.valorApurado != null ? brl(q.valorApurado) + (q.valorApurado === 0 ? ' · ok' : '') + (q.justificativaErp ? ' ⓘ' : '') : '—'}</td>
-                    <td style={{ padding: '3px 6px', color: '#7c3aed' }}>{q.origem === 'correcao_cartao' ? '💳 cartão' : q.origem === 'sangria' ? '💸 sangria' : q.origem === 'avulso' ? '✍️ avulso' : 'fechamento'}</td>
+                    <td style={{ padding: '3px 6px', color: '#7c3aed' }}>{q.origem === 'correcao_cartao' ? '💳 cartão' : q.origem === 'sangria' ? '💸 sangria' : q.origem === 'etiqueta' ? '🏷️ etiqueta' : q.origem === 'avulso' ? '✍️ avulso' : 'fechamento'}</td>
                     <td style={{ padding: '3px 6px', whiteSpace: 'nowrap' }}>{pd != null && <span style={{ fontWeight: 800, color: pd < 0 ? '#C0392B' : pd > 0 ? '#1E874B' : '#64748b' }} title="pontos do operador neste dia (líquido)">{pd > 0 ? '+' : ''}{pd}pt</span>}{!q.avulso && q.operador && q.operador !== '—' && <button onClick={(e) => { e.stopPropagation(); abrirPontos(q); }} style={{ marginLeft: 6, border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, padding: '1px 6px', fontSize: 10, cursor: 'pointer', fontWeight: 700, color: '#7A4FB0' }} title="pontos do dia + lançar/ajustar/excluir manual">⭐</button>}{q.avulso && <button onClick={(e) => { e.stopPropagation(); removerAv(q); }} style={{ marginLeft: 6, border: 'none', background: 'none', color: '#b91c1c', cursor: 'pointer', fontSize: 11 }} title="remover diferença avulsa">🗑</button>}</td>
                     <td style={{ padding: '3px 6px', color: '#999', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={q.observacao || q.justificativaErp || ''}>{q.observacao || q.justificativaErp || ''}</td>
                   </tr>); })}</tbody>

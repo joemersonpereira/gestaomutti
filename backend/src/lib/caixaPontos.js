@@ -145,6 +145,7 @@ async function rankingPontos(emp, { ano, tri, lojaId, ini: iniArg, fim: fimArg }
     for (const d of (q.quebras || [])) {
       const perdoadoSemPontos = d.cobranca && d.cobranca.status === 'perdoado' && String(d.cobranca.observacao || '').startsWith('[sem pontos]');
       if (perdoadoSemPontos) continue;
+      if (d.etiqueta || d.origem === 'etiqueta') continue; // ERRO DE ETIQUETA: cobra a diferença, mas NÃO ganha/perde ponto (Joe 2026-12-03)
       const abs = Math.abs(d.valorApurado != null ? Number(d.valorApurado) : (Number(d.valor) || 0));
       // CORREÇÃO DE CARTÃO: perde SÓ 1 ponto (o critério correcao_cartao), NUNCA +2 de acerto e NUNCA a
       // faixa por valor — Joe 2026-12-03 (CORREÇÕES NOVAS): "só perde 1 ponto, tinha caixa perdendo 2".

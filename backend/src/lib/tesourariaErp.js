@@ -161,13 +161,16 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
       .all(...(lojaId ? [empresaId, ini, fim, lojaId] : [empresaId, ini, fim]));
     const nomeLojas = {}; try { db.prepare('SELECT id, nome FROM lojas WHERE empresa_id=?').all(empresaId).forEach(l => { nomeLojas[l.id] = l.nome; }); } catch (e) { /* */ }
     for (const a of av) {
+      const ehEtiqueta = !!a.etiqueta;
       const tipo = a.tipo === 'sobra' ? 'sobra' : 'falta';
       const vSigned = tipo === 'falta' ? -Math.abs(Number(a.valor) || 0) : Math.abs(Number(a.valor) || 0);
-      const relevante = Math.abs(vSigned) > cfg.limiar;
+      // ERRO DE ETIQUETA cobra SEMPRE (ignora ±limiar); CAIXA só é relevante acima do limiar.
+      const relevante = ehEtiqueta || Math.abs(vSigned) > cfg.limiar;
       if (tipo === 'falta') { resumo.faltas++; resumo.valorFalta += vSigned; } else { resumo.sobras++; resumo.valorSobra += vSigned; }
       if (relevante) { resumo.relevantes++; if (tipo === 'sobra') resumo.sobrasRelevantes++; }
       quebras.unshift({
-        id: 'av:' + a.id, data: (a.data || '').slice(0, 10), valor: vSigned, tipo, acobrar: false, relevante, origem: 'avulso',
+        id: 'av:' + a.id, data: (a.data || '').slice(0, 10), valor: vSigned, tipo, acobrar: false, relevante,
+        origem: ehEtiqueta ? 'etiqueta' : 'avulso', etiqueta: ehEtiqueta,
         operador: (a.operador || '—').trim(), login: a.operador_login || null, operadorId: null,
         lojaId: a.loja_id || null, loja: nomeLojas[a.loja_id] || a.loja_id || '—',
         observacao: a.obs || '', erpStatus: null, cobranca: { status: 'avulso' }, avulso: true,
@@ -178,12 +181,13 @@ async function quebras(empresaId, { ini, fim, lojaId } = {}) {
   return { ok: true, quebras, resumo, limiar: cfg.limiar };
 }
 // Diferença avulsa (falta/sobra) lançada pela gestão.
-function addDiferencaAvulsa(empresaId, { loja_id, data, operador, operador_login, valor, tipo, obs, usuario } = {}) {
+function addDiferencaAvulsa(empresaId, { loja_id, data, operador, operador_login, valor, tipo, obs, usuario, etiqueta } = {}) {
   if (!operador) throw new Error('Informe o operador.');
   if (valor == null || isNaN(Number(valor)) || Number(valor) === 0) throw new Error('Informe o valor da diferença.');
   const id = require('crypto').randomUUID();
-  db.prepare(`INSERT INTO tesouraria_diferenca_avulsa (id, empresa_id, loja_id, data, operador, operador_login, valor, tipo, obs, por) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, empresaId, loja_id || null, (data || new Date().toISOString().slice(0, 10)).slice(0, 10), String(operador).trim(), operador_login || null, Math.abs(Number(valor)), tipo === 'sobra' ? 'sobra' : 'falta', obs || null, (usuario && (usuario.nome || usuario.id)) || null);
+  const ehEtiqueta = etiqueta === true || etiqueta === 1 || etiqueta === '1' || etiqueta === 'etiqueta' ? 1 : 0;
+  db.prepare(`INSERT INTO tesouraria_diferenca_avulsa (id, empresa_id, loja_id, data, operador, operador_login, valor, tipo, obs, por, etiqueta) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(id, empresaId, loja_id || null, (data || new Date().toISOString().slice(0, 10)).slice(0, 10), String(operador).trim(), operador_login || null, Math.abs(Number(valor)), tipo === 'sobra' ? 'sobra' : 'falta', obs || null, (usuario && (usuario.nome || usuario.id)) || null, ehEtiqueta);
   return { ok: true, id };
 }
 function removerDiferencaAvulsa(empresaId, id) {
