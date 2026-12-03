@@ -9,6 +9,24 @@ const BASE_FROM = `
   JOIN contacorrente cc ON cc.id = m.contacorrenteid AND cc.status='A' AND cc.nome ILIKE 'Or_amento%'
   JOIN tipomovimentacaocontacorrente tm ON tm.id = m.tipomovimentacaocontacorrenteid`;
 
+// Plano de contas do gasto: 1º pelo lançamento financeiro direto (saída/lançamento manual); se o gasto
+// foi BAIXADO pelo Contas a Pagar (movimento "Pagamento de Conta"), o lançamento não tem plano — ele
+// mora na DUPLICATA (contapagar.planocontasid). Puxa via a ponte retiradapgtocontapagar →
+// itempgtocontapagar → contapagar. (Joe 2026-12-03: o orçamento tem que trazer o plano do ERP.)
+// A retirada pode ligar ao ITEM pago (itempgtocontapagarid) OU só ao LOTE de pagamento (pgtocontapagarid,
+// quando o lançamento quita várias contas de uma vez) — cobre os dois. Se a duplicata estiver SEM plano
+// (o comprador às vezes esquece de escolher), p2.nome fica null → a tela mostra "— sem plano —".
+const PLANO_LATERAL = `
+  LEFT JOIN LATERAL (SELECT p.nome FROM lancamentofinanceiro lf JOIN planocontas p ON p.id=lf.planocontasid WHERE lf.movimentacaocontacorrenteid=m.id LIMIT 1) pl ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT p2.nome FROM retiradapgtocontapagar rpc
+    JOIN itempgtocontapagar ipc ON (ipc.id = rpc.itempgtocontapagarid OR (rpc.itempgtocontapagarid IS NULL AND ipc.pgtocontapagarid = rpc.pgtocontapagarid))
+    JOIN contapagar cp ON cp.id = ipc.contapagarid
+    JOIN planocontas p2 ON p2.id = cp.planocontasid
+    WHERE rpc.movimentacaocontacorrenteid = m.id
+    ORDER BY ipc.valorpagamento DESC NULLS LAST LIMIT 1) cpp ON TRUE`;
+const PLANO_EXPR = `COALESCE(pl.nome, cpp.nome)`;
+
 function periodo(params, de, ate, alias = 'm.datahora') {
   let w = '';
   if (de) { params.push(de); w += ` AND ${alias} >= $${params.length}::date`; }
@@ -44,10 +62,10 @@ async function orcamentoMovimento(unis, { de, ate, contas } = {}) {
   return erpQuery(`
     SELECT m.id::text AS mov_id, to_char(m.datahora,'YYYY-MM-DD') AS data, cc.nome AS conta, cc.unidadenegocioid AS loja_erp,
       tm.descricao AS tipo, tm.credito, m.valor, m.descricao, m.numerodocumento,
-      COALESCE(pu.nome, u.login) AS usuario, pl.nome AS plano_contas
+      COALESCE(pu.nome, u.login) AS usuario, ${PLANO_EXPR} AS plano_contas
     ${BASE_FROM}
     LEFT JOIN usuario u ON u.id = m.usuarioid LEFT JOIN pessoa pu ON pu.id = u.pessoaid
-    LEFT JOIN LATERAL (SELECT p.nome FROM lancamentofinanceiro lf JOIN planocontas p ON p.id=lf.planocontasid WHERE lf.movimentacaocontacorrenteid=m.id LIMIT 1) pl ON TRUE
+    ${PLANO_LATERAL}
     WHERE ${w}
     ORDER BY m.datahora DESC LIMIT 2000`, params);
 }
@@ -61,10 +79,10 @@ async function orcamentoDespesasDia(unis, { data } = {}) {
     SELECT m.id::text AS mov_id, to_char(m.datahora,'YYYY-MM-DD') AS data,
       to_char(m.datahora,'HH24:MI') AS hora, cc.unidadenegocioid AS loja_erp, cc.nome AS conta,
       ABS(m.valor) AS valor, m.descricao, m.numerodocumento,
-      COALESCE(pu.nome, u.login) AS usuario, pl.nome AS plano_contas
+      COALESCE(pu.nome, u.login) AS usuario, ${PLANO_EXPR} AS plano_contas
     ${BASE_FROM}
     LEFT JOIN usuario u ON u.id = m.usuarioid LEFT JOIN pessoa pu ON pu.id = u.pessoaid
-    LEFT JOIN LATERAL (SELECT p.nome FROM lancamentofinanceiro lf JOIN planocontas p ON p.id=lf.planocontasid WHERE lf.movimentacaocontacorrenteid=m.id LIMIT 1) pl ON TRUE
+    ${PLANO_LATERAL}
     WHERE cc.unidadenegocioid = ANY($1::bigint[]) AND NOT tm.credito
       AND m.datahora >= $2::date AND m.datahora < ($2::date + interval '1 day')
     ORDER BY m.datahora`, params);
@@ -74,12 +92,12 @@ async function orcamentoDespesasDia(unis, { data } = {}) {
 async function orcamentoPorPlano(unis, { de, ate } = {}) {
   const params = [unis]; let w = `cc.unidadenegocioid = ANY($1::bigint[])` + periodo(params, de, ate);
   return erpQuery(`
-    SELECT COALESCE(pl.nome,'— sem plano —') AS plano,
+    SELECT COALESCE(${PLANO_EXPR},'— sem plano —') AS plano,
       ABS(SUM(m.valor)) AS total, COUNT(*) AS n
     ${BASE_FROM}
-    LEFT JOIN LATERAL (SELECT p.nome FROM lancamentofinanceiro lf JOIN planocontas p ON p.id=lf.planocontasid WHERE lf.movimentacaocontacorrenteid=m.id LIMIT 1) pl ON TRUE
+    ${PLANO_LATERAL}
     WHERE ${w} AND NOT tm.credito
-    GROUP BY pl.nome ORDER BY total DESC LIMIT 40`, params);
+    GROUP BY COALESCE(${PLANO_EXPR},'— sem plano —') ORDER BY total DESC LIMIT 40`, params);
 }
 
 module.exports = { orcamentoResumo, orcamentoMovimento, orcamentoPorPlano, orcamentoDespesasDia };
