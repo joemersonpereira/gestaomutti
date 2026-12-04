@@ -102,13 +102,41 @@ async function gerarPlanilha(empresaId, { produtoIds = [], filialRef = 'entrerio
 async function precosPorEan(empresaId, eans, uni) {
   if (!habilitado() || !eans || !eans.length) return {};
   const lista = [...new Set(eans.map(e => String(e).trim()).filter(Boolean))];
+  const u = Number(uni || UNI_VENDA);
+  // "Nosso preço" = o ÚLTIMO preço de venda REAL praticado (o que o cliente pagou na venda mais recente),
+  // não o preço cheio (precovenda). Antes vinha só o cheio e inflava o "mais caro" (ex.: Renalapril saía
+  // 85,75 em vez de ~26). Preferimos a última venda na loja DAQUELA cidade; se não houver, a última da rede.
+  // Tiramos os PBM EXTERNOS (Vidalink/Funcional/etc. — nome do pbm que NÃO começa com "PEC"): o preço deles
+  // é ressarcido e não reflete o balcão. Mantemos balcão + PEC (desconto da casa). O "cheio" vai só como ref.
   const rows = await erpQuery(`
-    SELECT DISTINCT ON (e.codigobarras) e.codigobarras ean, pr.descricao,
-      COALESCE((SELECT pv.precovenda FROM precoembalagemunidadenegocio pv WHERE pv.embalagemid=e.id AND pv.unidadenegocioid=$2), e.precovenda, e.precoreferencial, 0) preco
-    FROM embalagem e JOIN produto pr ON pr.id=e.produtoid
-    WHERE e.codigobarras = ANY($1::text[])
-    ORDER BY e.codigobarras, e.precovenda DESC NULLS LAST`, [lista, uni || UNI_VENDA]);
-  const m = {}; rows.forEach(r => { m[String(r.ean)] = { preco: Math.round((Number(r.preco) || 0) * 100) / 100, descricao: (r.descricao || '').trim() }; });
+    WITH cheio AS (
+      SELECT DISTINCT ON (e.codigobarras) e.codigobarras ean, pr.descricao,
+        COALESCE((SELECT pv.precovenda FROM precoembalagemunidadenegocio pv WHERE pv.embalagemid=e.id AND pv.unidadenegocioid=$2), e.precovenda, e.precoreferencial, 0) cheio
+      FROM embalagem e JOIN produto pr ON pr.id=e.produtoid
+      WHERE e.codigobarras = ANY($1::text[])
+      ORDER BY e.codigobarras, e.precovenda DESC NULLS LAST
+    ),
+    v AS (
+      SELECT e.codigobarras ean, iv.datahora, (iv.unidadenegocioid = $2) na_loja,
+        iv.valortotal / NULLIF(iv.quantidade, 0) net
+      FROM itemvenda iv JOIN embalagem e ON e.id = iv.embalagemid
+      WHERE e.codigobarras = ANY($1::text[]) AND iv.status = 'F' AND iv.quantidade > 0
+        AND iv.datahora >= now() - interval '6 months'
+        AND NOT ( (iv.pbmid IS NOT NULL         AND iv.pbmid         IN (SELECT id FROM pbm WHERE upper(coalesce(nome,'')) NOT LIKE 'PEC%'))
+               OR (iv.pbmsecundariaid IS NOT NULL AND iv.pbmsecundariaid IN (SELECT id FROM pbm WHERE upper(coalesce(nome,'')) NOT LIKE 'PEC%')) )
+    ),
+    loja AS (SELECT DISTINCT ON (ean) ean, net FROM v WHERE na_loja ORDER BY ean, datahora DESC),
+    rede AS (SELECT DISTINCT ON (ean) ean, net FROM v ORDER BY ean, datahora DESC)
+    SELECT c.ean, c.descricao, round(c.cheio::numeric, 2) cheio, round(COALESCE(l.net, r.net)::numeric, 2) net
+    FROM cheio c LEFT JOIN loja l ON l.ean = c.ean LEFT JOIN rede r ON r.ean = c.ean`, [lista, u]);
+  const m = {};
+  rows.forEach(r => {
+    const cheio = Math.round((Number(r.cheio) || 0) * 100) / 100;
+    const net = r.net != null ? Math.round(Number(r.net) * 100) / 100 : null;
+    const real = (net != null && net > 0) ? net : cheio;                                 // última venda; sem venda recente → cheio
+    const descPct = (cheio > 0 && real < cheio) ? Math.round((1 - real / cheio) * 100) : null;
+    m[String(r.ean)] = { preco: real, precoCheio: cheio, descPct, descricao: (r.descricao || '').trim() };
+  });
   return m;
 }
 
@@ -147,7 +175,8 @@ async function cruzar(empresaId, { base64 = '', filialRef = 'entrerios' } = {}) 
     if (menor != null && nossoPreco != null) status = nossoPreco > menor ? 'mais_caro' : nossoPreco < menor ? 'mais_barato' : 'igual';
     const gap = (menor != null && nossoPreco != null) ? Math.round((nossoPreco - menor) * 100) / 100 : null;
     return { ean, codigo: idxCod >= 0 ? r[idxCod] : null, descricao: (idxDesc >= 0 ? String(r[idxDesc] || '') : (a ? a.descricao : '')).trim(),
-      nossoPreco, precos, menorConc: menor, menorConcNome: menorNome, gap, gapPct: (menor && nossoPreco) ? Math.round((nossoPreco - menor) / menor * 1000) / 10 : null, status };
+      nossoPreco, nossoCheio: a ? a.precoCheio : null, descPct: a ? a.descPct : null,
+      precos, menorConc: menor, menorConcNome: menorNome, gap, gapPct: (menor && nossoPreco) ? Math.round((nossoPreco - menor) / menor * 1000) / 10 : null, status };
   }).filter(i => i.ean || i.descricao);
   const resumo = { total: itens.length, maisCaro: itens.filter(i => i.status === 'mais_caro').length,
     maisBarato: itens.filter(i => i.status === 'mais_barato').length, igual: itens.filter(i => i.status === 'igual').length,
@@ -220,7 +249,8 @@ async function cruzarPricemet(empresaId, pm) {
     const gap = nossoPreco != null ? Math.round((nossoPreco - a.menorConc) * 100) / 100 : null;
     const gapPct = (nossoPreco != null && a.menorConc) ? Math.round((nossoPreco - a.menorConc) / a.menorConc * 1000) / 10 : null;
     return { ean: a.ean, codigo: a.codigo, cidade: a.cidade, descricao: (a.descricao || (al ? al.descricao : '')).trim(),
-      nossoPreco, precoPesquisa: a.precoPesquisa, menorConc: a.menorConc, menorConcNome: a.menorConcNome,
+      nossoPreco, nossoCheio: al ? al.precoCheio : null, descPct: al ? al.descPct : null,
+      precoPesquisa: a.precoPesquisa, menorConc: a.menorConc, menorConcNome: a.menorConcNome,
       gap, gapPct, status, sugerido: status === 'mais_caro' ? psico(a.menorConc) : null };
   });
   // ordena: os que precisam ajustar primeiro (mais caro), pelo maior gap %.

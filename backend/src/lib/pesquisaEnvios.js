@@ -9,17 +9,18 @@ const { randomUUID } = require('crypto');
 // por (envio, ean, cidade) — reimportar o mesmo retorno atualiza os valores sem duplicar.
 function salvarCorrecoes(empresaId, envioId, cruz) {
   const itens = ((cruz && cruz.itens) || []).filter(i => i.status === 'mais_caro' && (i.ean || i.descricao));
-  const up = db.prepare(`INSERT INTO pesquisa_correcao (id,empresa_id,envio_id,ean,produto,cidade,nosso_preco,menor_conc,concorrente,sugerido,gap)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)
+  const up = db.prepare(`INSERT INTO pesquisa_correcao (id,empresa_id,envio_id,ean,produto,cidade,nosso_preco,nosso_cheio,desc_pct,menor_conc,concorrente,sugerido,gap)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(empresa_id,envio_id,ean,cidade) DO UPDATE SET produto=excluded.produto, nosso_preco=excluded.nosso_preco,
+      nosso_cheio=excluded.nosso_cheio, desc_pct=excluded.desc_pct,
       menor_conc=excluded.menor_conc, concorrente=excluded.concorrente, sugerido=excluded.sugerido, gap=excluded.gap`);
-  const tx = db.transaction(() => { for (const i of itens) up.run(randomUUID(), empresaId, envioId, String(i.ean || ''), i.descricao || '', i.cidade || '', i.nossoPreco, i.menorConc, i.menorConcNome || '', i.sugerido, i.gap); });
+  const tx = db.transaction(() => { for (const i of itens) up.run(randomUUID(), empresaId, envioId, String(i.ean || ''), i.descricao || '', i.cidade || '', i.nossoPreco, i.nossoCheio != null ? i.nossoCheio : null, i.descPct != null ? i.descPct : null, i.menorConc, i.menorConcNome || '', i.sugerido, i.gap); });
   tx();
   return itens.length;
 }
 // Lista as correções de um envio + o progresso (quanto já foi corrigido).
 function correcoes(empresaId, envioId) {
-  const rows = db.prepare(`SELECT id, ean, produto, cidade, nosso_preco, menor_conc, concorrente, sugerido, gap, status, confirmado_erp, corrigido_por, corrigido_em
+  const rows = db.prepare(`SELECT id, ean, produto, cidade, nosso_preco, nosso_cheio, desc_pct, menor_conc, concorrente, sugerido, gap, status, confirmado_erp, corrigido_por, corrigido_em
     FROM pesquisa_correcao WHERE empresa_id=? AND envio_id=? ORDER BY (status='pendente') DESC, gap DESC`).all(empresaId, Number(envioId));
   const total = rows.length, corrigidos = rows.filter(r => r.status === 'corrigido').length;
   return { itens: rows, resumo: { total, corrigidos, pendentes: total - corrigidos, confirmados: rows.filter(r => r.confirmado_erp).length, pct: total ? Math.round(corrigidos / total * 100) : 0 } };

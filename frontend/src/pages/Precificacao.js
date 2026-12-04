@@ -472,7 +472,7 @@ function AlertaPricemet({ d, escopoEans }) {
             <tr key={k} style={{ background: i.status === 'mais_caro' ? '#fff7f7' : '#fff' }}>
               <td style={{ ...UI.td, fontWeight: 600 }}>{i.descricao}<div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 400 }}>EAN {i.ean}</div></td>
               <td style={UI.td}>{i.cidade}</td>
-              <td style={{ ...tdR, fontWeight: 700 }}>{i.nossoPreco != null ? brl(i.nossoPreco) : '—'}</td>
+              <td style={{ ...tdR, fontWeight: 700 }}>{i.nossoPreco != null ? brl(i.nossoPreco) : '—'}{i.nossoCheio != null && i.descPct ? <div style={{ fontSize: 9.5, color: CORES.suave, fontWeight: 400 }}>cheio {brl(i.nossoCheio)} · −{Math.round(i.descPct)}%</div> : null}</td>
               <td style={{ ...tdR, color: CORES.suave }}>{i.precoPesquisa != null ? brl(i.precoPesquisa) : '—'}</td>
               <td style={{ ...tdR, fontWeight: 700, color: CORES.ok }}>{i.menorConc != null ? brl(i.menorConc) : '—'}</td>
               <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{i.menorConcNome || '—'}</td>
@@ -482,7 +482,7 @@ function AlertaPricemet({ d, escopoEans }) {
             </tr>); })}
         </tbody></table>
     </div>
-    <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Cada cidade compara contra a <b>nossa loja daquela cidade</b>. <b>Nosso preço</b> = Alpha ao vivo; <b>Pesquisa</b> = o preço anotado pelo pesquisador. <b>Precisa ajustar</b> = estamos acima do menor concorrente; <b>Sugerido</b> já com terminação ,90/,99. Use <b>⬇️ Exportar</b> pra levar o alerta pra equipe.</p>
+    <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Cada cidade compara contra a <b>nossa loja daquela cidade</b>. <b>Nosso preço</b> = <b>último preço de venda</b> real praticado (balcão+PEC, PBM externo fora; o "cheio" aparece embaixo) — não o preço cheio. <b>Pesquisa</b> = o preço anotado pelo pesquisador. <b>Precisa ajustar</b> = estamos acima do menor concorrente; <b>Sugerido</b> já com terminação ,90/,99. Use <b>⬇️ Exportar</b> pra levar o alerta pra equipe.</p>
   </>);
 }
 
