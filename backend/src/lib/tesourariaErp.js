@@ -688,5 +688,17 @@ function setConferencia(empresaId, { loja_id, finalizado_ate, observacao, usuari
     .run(loja_id, empresaId, fa, observacao || null, (usuario && (usuario.nome || usuario.id)) || null);
   return { ok: true };
 }
+// Avança a conferência da loja para `data` (só pra frente — nunca regride; preserva a observação).
+// Usado quando a gestão valida a conferência de um depósito do dia X: a "Conferência dos caixas"
+// (conferência da MOVIMENTAÇÃO) passa a mostrar que está conferido até X. Joe 2026-12-03.
+function avancarConferencia(empresaId, loja_id, data, usuario) {
+  if (!loja_id || !/^\d{4}-\d{2}-\d{2}$/.test(String(data || ''))) return false;
+  const cur = db.prepare('SELECT finalizado_ate, observacao FROM caixa_conferencia WHERE empresa_id=? AND loja_id=?').get(empresaId, loja_id);
+  if (cur && cur.finalizado_ate && String(cur.finalizado_ate) >= String(data)) return false; // já conferido até essa data ou depois
+  const por = (usuario && (usuario.nome || usuario.id)) || null;
+  if (cur) db.prepare(`UPDATE caixa_conferencia SET finalizado_ate=?, por=?, atualizado_em=datetime('now') WHERE empresa_id=? AND loja_id=?`).run(data, por, empresaId, loja_id);
+  else db.prepare(`INSERT INTO caixa_conferencia (loja_id, empresa_id, finalizado_ate, observacao, por, atualizado_em) VALUES (?,?,?,?,?, datetime('now'))`).run(loja_id, empresaId, data, null, por);
+  return true;
+}
 
-module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco, addPagamentoCaixa, pagamentosCaixa, removerPagamentoCaixa };
+module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, avancarConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco, addPagamentoCaixa, pagamentosCaixa, removerPagamentoCaixa };

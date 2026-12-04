@@ -11,7 +11,8 @@ const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFract
 export default function MinhaAreaLateral({ area = 'online', titulo = 'Minha área', extras = null }) {
   const { API, usuario } = useAuth();
   const chave = 'minhaarea_' + area;
-  const [aberto, setAberto] = useState(() => { try { return localStorage.getItem(chave) !== '0'; } catch (e) { return true; } });
+  // Padrão: SEMPRE recolhido ao acessar (Joe 2026-12-03) — abre só quando o usuário clicar no botão.
+  const [aberto, setAberto] = useState(false);
   const [overlay, setOverlay] = useState(false);
   const [d, setD] = useState(null);
   const [wide, setWide] = useState(typeof window !== 'undefined' ? window.innerWidth >= 1120 : true);

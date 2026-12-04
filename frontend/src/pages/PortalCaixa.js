@@ -166,6 +166,7 @@ function CaixaView({ resumo: resumo0, token, Topo }) {
 function GerenteView({ token, sessao, Topo, trata, card }) {
   const hoje = new Date().toISOString().slice(0, 10);
   const [data, setData] = useState(hoje); const [dia, setDia] = useState(null); const [ind, setInd] = useState(null); const [orc, setOrc] = useState(null);
+  const [orcMes, setOrcMes] = useState(hoje.slice(0, 7)); const [orcAberto, setOrcAberto] = useState(true); // filtro de mês e recolher do orçamento
   const [lojaSel, setLojaSel] = useState(sessao?.loja_id || ''); // loja atual escolhida
   const [tipo, setTipo] = useState('deposito'); const [desc, setDesc] = useState(''); const [valor, setValor] = useState(''); const [arq, setArq] = useState(null);
   const [msg, setMsg] = useState(''); const [busy, setBusy] = useState(false);
@@ -181,8 +182,26 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
   const lojaQS = lojaSel ? '&loja=' + encodeURIComponent(lojaSel) : '';
   // na recarga a loja pode vir vazia; assim que o /caixas responde, fixa a loja atual no seletor.
   useEffect(() => { if (!lojaSel && dia?.loja_id) setLojaSel(dia.loja_id); /* eslint-disable-next-line */ }, [dia]);
-  const carregar = useCallback(() => { api('/caixas?data=' + data + lojaQS, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data + lojaQS, { token }).then(setInd).catch(() => setInd(null)); api('/orcamento?data=' + data + lojaQS, { token }).then(setOrc).catch(() => setOrc(null)); /* eslint-disable-next-line */ }, [token, data, lojaQS]);
-  const comprovarOrc = (mov, file) => { if (!file) return; if (file.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => api('/orcamento/comprovar', { method: 'POST', token, body: { ref_orcamento: mov.mov_id, data, loja: lojaSel, descricao: mov.descricao, valor: mov.valor, plano_contas: mov.plano_contas, nome: file.name, tipo_mime: file.type, dados: String(fr.result) } }).then(() => { setMsg('✅ Comprovação anexada.'); carregar(); }).catch(e => setMsg('⚠️ ' + e.message)); fr.readAsDataURL(file); };
+  const carregar = useCallback(() => { api('/caixas?data=' + data + lojaQS, { token }).then(setDia).catch(trata); api('/indicadores?data=' + data + lojaQS, { token }).then(setInd).catch(() => setInd(null)); /* eslint-disable-next-line */ }, [token, data, lojaQS]);
+  // Orçamento tem filtro de mês PRÓPRIO (desacoplado do "Dia"): usa o dia 15 do mês escolhido.
+  const carregarOrc = useCallback(() => { api('/orcamento?data=' + orcMes + '-15' + lojaQS, { token }).then(setOrc).catch(() => setOrc(null)); /* eslint-disable-next-line */ }, [token, orcMes, lojaQS]);
+  useEffect(() => { carregarOrc(); }, [carregarOrc]);
+  // Comprova 1+ anexos de uma vez (envia um por um, em sequência).
+  const comprovarOrc = (mov, files) => {
+    const list = files ? Array.from(files) : [];
+    if (!list.length) return;
+    const enviar = (i) => {
+      if (i >= list.length) { setMsg('✅ Comprovação anexada.'); carregarOrc(); return; }
+      const file = list[i];
+      if (file.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB: ' + file.name); return enviar(i + 1); }
+      const fr = new FileReader();
+      fr.onload = () => api('/orcamento/comprovar', { method: 'POST', token, body: { ref_orcamento: mov.mov_id, data, loja: lojaSel, descricao: mov.descricao, valor: mov.valor, plano_contas: mov.plano_contas, nome: file.name, tipo_mime: file.type, dados: String(fr.result) } }).then(() => enviar(i + 1)).catch(e => setMsg('⚠️ ' + e.message));
+      fr.readAsDataURL(file);
+    };
+    enviar(0);
+  };
+  const verOrcAnexo = (a) => { window.open('/api/portal/anexo/' + a.id + '/arquivo?portal=' + encodeURIComponent(token), '_blank'); };
+  const removerOrcAnexo = (a) => { if (!window.confirm('Remover este anexo?')) return; api('/anexo/' + a.id, { method: 'DELETE', token }).then(() => { setMsg('Anexo removido.'); carregarOrc(); }).catch(e => setMsg('⚠️ ' + e.message)); };
   useEffect(() => { carregar(); /* eslint-disable-next-line */ }, [data, lojaSel]);
   const pegarArq = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 8 * 1024 * 1024) { setMsg('Arquivo até 8 MB.'); return; } const fr = new FileReader(); fr.onload = () => setArq({ nome: f.name, mime: f.type, dados: String(fr.result) }); fr.readAsDataURL(f); };
   const anexar = async () => {
@@ -192,6 +211,9 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     catch (e) { setMsg('⚠️ ' + e.message); } finally { setBusy(false); }
   };
   const excluir = async id => { if (!window.confirm('Excluir este anexo?')) return; try { await api('/anexo/' + id, { method: 'DELETE', token }); carregar(); } catch (e) { trata(e); } };
+  // Corrigir a DATA de um anexo (lançou no dia errado).
+  const [editData, setEditData] = useState(null); // { id, valor }
+  const salvarDataAnexo = (id, nova) => { if (!nova) return; api('/anexo/' + id + '/data', { method: 'PUT', token, body: { data: nova } }).then(() => { setEditData(null); setMsg('✅ Data ajustada.'); carregar(); }).catch(e => setMsg('⚠️ ' + e.message)); };
   const R = dia?.resumo; const anexos = dia?.anexos || [];
   const bdark = { background: MARCA, color: '#fff', border: 'none', borderRadius: 9, padding: '10px 13px', fontSize: 14, fontWeight: 700, cursor: 'pointer' };
   const TIPO = { deposito: '🏦 Depósito', despesa: '🧾 Despesa', recarga: '📲 Recarga' };
@@ -257,19 +279,50 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
     </div></div>}
 
     {orc && orc.erp && <div style={{ ...card }}><div style={{ padding: 16 }}>
-      <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>💰 Orçamento da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>· mês atual</span></div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div style={{ fontSize: 13.5, fontWeight: 700 }}>💰 Orçamento da loja</div>
+        <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5 }}>Mês
+          <input type="month" value={orcMes} min={(sessao?.dataMinima || '').slice(0, 7) || undefined} max={hoje.slice(0, 7)} onChange={e => e.target.value && setOrcMes(e.target.value)} style={{ ...inp, width: 'auto', padding: '6px 8px', fontSize: 13 }} /></label>
+      </div>
       {orc.resumo ? <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(110px,1fr))', gap: 8 }}>
         <div style={{ background: orc.resumo.saldo < 0 ? '#fef2f2' : '#ecfdf5', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Verba (saldo no ERP)</div><div style={{ fontSize: 16, fontWeight: 800, color: orc.resumo.saldo < 0 ? '#c0392b' : '#15803d' }}>{brl(orc.resumo.saldo)}</div></div>
         <div style={{ background: '#fff7ed', borderRadius: 8, padding: 10 }}><div style={{ fontSize: 11, color: '#64748b' }}>Gasto do mês</div><div style={{ fontSize: 16, fontWeight: 800, color: '#b45309' }}>{brl(orc.resumo.gasto)}</div></div>
       </div> : <div style={{ fontSize: 12, color: '#94a3b8' }}>Esta loja não tem conta de orçamento no Alpha 7.</div>}
-      {orc.despesas && orc.despesas.length > 0 && <div style={{ marginTop: 12 }}>
-        <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Despesas lançadas no Alpha 7 em {dataBr(data)} — comprove cada uma</div>
-        <div style={{ display: 'grid', gap: 6 }}>{orc.despesas.map(d => (
-          <div key={d.mov_id} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
-            <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{brl(d.valor)} · {d.descricao || d.plano_contas || 'Despesa do orçamento'}</div><div style={{ fontSize: 10.5, color: '#94a3b8' }}>{d.hora}{d.usuario ? ' · ' + d.usuario : ''}</div></div>
-            {d.comprovado ? <span style={{ fontSize: 11, color: '#15803d', fontWeight: 700 }}>✅ comprovado</span>
-              : <label style={{ ...bdark, padding: '6px 10px', fontSize: 12 }}>📷 comprovar<input type="file" accept="image/*,application/pdf" capture="environment" onChange={e => comprovarOrc(d, e.target.files && e.target.files[0])} style={{ display: 'none' }} /></label>}
-          </div>))}</div>
+      {orc.resumo && (!orc.lancamentos || orc.lancamentos.length === 0) && <div style={{ marginTop: 12, fontSize: 12.5, color: '#94a3b8', background: '#f8fafc', borderRadius: 8, padding: '10px 12px' }}>Nenhum lançamento neste mês.</div>}
+      {orc.lancamentos && orc.lancamentos.length > 0 && <div style={{ marginTop: 12 }}>
+        <button onClick={() => setOrcAberto(v => !v)} style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', textAlign: 'left', border: 'none', background: 'none', cursor: 'pointer', padding: 0, marginBottom: 6, fontSize: 12.5, fontWeight: 700, color: '#334' }}>
+          <span style={{ fontSize: 11, color: '#64748b' }}>{orcAberto ? '▾' : '▸'}</span>
+          Lançamentos no ERP {orcAberto ? '— comprove cada gasto com uma ou mais fotos' : <span style={{ color: '#94a3b8', fontWeight: 600 }}>({orc.lancamentos.length}) · toque para abrir</span>}
+        </button>
+        {orcAberto && <>
+        {orc.fallback && <div style={{ fontSize: 11.5, color: '#92570c', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>Sem lançamento no mês até {dataBr(orc.mesFim || data)}. Mostrando todos os lançamentos da conta que compõem o saldo.</div>}
+        <div style={{ overflowX: 'auto', border: '1px solid #eef1f3', borderRadius: 10 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5, minWidth: 620 }}>
+            <thead><tr>{['Data', 'Comprovação', 'Valor', 'Plano de contas', 'Documento', 'Descrição', 'Usuário', 'Tipo'].map(h => <th key={h} style={{ textAlign: h === 'Valor' ? 'right' : 'left', padding: '7px 9px', fontSize: 10.5, letterSpacing: .3, textTransform: 'uppercase', color: '#64748b', background: '#f8fafc', borderBottom: '1px solid #eef1f3', whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
+            <tbody>{orc.lancamentos.map((l, i) => (
+              <tr key={l.mov_id} style={{ background: i % 2 ? '#fcfdfe' : '#fff' }}>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9', whiteSpace: 'nowrap' }}>{dataBr(l.data)}</td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9' }}>
+                  {l.credito ? <span style={{ color: '#cbd5e1' }}>—</span> : <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+                    {(l.anexos || []).map(a => (
+                      <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, background: '#ecfdf5', border: '1px solid #bbf7d0', borderRadius: 999, padding: '1px 4px 1px 7px', fontSize: 11 }}>
+                        <button onClick={() => verOrcAnexo(a)} title={a.nome} style={{ border: 'none', background: 'none', color: '#15803d', fontWeight: 700, cursor: 'pointer', padding: 0, fontSize: 11 }}>📎 ver</button>
+                        <button onClick={() => removerOrcAnexo(a)} title="remover" style={{ border: 'none', background: 'none', color: '#b91c1c', cursor: 'pointer', padding: '0 2px', fontSize: 12 }}>×</button>
+                      </span>
+                    ))}
+                    <label style={{ ...bdark, padding: '3px 9px', fontSize: 11.5, borderRadius: 999 }}>{(l.anexos && l.anexos.length) ? '＋ anexo' : '📷 comprovar'}<input type="file" accept="image/*,application/pdf" capture="environment" multiple onChange={e => { comprovarOrc(l, e.target.files); e.target.value = ''; }} style={{ display: 'none' }} /></label>
+                  </div>}
+                </td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap', color: l.credito ? '#15803d' : '#c0392b' }}>{brl(l.valor)}</td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9', color: l.plano_contas ? '#334' : '#b0b8c0' }}>{l.plano_contas || '— sem plano —'}</td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9', color: '#94a3b8' }}>{l.numerodocumento || '—'}</td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9' }}>{l.descricao || '—'}</td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9', color: '#64748b', whiteSpace: 'nowrap' }}>{l.usuario || '—'}</td>
+                <td style={{ padding: '7px 9px', borderBottom: '1px solid #f1f5f9' }}><span style={{ fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '1px 8px', background: l.credito ? '#ecfdf5' : '#fff7ed', color: l.credito ? '#15803d' : '#b45309' }}>{l.credito ? 'Verba' : 'Gasto'}</span></td>
+              </tr>))}</tbody>
+          </table>
+        </div>
+        </>}
       </div>}
       <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Verba = saldo informado no ERP da conta "Orçamento" da loja (não é o caixa do dia). Aparece sempre, mesmo sem gasto no mês.</div>
     </div></div>}
@@ -292,11 +345,18 @@ function GerenteView({ token, sessao, Topo, trata, card }) {
         <div style={{ fontSize: 13, fontWeight: 700, margin: '16px 0 6px' }}>Anexos do dia ({anexos.length})</div>
         {anexos.length === 0 ? <div style={{ fontSize: 12.5, color: '#94a3b8' }}>Nada anexado ainda neste dia.</div>
           : <div style={{ display: 'grid', gap: 6 }}>{anexos.map(a => (
-            <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
-              <span>{TIPO[a.tipo] ? TIPO[a.tipo].split(' ')[0] : '📄'}</span>
-              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{(TIPO[a.tipo] || a.tipo).replace(/^\S+\s/, '')}{a.valor != null ? ' · ' + brl(a.valor) : ''}</div>{a.descricao ? <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{a.descricao}</div> : ''}</div>
-              {a.tem_foto && <a href={`/api/portal/anexo/${a.id}/arquivo?portal=${token}`} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: MARCA, textDecoration: 'none', fontWeight: 600 }}>ver</a>}
-              <button onClick={() => excluir(a.id)} style={{ border: 'none', background: 'none', color: '#c0392b', fontSize: 15, cursor: 'pointer' }}>✕</button>
+            <div key={a.id} style={{ background: '#f8fafc', borderRadius: 8, padding: '8px 10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span>{TIPO[a.tipo] ? TIPO[a.tipo].split(' ')[0] : '📄'}</span>
+                <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: 12.5, fontWeight: 600 }}>{(TIPO[a.tipo] || a.tipo).replace(/^\S+\s/, '')}{a.valor != null ? ' · ' + brl(a.valor) : ''}</div>{a.descricao ? <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{a.descricao}</div> : ''}</div>
+                <button onClick={() => setEditData(editData && editData.id === a.id ? null : { id: a.id, valor: a.data || data })} title="corrigir a data" style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: 14 }}>📅</button>
+                {a.tem_foto && <a href={`/api/portal/anexo/${a.id}/arquivo?portal=${token}`} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: MARCA, textDecoration: 'none', fontWeight: 600 }}>ver</a>}
+                <button onClick={() => excluir(a.id)} style={{ border: 'none', background: 'none', color: '#c0392b', fontSize: 15, cursor: 'pointer' }}>✕</button>
+              </div>
+              {editData && editData.id === a.id && <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 8 }}>
+                <input type="date" value={editData.valor} min={sessao?.dataMinima || undefined} onChange={e => setEditData({ id: a.id, valor: e.target.value })} style={{ ...inp, flex: 1, padding: '6px 8px', fontSize: 13 }} />
+                <button onClick={() => salvarDataAnexo(a.id, editData.valor)} style={{ ...bdark, padding: '6px 12px', fontSize: 12.5 }}>Salvar data</button>
+              </div>}
             </div>))}</div>}
       </div>
     </div>

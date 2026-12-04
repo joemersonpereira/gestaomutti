@@ -108,7 +108,19 @@ async function devolver(empresaId, id, { devolutiva_nome = '', devolutiva_b64 = 
   db.prepare(`UPDATE pesquisa_envio SET status='devolvido', devolvido_em=?, devolutiva_nome=?, devolutiva_b64=?, resumo_json=?
     WHERE empresa_id=? AND id=?`).run((devolvido_em || hoje()).slice(0, 10), String(devolutiva_nome || '').trim() || null,
     devolutiva_b64, JSON.stringify(resumo), empresaId, Number(id));
-  return { ok: true, envio: buscar(empresaId, id), cruzamento: cruz };
+  const nCorr = salvarCorrecoes(empresaId, id, cruz); // tarefas de correção dos "mais caro" (sem isso, a aba 📋 correções abre vazia)
+  return { ok: true, envio: buscar(empresaId, id), cruzamento: cruz, correcoes: nCorr };
+}
+
+// Lista as correções, populando-as a partir da devolutiva guardada se ainda não existirem (envios
+// antigos, salvos antes de o devolver() gravar as correções). Reroda o cruzamento só quando preciso.
+async function correcoesAuto(empresaId, envioId) {
+  const atual = correcoes(empresaId, envioId);
+  if (atual.resumo.total > 0) return atual;
+  const r = db.prepare('SELECT devolutiva_b64 FROM pesquisa_envio WHERE empresa_id=? AND id=?').get(empresaId, Number(envioId));
+  if (!r || !r.devolutiva_b64) return atual;
+  try { const cruz = await cruzar(empresaId, { base64: r.devolutiva_b64 }); salvarCorrecoes(empresaId, envioId, cruz); } catch (e) { console.error('[correcoesAuto]', e.message); }
+  return correcoes(empresaId, envioId);
 }
 
 // Cria um registro JÁ DEVOLVIDO direto do RETORNO (quando o Joe sobe a devolutiva na aba Cruzamento
@@ -156,4 +168,4 @@ function arquivo(empresaId, id, qual) {
   return { nome: (dev ? r.devolutiva_nome : r.arquivo_nome) || (dev ? 'devolutiva.xlsx' : 'enviado.xlsx'), b64 };
 }
 
-module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, setStatus, excluir, arquivo, correcoes, marcarCorrecao, atualizarCorrecoesErp };
+module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, setStatus, excluir, arquivo, correcoes, correcoesAuto, marcarCorrecao, atualizarCorrecoesErp };

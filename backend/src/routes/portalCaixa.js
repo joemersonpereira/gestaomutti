@@ -278,9 +278,9 @@ router.get('/caixas', exigePortal, soGerente, async (req, res) => {
 });
 
 function anexosDoDia(lojaId, data) {
-  const rows = db.prepare(`SELECT id, tipo, descricao, valor, nome, tipo_mime, criado_em FROM tesouraria_anexo
+  const rows = db.prepare(`SELECT id, tipo, data, descricao, valor, nome, tipo_mime, criado_em FROM tesouraria_anexo
     WHERE empresa_id=? AND loja_id=? AND data=? ORDER BY criado_em DESC`).all(EMP, lojaId || '', data);
-  return rows.map(r => ({ id: r.id, tipo: r.tipo, descricao: r.descricao, valor: r.valor, nome: r.nome, tem_foto: !!r.tipo_mime, criado_em: r.criado_em }));
+  return rows.map(r => ({ id: r.id, tipo: r.tipo, data: r.data, descricao: r.descricao, valor: r.valor, nome: r.nome, tem_foto: !!r.tipo_mime, criado_em: r.criado_em }));
 }
 
 // ── GERENTE: indicadores do dia da loja (cancelamentos, estornos, erros de cartão, atendimento top) ──
@@ -340,25 +340,46 @@ router.get('/indicadores-detalhe', exigePortal, soGerente, async (req, res) => {
 router.get('/orcamento', exigePortal, soGerente, async (req, res) => {
   const data = /^\d{4}-\d{2}-\d{2}$/.test(req.query.data || '') ? req.query.data : hojeISO();
   const lojaAtual = gerenteLojaAtual(req);
-  if (antesDoMin(data)) return res.json({ data, erp: false, resumo: null, despesas: [], bloqueado: true, dataMinima: dataMin() });
+  if (antesDoMin(data)) return res.json({ data, erp: false, resumo: null, lancamentos: [], bloqueado: true, dataMinima: dataMin() });
   const unis = lojaAtual ? unisEmpresa(EMP, lojaAtual) : []; // sem loja NÃO busca todas as lojas
-  if (!habilitado() || !lojaAtual || !unis.length) return res.json({ data, erp: false, resumo: null, despesas: [], semLoja: !lojaAtual });
+  if (!habilitado() || !lojaAtual || !unis.length) return res.json({ data, erp: false, resumo: null, lancamentos: [], semLoja: !lojaAtual });
   try {
+    // Mês da data escolhida: do dia 1 ao último dia do mês. O responsável vê os lançamentos da conta
+    // "Orçamento - <loja>" lançados no ERP (mesma tabela que a gestão vê) e comprova cada um com 1+ anexos.
     const mesIni = data.slice(0, 8) + '01';
-    const [resumoAll, despAll] = await Promise.all([
-      orcErp.orcamentoResumo(unis, { de: mesIni, ate: data }).catch(() => []),
-      orcErp.orcamentoDespesasDia(unis, { data }).catch(() => []),
-    ]);
-    const resumo = (resumoAll || []).filter(r => !ehContaAdm(r.conta)).map(r => {
+    const dd = new Date(data + 'T12:00:00');
+    const fim = new Date(dd.getFullYear(), dd.getMonth() + 1, 0);
+    const mesFim = `${fim.getFullYear()}-${String(fim.getMonth() + 1).padStart(2, '0')}-${String(fim.getDate()).padStart(2, '0')}`;
+    const resumoAll = await orcErp.orcamentoResumo(unis, { de: mesIni, ate: mesFim }).catch(() => []);
+    const contasOk = (resumoAll || []).filter(r => !ehContaAdm(r.conta));
+    const resumo = contasOk.map(r => {
       const verba = Number(r.verba) || 0, gasto = Number(r.gasto) || 0;
       return { conta: r.conta, verba, gasto, saldo: Number(r.saldo) || 0, nGastos: Number(r.n_gastos) || 0, consumido: verba > 0 ? Math.round(gasto / verba * 100) : null };
     })[0] || null;
-    const despesas = (despAll || []).filter(d => !ehContaAdm(d.conta));
-    const comp = {};
-    const ids = despesas.map(d => d.mov_id);
-    if (ids.length) db.prepare(`SELECT ref_orcamento FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND ref_orcamento IN (${ids.map(() => '?').join(',')})`).all(EMP, lojaAtual, ...ids).forEach(a => { comp[a.ref_orcamento] = true; });
-    res.json({ data, erp: true, resumo, despesas: despesas.map(d => ({ mov_id: d.mov_id, hora: d.hora, valor: Number(d.valor) || 0, descricao: d.descricao, plano_contas: d.plano_contas, usuario: d.usuario, comprovado: !!comp[d.mov_id] })) });
-  } catch (e) { res.json({ data, erp: false, resumo: null, despesas: [], erro: 'Orçamento indisponível.' }); }
+    // Só os lançamentos DO MÊS escolhido (o responsável filtra por mês). Mês sem lançamento vem vazio
+    // — NÃO cai mais no extrato geral da conta, pra não misturar datas de outros meses.
+    const contaId = contasOk[0] ? contasOk[0].conta_id : null;
+    let lancamentos = [], fallback = false;
+    if (contaId) {
+      lancamentos = await orcErp.orcamentoMovimento(unis, { de: mesIni, ate: mesFim, contas: String(contaId) }).catch(() => []);
+    }
+    // Comprovação: 1+ anexos por lançamento (ref_orcamento = id do movimento do ERP), só os desta loja.
+    const anexosPorMov = {};
+    const ids = lancamentos.filter(l => !l.credito).map(l => String(l.mov_id));
+    if (ids.length) {
+      db.prepare(`SELECT id, ref_orcamento, nome, tipo_mime FROM tesouraria_anexo WHERE empresa_id=? AND loja_id=? AND ref_orcamento IN (${ids.map(() => '?').join(',')})`)
+        .all(EMP, lojaAtual, ...ids)
+        .forEach(a => { const k = String(a.ref_orcamento); (anexosPorMov[k] = anexosPorMov[k] || []).push({ id: a.id, nome: a.nome, temFoto: !!a.tipo_mime }); });
+    }
+    res.json({
+      data, erp: true, resumo, fallback, mesFim,
+      lancamentos: lancamentos.map(l => ({
+        mov_id: String(l.mov_id), data: l.data, tipo: l.tipo, credito: !!l.credito,
+        valor: Number(l.valor) || 0, plano_contas: l.plano_contas, descricao: l.descricao,
+        numerodocumento: l.numerodocumento, usuario: l.usuario, anexos: anexosPorMov[String(l.mov_id)] || [],
+      })),
+    });
+  } catch (e) { res.json({ data, erp: false, resumo: null, lancamentos: [], erro: 'Orçamento indisponível.' }); }
 });
 // gerente comprova uma despesa lançada na conta Orçamento do Alpha 7 (anexa foto; vincula por ref_orcamento)
 router.post('/orcamento/comprovar', exigePortal, soGerente, (req, res) => {
@@ -366,7 +387,7 @@ router.post('/orcamento/comprovar', exigePortal, soGerente, (req, res) => {
   const lojaAtual = gerenteLojaAtual(req); // loja escolhida (body.loja), validada contra as do responsável
   if (!b.ref_orcamento) return res.status(400).json({ erro: 'Falta a despesa do orçamento.' });
   if (!b.dados) return res.status(400).json({ erro: 'Anexe a foto/arquivo.' });
-  if (db.prepare(`SELECT 1 FROM tesouraria_anexo WHERE empresa_id=? AND ref_orcamento=? LIMIT 1`).get(EMP, String(b.ref_orcamento))) return res.status(409).json({ erro: 'Essa despesa já tem comprovação.' });
+  // 1+ anexos por lançamento: cada comprovante vira uma linha (não trava mais o 2º).
   const data = /^\d{4}-\d{2}-\d{2}$/.test(b.data || '') ? b.data : hojeISO();
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,plano_contas,nome,tipo_mime,dados,origem,criado_por,ref_orcamento)
@@ -410,6 +431,17 @@ router.delete('/anexo/:id', exigePortal, soGerente, (req, res) => {
   if (!a) return res.status(404).json({ erro: 'Anexo não encontrado.' });
   db.prepare('DELETE FROM tesouraria_anexo WHERE id=? AND empresa_id=?').run(req.params.id, EMP);
   res.json({ ok: true });
+});
+// corrigir a DATA de um anexo (lançou no dia errado) — gerente, só das lojas dele.
+router.put('/anexo/:id/data', exigePortal, soGerente, (req, res) => {
+  const a = anexoDoEscopo(req, req.params.id);
+  if (a === false) return res.status(403).json({ erro: 'Anexo de outra loja.' });
+  if (!a) return res.status(404).json({ erro: 'Anexo não encontrado.' });
+  const nova = String((req.body || {}).data || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(nova)) return res.status(400).json({ erro: 'Data inválida.' });
+  if (antesDoMin(nova)) return res.status(400).json({ erro: 'Data anterior ao mínimo permitido.' });
+  db.prepare('UPDATE tesouraria_anexo SET data=? WHERE id=? AND empresa_id=?').run(nova, req.params.id, EMP);
+  res.json({ ok: true, data: nova });
 });
 
 // visualizar o anexo (gerente, só da própria loja)

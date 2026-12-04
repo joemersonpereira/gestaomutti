@@ -29,6 +29,17 @@ router.get('/comprado', pCache, async (req, res) => {
 router.put('/corrigir', exigePerfil(...GESTAO), pInval, (req, res) => { try { res.json(prec.marcarCorrigido(req.usuario.empresa_id, req.body, req.usuario)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.delete('/corrigir', exigePerfil(...GESTAO), pInval, (req, res) => res.json(prec.desmarcarCorrigido(req.usuario.empresa_id, { tipo: req.query.tipo, produto_id: req.query.produto_id, uni: req.query.uni })));
 
+// ── Motor de Precificação (simulador item a item do ERP + nível + subgrupo + ajuste + lucro bruto) ──
+const motor = require('../lib/precificacaoMotor');
+router.get('/motor', async (req, res) => {
+  try { res.json(await motor.itens(req.usuario.empresa_id, { ...comParams(req), grupo: req.query.grupo || '', curva: req.query.curva || '', subgrupo: req.query.subgrupo || '', soAlerta: req.query.alerta || '', limite: Number(req.query.limite) || 1500 })); }
+  catch (e) { res.status(500).json({ erro: e.message }); }
+});
+router.get('/motor/config', (req, res) => res.json({ config: motor.getConfig(req.usuario.empresa_id), subgrupos: motor.SUBGRUPOS }));
+router.put('/motor/config', exigePerfil(...GESTAO), (req, res) => { try { res.json({ config: motor.setConfig(req.usuario.empresa_id, req.body || {}) }); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.post('/motor/subgrupo', exigePerfil(...GESTAO), (req, res) => { try { res.json(motor.setSubgrupo(req.usuario.empresa_id, { ...(req.body || {}), usuario: req.usuario })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.post('/motor/ajuste', exigePerfil(...GESTAO), (req, res) => { try { res.json(motor.setAjuste(req.usuario.empresa_id, { ...(req.body || {}), usuario: req.usuario })); } catch (e) { res.status(400).json({ erro: e.message }); } });
+
 // ── Meu Setor da Precificação (por COMPRADOR): pilares/metas/premiação ──────────────────────────
 const ms = require('../lib/precificacaoMeuSetor');
 const GESTAO_MS = ['Diretor Geral', 'Gestor Geral', 'Controladoria', 'Supervisor'];
@@ -98,7 +109,7 @@ router.post('/pesquisa/envios/retorno', exigePerfil(...GESTAO), async (req, res)
 router.get('/pesquisa/envios/:id/alerta', async (req, res) => { try { res.json(await envios.recruzar(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/pesquisa/envios/:id/status', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.setStatus(req.usuario.empresa_id, req.params.id, (req.body || {}).status)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 // Acompanhamento de CORREÇÕES do envio (itens "mais caro"): listar + marcar corrigido + conferir no ERP.
-router.get('/pesquisa/envios/:id/correcoes', (req, res) => { try { res.json(envios.correcoes(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+router.get('/pesquisa/envios/:id/correcoes', async (req, res) => { try { res.json(await envios.correcoesAuto(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.put('/pesquisa/correcoes/:cid', (req, res) => { try { res.json(envios.marcarCorrecao(req.usuario.empresa_id, req.params.cid, { corrigido: (req.body || {}).corrigido, usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/pesquisa/envios/:id/correcoes/atualizar', async (req, res) => { try { res.json(await envios.atualizarCorrecoesErp(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.delete('/pesquisa/envios/:id', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.excluir(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });

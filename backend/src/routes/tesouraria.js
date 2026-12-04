@@ -508,7 +508,7 @@ router.get('/orcamento-despesas', async (req, res) => {
 
 // Lista os anexos do dia (sem o base64, só metadados).
 router.get('/anexos', (req, res) => {
-  const rows = db.prepare(`SELECT id, loja_id, data, tipo, descricao, valor, plano_contas, nome, tipo_mime, origem, arquivo_salvo, fiscal, tipo_doc, fiscal_conf, fiscal_conf_por, fiscal_conf_em, criado_em FROM tesouraria_anexo
+  const rows = db.prepare(`SELECT id, loja_id, data, tipo, descricao, valor, plano_contas, nome, tipo_mime, origem, arquivo_salvo, fiscal, tipo_doc, fiscal_conf, fiscal_conf_por, fiscal_conf_em, conferido, conferido_por, conferido_em, criado_em FROM tesouraria_anexo
     WHERE empresa_id=? AND loja_id=? AND data=? ORDER BY tipo, criado_em DESC`).all(req.usuario.empresa_id, req.query.loja || '', req.query.data || hoje());
   const total = { deposito: 0, despesa: 0 };
   rows.forEach(r => { total[r.tipo] = (total[r.tipo] || 0) + (Number(r.valor) || 0); });
@@ -578,6 +578,22 @@ router.post('/anexos/:id/fiscal', soGestao, (req, res) => {
   const r = db.prepare('UPDATE tesouraria_anexo SET fiscal_conf=?, fiscal_conf_por=?, fiscal_conf_em=datetime(\'now\') WHERE id=? AND empresa_id=?')
     .run(val, (req.usuario.nome || req.usuario.id || null), req.params.id, req.usuario.empresa_id);
   res.json({ ok: r.changes > 0, fiscal_conf: val });
+});
+// Validação da CONFERÊNCIA do anexo (depósito/recarga/despesa) pela gestão: confere que bate com o
+// fechamento do caixa. conferido=1 (ok) / null (limpa, p/ refazer). Só gestão. (Joe 2026-12-03)
+router.post('/anexos/:id/conferir', soGestao, (req, res) => {
+  const v = req.body.conferido;
+  const val = v === null || v === undefined || v === '' ? null : (v ? 1 : 0);
+  const r = db.prepare('UPDATE tesouraria_anexo SET conferido=?, conferido_por=?, conferido_em=datetime(\'now\') WHERE id=? AND empresa_id=?')
+    .run(val, (req.usuario.nome || req.usuario.id || null), req.params.id, req.usuario.empresa_id);
+  // Validou a conferência (conferido=1) → avança o "Finalizado até" da loja p/ a data do anexo
+  // (Conferência dos caixas = conferência da movimentação). Só pra frente; nunca regride.
+  let conferidoAte = null;
+  if (val === 1) {
+    const a = db.prepare('SELECT loja_id, data FROM tesouraria_anexo WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
+    if (a && t.avancarConferencia(req.usuario.empresa_id, a.loja_id, a.data, req.usuario)) conferidoAte = a.data;
+  }
+  res.json({ ok: r.changes > 0, conferido: val, conferidoAte });
 });
 router.get('/anexo/:id', (req, res) => {
   const a = db.prepare(`SELECT nome, tipo_mime AS tipo, dados FROM tesouraria_anexo WHERE id=? AND empresa_id=?`).get(req.params.id, req.usuario.empresa_id);

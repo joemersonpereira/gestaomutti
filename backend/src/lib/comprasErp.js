@@ -147,8 +147,9 @@ async function itensTransferencia(transferenciaId) {
 // status: A=Aberto, B=Em separação (pendentes). C=Recebido, D=Cancelado ficam fora.
 const STATUS_PEDIDO = { A: 'Aberto', B: 'Em separação' };
 const STATUS_OPC_PEDIDO = [['', 'Todas'], ...Object.entries(STATUS_PEDIDO).map(([v, l]) => [v, l])];
-async function pedidosTransferenciaPendentes(diasAceitavel = 7, uni = null, { empresaId = null, compradorId = null } = {}) {
+async function pedidosTransferenciaPendentes(diasAceitavel = 7, uni = null, { empresaId = null, compradorId = null, arquivados = null, incluirArquivados = false } = {}) {
   if (!habilitado()) return { transferencias: [], erp: false, statusOpcoes: STATUS_OPC_PEDIDO };
+  const arqSet = arquivados instanceof Set ? arquivados : new Set((arquivados || []).map(Number));
   const lista = Array.isArray(uni) ? uni.filter(Boolean) : (uni ? [uni] : []);
   const params = []; let filtroLoja = '', filtroComp = '';
   if (lista.length) { params.push(lista); filtroLoja = `AND (p.unidadenegocioorigemid = ANY($${params.length}::bigint[]) OR p.unidadenegociodestinoid = ANY($${params.length}::bigint[]))`; }
@@ -164,24 +165,41 @@ async function pedidosTransferenciaPendentes(diasAceitavel = 7, uni = null, { em
       uo.nome origem, ud.nome destino, COALESCE(ps.nome, u.login) usuario,
       (now()::date - p.datahora::date) dias,
       (SELECT COUNT(*) FROM itempedidotransferencia ip WHERE ip.pedidotransferenciaid=p.id) itens,
-      (SELECT COALESCE(SUM(ip.valortotal),0) FROM itempedidotransferencia ip WHERE ip.pedidotransferenciaid=p.id) valor
+      (SELECT COALESCE(SUM(ip.valortotal),0) FROM itempedidotransferencia ip WHERE ip.pedidotransferenciaid=p.id) valor,
+      -- execução vinculada (transferenciapedido → transferencia): há alguma ATIVA (A/S/E), RECEBIDA (R) ou CANCELADA (C)?
+      (SELECT bool_or(t.status IN ('A','S','E')) FROM transferenciapedido tp JOIN transferencia t ON t.id=tp.transferenciaid WHERE tp.pedidotransferenciaid=p.id) exec_ativa,
+      (SELECT bool_or(t.status='R')            FROM transferenciapedido tp JOIN transferencia t ON t.id=tp.transferenciaid WHERE tp.pedidotransferenciaid=p.id) exec_recebida,
+      (SELECT bool_or(t.status='C')            FROM transferenciapedido tp JOIN transferencia t ON t.id=tp.transferenciaid WHERE tp.pedidotransferenciaid=p.id) exec_cancelada
     FROM pedidotransferencia p
     JOIN unidadenegocio uo ON uo.id = p.unidadenegocioorigemid
     JOIN unidadenegocio ud ON ud.id = p.unidadenegociodestinoid
     LEFT JOIN usuario u ON u.id = p.usuarioid LEFT JOIN pessoa ps ON ps.id = u.pessoaid
     WHERE p.status IN ('A','B') ${filtroLoja} ${filtroComp}
     ORDER BY p.datahora ASC`, params);
-  const transferencias = rows.map(r => ({
-    id: Number(r.id), codigo: r.codigo, status: r.status, statusLabel: STATUS_PEDIDO[r.status] || r.status,
-    origem: r.origem, destino: r.destino, data: r.datahora, programada: r.programada, usuario: (r.usuario || '').trim() || null,
-    dias: Number(r.dias) || 0, itens: Number(r.itens) || 0, valor: Number(r.valor) || 0,
-    atrasada: (Number(r.dias) || 0) > diasAceitavel,
-  }));
-  const atrasadas = transferencias.filter(t => t.atrasada);
-  return { erp: true, diasAceitavel, statusOpcoes: STATUS_OPC_PEDIDO, transferencias,
-    resumo: { pendentes: transferencias.length, atrasadas: atrasadas.length,
-      valorParado: transferencias.reduce((a, t) => a + t.valor, 0), valorAtrasado: atrasadas.reduce((a, t) => a + t.valor, 0),
-      maisAntigaDias: transferencias.length ? transferencias[0].dias : 0 } };
+  const todas = rows.map(r => {
+    // Pedido com execução CANCELADA e nenhuma ativa/recebida = morto no ERP (o Joe cancelou a transferência,
+    // mas o pedido fica preso em B). Esconde sozinho — era a dor principal do Joe (2026-12-04).
+    const execCancelada = !!r.exec_cancelada && !r.exec_ativa && !r.exec_recebida;
+    const arquivado = arqSet.has(Number(r.codigo));
+    return {
+      id: Number(r.id), codigo: Number(r.codigo), status: r.status, statusLabel: STATUS_PEDIDO[r.status] || r.status,
+      origem: r.origem, destino: r.destino, data: r.datahora, programada: r.programada, usuario: (r.usuario || '').trim() || null,
+      dias: Number(r.dias) || 0, itens: Number(r.itens) || 0, valor: Number(r.valor) || 0,
+      atrasada: (Number(r.dias) || 0) > diasAceitavel,
+      arquivado, execCancelada, oculto: arquivado || execCancelada,
+      motivoOculto: arquivado ? 'arquivado' : execCancelada ? 'exec_cancelada' : null,
+    };
+  });
+  const nArquivados = todas.filter(t => t.arquivado).length;
+  const nExecCancelada = todas.filter(t => t.execCancelada && !t.arquivado).length;
+  // Por padrão some com os ocultos: arquivados (fechados no app) + execução cancelada no ERP.
+  const transferencias = incluirArquivados ? todas : todas.filter(t => !t.oculto);
+  const vivas = transferencias.filter(t => !t.oculto);
+  const atrasadas = vivas.filter(t => t.atrasada);
+  return { erp: true, diasAceitavel, statusOpcoes: STATUS_OPC_PEDIDO, transferencias, nArquivados, nExecCancelada, nOcultos: nArquivados + nExecCancelada,
+    resumo: { pendentes: vivas.length, atrasadas: atrasadas.length,
+      valorParado: vivas.reduce((a, t) => a + t.valor, 0), valorAtrasado: atrasadas.reduce((a, t) => a + t.valor, 0),
+      maisAntigaDias: vivas.length ? Math.max(...vivas.map(t => t.dias)) : 0 } };
 }
 // Itens de UM pedido de transferência.
 async function itensPedidoTransferencia(pedidoId) {

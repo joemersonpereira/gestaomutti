@@ -11,6 +11,7 @@ const num = v => (Number(v) || 0).toLocaleString('pt-BR');
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Comprador Beleza', 'Comprador Bem-estar'];
 // aba → { label, endpoint, tipo (p/ marcar corrigido) }
 const ABAS = {
+  motor: { label: '🧮 Motor de Precificação' },
   abaixo_custo: { label: '🔴 Vendido abaixo do custo', ep: 'abaixo-custo', tipo: 'abaixo_custo' },
   abaixo_margem: { label: '🟠 Vendido abaixo da margem', ep: 'abaixo-margem', tipo: 'abaixo_margem' },
   comprado: { label: '📈 Comprado mais caro', ep: 'comprado', tipo: 'comprado_caro' },
@@ -72,7 +73,8 @@ export default function Precificacao() {
   const [sel, setSel] = useState(() => new Set()); const [cadsOcultos, setCadsOcultos] = useState(() => new Set());
   const [ocultarPbm, setOcultarPbm] = useState(false); // esconder itens de PBM (preço baixo esperado, não erro)
   const [verErroEmb, setVerErroEmb] = useState(false); // revelar itens com erro de embalagem mãe-filha (custo da caixa na unidade)
-  useEffect(() => { setSel(new Set()); setCadsOcultos(new Set()); setOcultarPbm(false); setVerErroEmb(false); }, [aba]);  // troca de aba zera filtros
+  const [mostrarCorr, setMostrarCorr] = useState(false); // por padrão a tela mostra só o PENDENTE; liga p/ rever/desfazer os já corrigidos
+  useEffect(() => { setSel(new Set()); setCadsOcultos(new Set()); setOcultarPbm(false); setVerErroEmb(false); setMostrarCorr(false); }, [aba]);  // troca de aba zera filtros
   useEffect(() => { setSel(new Set()); }, [d]);                                          // recarregou dados → limpa seleção
   useEffect(() => {
     API.get('/precificacao/lojas').then(r => setLojas(r.data.lojas || [])).catch(() => {});
@@ -81,7 +83,7 @@ export default function Precificacao() {
   }, [API]);
   const cfg = ABAS[aba];
   const ehMS = aba === 'meu_setor' || aba === 'metas';
-  const ehPesquisa = aba === 'pesquisa'; const ehCadernos = aba === 'cadernos'; const ehCruz = aba === 'cruzamento'; const ehEnvios = aba === 'envios';
+  const ehPesquisa = aba === 'pesquisa'; const ehCadernos = aba === 'cadernos'; const ehCruz = aba === 'cruzamento'; const ehEnvios = aba === 'envios'; const ehMotor = aba === 'motor';
   const carregar = useCallback(() => {
     if (!ABAS[aba].ep) return; // abas Meu Setor / Metas têm render próprio
     setCarreg(true);
@@ -114,6 +116,8 @@ export default function Precificacao() {
       ? itens.filter(i => verErroEmb || !i.erroEmbalagem)
       : itens;
   const visPendentes = itensVis.filter(i => !efetivo(i));
+  const nCorrigVis = itensVis.length - visPendentes.length;              // corrigidos que estão à mostra no recorte atual
+  const itensExib = mostrarCorr ? itensVis : visPendentes;              // a tela mostra só o PENDENTE por padrão
   const toggleSel = (it) => setSel(s => { const n = new Set(s); const k = keyIt(it); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const allSel = visPendentes.length > 0 && visPendentes.every(i => sel.has(keyIt(i)));
   const toggleAll = () => setSel(allSel ? new Set() : new Set(visPendentes.map(keyIt)));
@@ -123,7 +127,7 @@ export default function Precificacao() {
     <div style={UI.page}>
       <Banner emoji="🏷️" titulo="Precificação" cor="verde" sub="Produtos vendendo abaixo do custo ou da margem e comprados mais caro que a última entrada — do espelho do ERP. Marque como corrigido conforme ajusta; a meta é zerar os pendentes." />
 
-      {!ehMS && !ehPesquisa && !ehCadernos && !ehCruz && !ehEnvios && <FiltroBar>
+      {!ehMS && !ehPesquisa && !ehCadernos && !ehCruz && !ehEnvios && !ehMotor && <FiltroBar>
         <label style={UI.fld}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...UI.inp, minWidth: 170 }}><option value="">Rede (todas)</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
         <label style={UI.fld}>Comprador<select value={comp} onChange={e => setComp(e.target.value)} style={UI.inp}><option value="">Todos</option>{comps.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
         <label style={UI.fld}>Classificação<select value={classif} onChange={e => setClassif(e.target.value)} style={{ ...UI.inp, minWidth: 180 }}><option value="">Todas</option>{classifs.map(x => <option key={x.id} value={x.id}>{x.principal ? x.nome : '— ' + x.nome}</option>)}</select></label>
@@ -135,7 +139,8 @@ export default function Precificacao() {
 
       <Tabs itens={Object.entries(ABAS).filter(([k]) => k !== 'metas' || diretoria).map(([k, v]) => [k, v.label])} ativa={aba} onChange={setAba} />
 
-      {ehMS ? <MeuSetorArea fonte={fontePrecificacao()} embutido abaFixa={aba === 'metas' ? 'metas' : 'setor'} /> :
+      {ehMotor ? <MotorPrecificacao API={API} lojas={lojas} comps={comps} classifs={classifs} gestao={gestao} /> :
+      ehMS ? <MeuSetorArea fonte={fontePrecificacao()} embutido abaFixa={aba === 'metas' ? 'metas' : 'setor'} /> :
       ehPesquisa ? <PesquisaPreco API={API} comps={comps} classifs={classifs} gestao={gestao} /> :
       ehCadernos ? <Cadernos API={API} gestao={gestao} comps={comps} /> :
       ehCruz ? <Cruzamento API={API} comps={comps} classifs={classifs} /> :
@@ -149,7 +154,7 @@ export default function Precificacao() {
           <Kpi label="Itens no período" valor={num(itens.length)} sub={d.margemMin != null ? `margem < ${d.margemMin}%` : (cfg.label)} />
         </KpiGrid>
 
-        {(ehLista || aba === 'comprado') && (cadernos.length > 0 || temPbm || temErroEmb || (ehLista && gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        {(ehLista || aba === 'comprado') && (cadernos.length > 0 || temPbm || temErroEmb || nCorrigVis > 0 || (ehLista && gestao && sel.size > 0)) && <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {cadernos.length > 0 && <>
             <b style={{ fontSize: 12.5 }}>Cadernos:</b>
             <CadernoFiltro cadernos={cadernos} ocultos={cadsOcultos} setOcultos={setCadsOcultos} />
@@ -157,6 +162,7 @@ export default function Precificacao() {
           {temPbm && <button onClick={() => setOcultarPbm(v => !v)} title="PBM tem preço baixo por natureza (não é erro) — oculte pra focar nos erros de preço" style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(ocultarPbm ? { background: '#2c5577', color: '#fff', borderColor: 'transparent' } : { background: '#eef2fb', color: '#2c5577', borderColor: '#d6e0f0' }) }}>💊 {ocultarPbm ? 'PBM ocultos' : 'Ocultar PBM'}</button>}
           {temErroEmb && <button onClick={() => setVerErroEmb(v => !v)} title={aba === 'comprado' ? 'Variação > 100% quase sempre é troca de embalagem na entrada (caixa × unidade), não aumento de preço — fora da lista por padrão; clique p/ revisar' : 'Custo da CAIXA lançado na venda da UNIDADE (erro de cadastro mãe-filha) — saem da lista por padrão; clique p/ revisar o cadastro'} style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(verErroEmb ? { background: '#b45309', color: '#fff', borderColor: 'transparent' } : { background: '#fef3e2', color: '#b45309', borderColor: '#f5d9a8' }) }}>📦 {verErroEmb ? 'Ocultar erros de embalagem' : `Erros de embalagem (${itens.filter(i => i.erroEmbalagem).length})`}</button>}
           {(cadsOcultos.size > 0 || ocultarPbm || verErroEmb) && <span style={{ fontSize: 11, color: CORES.suave }}>{itensVis.length} à mostra · {itens.length - itensVis.length} ocultos</span>}
+          {nCorrigVis > 0 && <button onClick={() => setMostrarCorr(v => !v)} title="A tela mostra só o que falta resolver; ligue para rever/desfazer os já corrigidos" style={{ ...UI.btn, cursor: 'pointer', fontSize: 12, padding: '5px 11px', fontWeight: 600, ...(mostrarCorr ? { background: CORES.ok, color: '#fff', borderColor: 'transparent' } : { background: '#ecfdf5', color: '#0d6b5e', borderColor: '#bbf7d0' }) }}>{mostrarCorr ? `Ocultar corrigidos (${nCorrigVis})` : `✓ Mostrar corrigidos (${nCorrigVis})`}</button>}
           {gestao && sel.size > 0 && <button onClick={marcarLote} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', background: CORES.marcaEsc, color: '#fff', borderColor: 'transparent', fontWeight: 700 }}>✓ Marcar {sel.size} selecionado(s) como corrigido</button>}
         </div>}
 
@@ -169,8 +175,8 @@ export default function Precificacao() {
                 : ['Produto', 'Venda un.', 'Custo un.', aba === 'abaixo_custo' ? 'Perda (total)' : 'Margem', 'Origem (PBM/caderno)', '']).map((h, i) => <th key={h + i} style={i && i < 4 ? thR : UI.th}>{h}</th>)}
             </tr></thead>
             <tbody>
-              {itensVis.length === 0 && <tr><td colSpan={(aba === 'comprado' ? 5 : 6) + (ehLista && gestao ? 1 : 0)} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum produto {aba === 'comprado' ? (dir === 'caro' ? 'comprado mais caro' : 'comprado mais barato') : aba === 'abaixo_custo' ? 'abaixo do custo' : 'abaixo da margem'} no período.</td></tr>}
-              {itensVis.map(it => { const cor = corrOf(it); const ok = efetivo(it); const volt = voltou(it); return (
+              {itensExib.length === 0 && <tr><td colSpan={(aba === 'comprado' ? 5 : 6) + (ehLista && gestao ? 1 : 0)} style={{ ...UI.td, padding: 16, color: CORES.ok, fontWeight: 600 }}>✅ {nCorrigVis > 0 && !mostrarCorr ? `Tudo resolvido no período — ${nCorrigVis} já corrigido(s). Clique "Mostrar corrigidos" para revê-los.` : `Nenhum produto ${aba === 'comprado' ? (dir === 'caro' ? 'comprado mais caro' : 'comprado mais barato') : aba === 'abaixo_custo' ? 'abaixo do custo' : 'abaixo da margem'} no período.`}</td></tr>}
+              {itensExib.map(it => { const cor = corrOf(it); const ok = efetivo(it); const volt = voltou(it); return (
                 <tr key={it.produtoId + ':' + (it.uni || 0)} style={{ background: it.erroEmbalagem ? '#fef6ec' : ok ? '#f0fdf4' : volt ? '#fff7ed' : '#fff', opacity: ok ? .75 : 1 }}>
                   {ehLista && gestao && <td style={{ ...UI.td, textAlign: 'center' }}>{!ok && <input type="checkbox" checked={sel.has(keyIt(it))} onChange={() => toggleSel(it)} />}</td>}
                   <td style={{ ...UI.td, fontWeight: 600 }}>{ok && '✓ '}{it.produto}
@@ -565,7 +571,7 @@ function Envios({ API, gestao }) {
     {detalhe && <div style={{ ...UI.card }}>
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 6 }}><b style={{ fontSize: 13 }}>🔀 Alerta da devolutiva</b>
         <button onClick={() => setDetalhe(null)} style={{ ...UI.btn, cursor: 'pointer', marginLeft: 'auto', padding: '3px 9px' }}>✕ fechar</button></div>
-      {detalhe.porCidade ? <AlertaPricemet d={detalhe} /> : <span style={{ fontSize: 12, color: CORES.suave }}>Formato antigo — abra na aba 🔀 Cruzamento.</span>}
+      {(detalhe.itens || []).length ? <AlertaPricemet d={detalhe} /> : <span style={{ fontSize: 12, color: CORES.suave }}>Sem itens para comparar nesta devolutiva.</span>}
     </div>}
     {corr && (() => { const R = corr.data.resumo || {}; const rR = { ...UI.td, textAlign: 'right', whiteSpace: 'nowrap' }; return <div style={{ ...UI.card }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
@@ -598,5 +604,215 @@ function Envios({ API, gestao }) {
       <p style={{ fontSize: 11, color: CORES.suave, marginTop: 6 }}>O <b>responsável</b> marca cada item quando ajusta o preço. <b>🔄 Conferir no ERP</b> recruza a devolutiva × preço atual e confirma sozinho os que já não estão mais caros — assim você vê se as correções estão sendo feitas de verdade.</p>
     </div>; })()}
     <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 Registre a planilha que você enviou pra pesquisa — fica como <b>🔎 Pesquisando</b> até você subir a <b>📥 devolutiva</b>, quando o sistema já roda o cruzamento, mostra quantos <b>precisam ajustar</b> e marca <b>✅ Devolvido</b>.</p>
+  </>);
+}
+
+// ── Motor de Precificação: simulador item a item (ERP ao vivo) — nível, subgrupo e 3 modos de ajuste
+//    (por preço / desconto / markup), com Lucro Bruto Atual × Ajustado e geração da pesquisa de preço.
+const CURVAS = ['A', 'B', 'C', 'D'];
+const MODOS = { preco: 'Preço R$', desconto: 'Desc %', markup: 'Markup %' };
+const pctTxt = v => (v == null ? '—' : v + '%');
+
+function LinhaAjuste({ it, onApply, onLimpar, disabled }) {
+  const aj = it.ajuste;
+  const valIni = aj ? (aj.modo === 'preco' ? aj.valor : Math.round(aj.valor * 1000) / 10) : '';
+  const [modo, setModo] = useState(aj ? aj.modo : '');
+  const [valor, setValor] = useState(valIni);
+  useEffect(() => { setModo(aj ? aj.modo : ''); setValor(aj ? (aj.modo === 'preco' ? aj.valor : Math.round(aj.valor * 1000) / 10) : ''); }, [aj]); // ressincroniza após recarregar
+  const commit = () => { if (valor === '' || valor == null) return; onApply(modo, valor); };
+  const trocaModo = (m) => { setModo(m); if (!m) { onLimpar(); } };
+  return (
+    <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+      <select value={modo} onChange={e => trocaModo(e.target.value)} disabled={disabled} style={{ ...UI.inp, padding: '3px 4px', fontSize: 11, width: 82 }}>
+        <option value="">— ajustar</option>
+        {Object.entries(MODOS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+      </select>
+      {modo && <>
+        <input type="number" step="0.01" value={valor} onChange={e => setValor(e.target.value)} onKeyDown={e => e.key === 'Enter' && commit()} disabled={disabled}
+          placeholder={modo === 'preco' ? 'R$' : '%'} style={{ ...UI.inp, padding: '3px 5px', fontSize: 11.5, width: 62 }} />
+        <button onClick={commit} disabled={disabled} title="aplicar" style={{ border: 'none', background: CORES.marcaEsc, color: '#fff', borderRadius: 6, padding: '3px 7px', fontSize: 11, cursor: 'pointer', fontWeight: 700 }}>✓</button>
+        {aj && <button onClick={onLimpar} disabled={disabled} title="limpar ajuste" style={{ border: 'none', background: 'none', color: CORES.fraco, cursor: 'pointer', fontSize: 13 }}>×</button>}
+      </>}
+    </div>
+  );
+}
+
+function ConfigMotorModal({ API, config, onClose, onSaved }) {
+  const [niveis, setNiveis] = useState((config.niveis || []).map(n => ({ ...n })));
+  const [curvaSub, setCurvaSub] = useState({ ...(config.subgrupoPorCurva || {}) });
+  const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
+  const salvar = () => { setBusy(true); API.put('/precificacao/motor/config', { niveis, subgrupoPorCurva: curvaSub })
+    .then(r => { onSaved(r.data.config); setMsg('✅ Salvo.'); setTimeout(onClose, 500); }).catch(() => setMsg('⚠️ Erro ao salvar.')).finally(() => setBusy(false)); };
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 60, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: 40 }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 12, padding: 18, width: 560, maxWidth: '94vw', maxHeight: '86vh', overflowY: 'auto', boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}><b style={{ fontSize: 15 }}>⚙️ Configuração do Motor</b><button onClick={onClose} style={{ marginLeft: 'auto', border: 'none', background: 'none', fontSize: 20, cursor: 'pointer', color: '#94a3b8' }}>×</button></div>
+        <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Faixas de Nível de preço (teto do PMC)</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 8, marginBottom: 16 }}>
+          {niveis.map((n, i) => <label key={n.nivel} style={{ fontSize: 11.5, color: CORES.suave }}>Nível {n.nivel}{n.ate == null ? ' (acima)' : ' (até R$)'}
+            <input type="number" step="0.01" value={n.ate == null ? '' : n.ate} disabled={n.ate == null}
+              onChange={e => setNiveis(ns => ns.map((x, j) => j === i ? { ...x, ate: e.target.value === '' ? null : Number(e.target.value) } : x))}
+              style={{ ...UI.inp, width: '100%', fontSize: 12, marginTop: 2 }} /></label>)}
+        </div>
+        <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>Subgrupo padrão por curva ABC <span style={{ fontWeight: 400, color: CORES.suave, fontSize: 11 }}>(o palpite inicial; você ajusta item a item na tabela)</span></div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+          {CURVAS.map(c => <label key={c} style={{ fontSize: 11.5, color: CORES.suave }}>Curva {c}
+            <select value={curvaSub[c] || ''} onChange={e => setCurvaSub(s => ({ ...s, [c]: e.target.value }))} style={{ ...UI.inp, fontSize: 12, marginTop: 2, display: 'block' }}>
+              {['TRÁFEGO', 'RENDA', 'COMBATE'].map(s => <option key={s} value={s}>{s}</option>)}
+            </select></label>)}
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <button onClick={salvar} disabled={busy} style={{ ...UI.btn, cursor: 'pointer', background: CORES.marcaEsc, color: '#fff', borderColor: 'transparent', fontWeight: 700 }}>{busy ? '…' : '💾 Salvar'}</button>
+          <button onClick={onClose} style={{ ...UI.btn, cursor: 'pointer' }}>Cancelar</button>
+          {msg && <span style={{ fontSize: 12, color: msg[0] === '✅' ? CORES.ok : CORES.alerta, fontWeight: 600 }}>{msg}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MotorPrecificacao({ API, lojas, comps, classifs, gestao }) {
+  const per = usePeriodo('90');
+  const [loja, setLoja] = useState(''); const [comp, setComp] = useState(''); const [classif, setClassif] = useState('');
+  const [grupo, setGrupo] = useState(''); const [curva, setCurva] = useState(''); const [subF, setSubF] = useState(''); const [alerta, setAlerta] = useState('');
+  const [d, setD] = useState(null); const [carreg, setCarreg] = useState(false); const [msg, setMsg] = useState('');
+  const [sel, setSel] = useState(() => new Set()); const [cfgAberto, setCfgAberto] = useState(false); const [baixando, setBaixando] = useState(false);
+  const [gruposAll, setGruposAll] = useState([]);
+
+  const carregar = useCallback((forcar) => {
+    setCarreg(true);
+    const params = { loja, comprador: comp || undefined, classificacao: classif || undefined,
+      grupo: grupo || undefined, curva: curva || undefined, subgrupo: subF || undefined, alerta: alerta || undefined, ...(per.params || {}) };
+    if (forcar) params.forcar = '1';
+    API.get('/precificacao/motor', { params }).then(r => {
+      setD(r.data);
+      if (!grupo) setGruposAll([...new Set((r.data.itens || []).map(i => i.grupo).filter(Boolean))].sort());
+    }).catch(() => setD(null)).finally(() => setCarreg(false));
+  }, [API, loja, comp, classif, grupo, curva, subF, alerta, per.periodo, per.ini, per.fim]); // eslint-disable-line
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const itens = (d && d.itens) || [];
+  const lb = (d && d.lucroBruto) || [];
+  const subgrupos = (d && d.subgrupos) || ['TRÁFEGO', 'RENDA', 'COMBATE'];
+  const totalLB = lb.find(b => b.chave === 'total');
+  const nAbaixo = itens.filter(i => i.abaixoCusto).length, nAcima = itens.filter(i => i.acimaPmc).length, nAjust = itens.filter(i => i.ajuste).length;
+
+  const aplicarAjuste = (it, modo, valorRaw) => {
+    let valor = Number(valorRaw) || 0;
+    if (modo === 'desconto' || modo === 'markup') valor = valor / 100; // % → fração
+    API.post('/precificacao/motor/ajuste', { produto_id: it.produtoId, modo, valor }).then(() => carregar()).catch(e => setMsg('⚠️ ' + (e.response?.data?.erro || 'erro')));
+  };
+  const limparAjuste = (it) => API.post('/precificacao/motor/ajuste', { produto_id: it.produtoId, modo: null, valor: null }).then(() => carregar()).catch(() => {});
+  const mudarSubgrupo = (it, sg) => API.post('/precificacao/motor/subgrupo', { produto_id: it.produtoId, subgrupo: sg || null }).then(() => carregar()).catch(() => {});
+
+  const toggleSel = (it) => setSel(s => { const n = new Set(s); n.has(it.produtoId) ? n.delete(it.produtoId) : n.add(it.produtoId); return n; });
+  const allSel = itens.length > 0 && itens.every(i => sel.has(i.produtoId));
+  const toggleAll = () => setSel(allSel ? new Set() : new Set(itens.map(i => i.produtoId)));
+  const gerarPesquisa = () => {
+    const ids = [...sel]; if (!ids.length) { setMsg('Selecione ao menos 1 produto.'); return; }
+    setBaixando(true);
+    API.post('/precificacao/pesquisa/planilha', { produtoIds: ids }, { responseType: 'blob' })
+      .then(res => { const url = URL.createObjectURL(new Blob([res.data])); const a = document.createElement('a'); a.href = url; a.download = 'PESQUISA_PRECO_MOTOR.xlsx'; a.click(); URL.revokeObjectURL(url); })
+      .catch(() => setMsg('⚠️ Erro ao gerar a planilha.')).finally(() => setBaixando(false));
+  };
+
+  const corNivel = n => n == null ? '#e2e8f0' : ['#eef2ff', '#e0e7ff', '#c7d2fe', '#a5b4fc', '#818cf8', '#6366f1', '#4f46e5', '#4338ca', '#3730a3', '#312e81'][Math.max(0, Math.min(9, n - 1))];
+  const corGrupo = { 'PRESCRIÇÃO': '#2c5577', 'GENÉRICO': '#15803d', 'SIMILAR': '#b45309', 'PERFUMARIA': '#be185d' };
+
+  return (<>
+    <FiltroBar>
+      <label style={UI.fld}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...UI.inp, minWidth: 160 }}><option value="">Rede (todas)</option>{(lojas || []).map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>
+      <label style={UI.fld}>Comprador<select value={comp} onChange={e => setComp(e.target.value)} style={UI.inp}><option value="">Todos</option>{(comps || []).map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
+      <label style={UI.fld}>Classificação<select value={classif} onChange={e => setClassif(e.target.value)} style={{ ...UI.inp, minWidth: 160 }}><option value="">Todas</option>{(classifs || []).map(x => <option key={x.id} value={x.id}>{x.principal ? x.nome : '— ' + x.nome}</option>)}</select></label>
+      <CampoPeriodo {...per} diasOpc={[30, 60, 90, 120, 180]} />
+      <label style={UI.fld}>Grupo<select value={grupo} onChange={e => setGrupo(e.target.value)} style={UI.inp}><option value="">Todos</option>{gruposAll.map(g => <option key={g} value={g}>{g}</option>)}</select></label>
+      <label style={UI.fld}>Curva<select value={curva} onChange={e => setCurva(e.target.value)} style={{ ...UI.inp, width: 70 }}><option value="">Todas</option>{CURVAS.map(c => <option key={c} value={c}>{c}</option>)}</select></label>
+      <label style={UI.fld}>Subgrupo<select value={subF} onChange={e => setSubF(e.target.value)} style={UI.inp}><option value="">Todos</option>{subgrupos.map(s => <option key={s} value={s}>{s}</option>)}</select></label>
+      <label style={UI.fld}>Mostrar<select value={alerta} onChange={e => setAlerta(e.target.value)} style={UI.inp}><option value="">Tudo</option><option value="abaixo">⚠️ Abaixo do custo</option><option value="acima">⬆️ Acima do PMC</option><option value="ajustados">✏️ Ajustados</option></select></label>
+      {gestao && <button onClick={() => setCfgAberto(true)} style={{ ...UI.btn, cursor: 'pointer' }}>⚙️ Níveis</button>}
+      <button onClick={() => carregar(true)} style={{ ...UI.btn, cursor: 'pointer' }}>🔄 Atualizar</button>
+    </FiltroBar>
+
+    {cfgAberto && d && <ConfigMotorModal API={API} config={d.config} onClose={() => setCfgAberto(false)} onSaved={() => carregar(true)} />}
+
+    {carreg && !d ? <div style={UI.card}>⏳ Carregando o motor do ERP…</div> :
+     !d ? <div style={UI.card}>⚠️ Não foi possível carregar (ERP indisponível). Tente Atualizar.</div> :
+     d.erro ? <div style={UI.card}>⚠️ {d.erro}</div> :
+     d.semComprador ? <div style={UI.card}>O comprador selecionado não tem grupos/classificações vinculados.</div> : <>
+
+      <KpiGrid>
+        <Kpi label="Itens" valor={num(d.total)} sub={d.mostrando < d.total ? `mostrando ${num(d.mostrando)}` : (d.nMeses + ' ' + (d.nMeses > 1 ? 'meses' : 'mês'))} />
+        <Kpi label="⚠️ Abaixo do custo" valor={nAbaixo} cor={nAbaixo ? CORES.alerta : CORES.ok} />
+        <Kpi label="⬆️ Acima do PMC" valor={nAcima} cor={nAcima ? CORES.alerta : CORES.ok} />
+        <Kpi label="✏️ Ajustados" valor={nAjust} cor={nAjust ? CORES.marca : undefined} />
+        {totalLB && <Kpi label="💰 Ganho de lucro / mês" valor={brl0(totalLB.ganhoLucroMes)} cor={totalLB.ganhoLucroMes > 0 ? CORES.ok : totalLB.ganhoLucroMes < 0 ? CORES.alerta : undefined} sub="simulação × atual" />}
+      </KpiGrid>
+
+      {lb.length > 0 && <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
+        <div style={{ padding: '10px 14px 4px', fontWeight: 700, fontSize: 13.5 }}>📊 Lucro Bruto — Atual × Ajustado <span style={{ fontWeight: 400, color: CORES.suave, fontSize: 11.5 }}>(média mensal · sobre o conjunto filtrado)</span></div>
+        <table style={UI.tabela}>
+          <thead><tr>{['Recorte', 'Itens', 'Venda líq./mês (atual)', 'LB/mês (atual)', 'Margem', 'Venda líq./mês (ajust.)', 'LB/mês (ajust.)', 'Margem', 'Ganho/mês'].map((h, i) => <th key={h} style={i >= 1 ? thR : UI.th}>{h}</th>)}</tr></thead>
+          <tbody>{lb.map(b => <tr key={b.chave} style={{ background: b.chave === 'total' ? '#f1f5f9' : b.chave === 'medicamentos' ? '#fafafa' : '#fff', fontWeight: b.chave === 'total' ? 700 : 400 }}>
+            <td style={UI.td}>{b.titulo}</td>
+            <td style={tdR}>{num(b.itens)}</td>
+            <td style={tdR}>{brl0(b.atual.liquidoMes)}</td>
+            <td style={tdR}>{brl0(b.atual.lucroBrutoMes)}</td>
+            <td style={{ ...tdR, color: b.atual.margem < 0 ? CORES.alerta : CORES.suave }}>{pctTxt(b.atual.margem)}</td>
+            <td style={tdR}>{brl0(b.ajustado.liquidoMes)}</td>
+            <td style={tdR}>{brl0(b.ajustado.lucroBrutoMes)}</td>
+            <td style={{ ...tdR, fontWeight: 700, color: b.ajustado.margem < 0 ? CORES.alerta : CORES.ok }}>{pctTxt(b.ajustado.margem)}</td>
+            <td style={{ ...tdR, fontWeight: 800, color: b.ganhoLucroMes > 0 ? CORES.ok : b.ganhoLucroMes < 0 ? CORES.alerta : CORES.suave }}>{b.ganhoLucroMes > 0 ? '+' : ''}{brl0(b.ganhoLucroMes)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+
+      <div style={{ ...UI.card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span style={{ fontSize: 12.5, color: CORES.suave }}><b>{sel.size}</b> selecionado(s) p/ pesquisa de preço</span>
+        <button onClick={gerarPesquisa} disabled={!sel.size || baixando} style={{ ...UI.btn, cursor: sel.size ? 'pointer' : 'default', background: sel.size ? CORES.marca : '#cbd5e1', color: '#fff', borderColor: 'transparent', fontWeight: 700 }}>{baixando ? '…' : `⬇️ Gerar planilha de pesquisa (${sel.size})`}</button>
+        {msg && <span style={{ fontSize: 12, color: msg[0] === '⚠' ? CORES.alerta : CORES.suave, fontWeight: 600 }}>{msg}</span>}
+      </div>
+
+      <div style={{ ...UI.card, padding: 0, overflowX: 'auto' }}>
+        <table style={{ ...UI.tabela, minWidth: 1050 }}>
+          <thead><tr>
+            {gestao && <th style={{ ...UI.th, width: 26 }}><input type="checkbox" checked={allSel} onChange={toggleAll} title="selecionar todos" /></th>}
+            {['Produto', 'Nv', 'Qtd', 'PMC', 'Custo un.', 'Preço atual', 'Ajuste', 'Preço final', 'Var.', ''].map((h, i) => <th key={h + i} style={(i >= 1 && i <= 5) || i === 7 || i === 8 ? thR : UI.th}>{h}</th>)}
+          </tr></thead>
+          <tbody>
+            {itens.length === 0 && <tr><td colSpan={gestao ? 11 : 10} style={{ ...UI.td, padding: 16, color: CORES.suave }}>Nenhum item no período/filtro.</td></tr>}
+            {itens.map(it => (
+              <tr key={it.produtoId} style={{ background: it.abaixoCusto ? '#fef2f2' : it.ajuste ? '#f0fdf4' : '#fff' }}>
+                {gestao && <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={sel.has(it.produtoId)} onChange={() => toggleSel(it)} /></td>}
+                <td style={{ ...UI.td, maxWidth: 260 }}>
+                  <div style={{ fontWeight: 600, fontSize: 12.5 }}>{it.produto}</div>
+                  <div style={{ fontSize: 10, color: CORES.fraco, display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center', marginTop: 2 }}>
+                    {it.ean && <span>🔖 {it.ean}</span>}
+                    <span style={{ background: (corGrupo[it.grupo] || '#64748b') + '22', color: corGrupo[it.grupo] || '#64748b', borderRadius: 5, padding: '0 5px', fontWeight: 700 }}>{it.grupo}</span>
+                    {it.curva && <span style={{ background: '#f1f5f9', borderRadius: 5, padding: '0 5px' }}>curva {it.curva}</span>}
+                    {gestao ? <select value={subgrupos.includes(it.subgrupo) ? it.subgrupo : ''} onChange={e => mudarSubgrupo(it, e.target.value)} title={it.subgrupoAuto ? 'auto (por curva) — clique p/ fixar' : 'subgrupo fixado'} style={{ fontSize: 10, border: '1px solid ' + (it.subgrupoAuto ? '#e2e8f0' : '#c7d2fe'), borderRadius: 5, padding: '0 2px', color: it.subgrupoAuto ? '#94a3b8' : '#4338ca', background: it.subgrupoAuto ? '#fff' : '#eef2ff' }}>
+                        {subgrupos.map(s => <option key={s} value={s}>{s}{it.subgrupoAuto && s === it.subgrupo ? ' (auto)' : ''}</option>)}
+                      </select>
+                      : <span style={{ color: it.subgrupoAuto ? '#94a3b8' : '#4338ca' }}>{it.subgrupo}</span>}
+                    {it.laboratorio && <span>🏭 {it.laboratorio}</span>}
+                  </div>
+                </td>
+                <td style={{ ...tdR, padding: '4px 6px' }}><span style={{ background: corNivel(it.nivel), color: it.nivel >= 5 ? '#fff' : '#334155', borderRadius: 6, padding: '1px 7px', fontWeight: 700, fontSize: 11.5 }}>{it.nivel == null ? '—' : it.nivel}</span></td>
+                <td style={tdR}>{num(it.qtd)}</td>
+                <td style={tdR}>{it.pmc == null ? '—' : brl(it.pmc)}</td>
+                <td style={tdR}>{it.custoUnit == null ? '—' : brl(it.custoUnit)}</td>
+                <td style={tdR}>{it.precoAtual == null ? '—' : brl(it.precoAtual)}
+                  <div style={{ fontSize: 9.5, color: CORES.fraco }}>mg {pctTxt(it.margemAtualPct)} · desc {pctTxt(it.descAtualPct)}</div></td>
+                <td style={UI.td}><LinhaAjuste it={it} disabled={!gestao} onApply={(m, v) => aplicarAjuste(it, m, v)} onLimpar={() => limparAjuste(it)} /></td>
+                <td style={{ ...tdR, fontWeight: 700 }}>{it.precoFinal == null ? '—' : brl(it.precoFinal)}
+                  <div style={{ fontSize: 9.5, color: it.margemFinalPct < 0 ? CORES.alerta : CORES.ok }}>mg {pctTxt(it.margemFinalPct)} · mk {pctTxt(it.markupFinalPct)}</div></td>
+                <td style={{ ...tdR, fontWeight: 700, color: it.variacaoPct > 0 ? CORES.ok : it.variacaoPct < 0 ? CORES.alerta : CORES.suave }}>{it.variacaoPct == null ? '—' : (it.variacaoPct > 0 ? '+' : '') + it.variacaoPct + '%'}</td>
+                <td style={{ ...UI.td, fontSize: 10.5, whiteSpace: 'nowrap' }}>{it.abaixoCusto && <span style={{ color: CORES.alerta, fontWeight: 700 }}>⚠️ abaixo</span>}{it.acimaPmc && <span style={{ color: '#b45309', fontWeight: 700, marginLeft: 4 }}>⬆️ &gt;PMC</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p style={{ fontSize: 11.5, color: CORES.suave }}>💡 O <b>motor</b> puxa a venda do período (bruto/desconto/líquido/CMV) do ERP e calcula <b>nível</b> (faixa de PMC), <b>margem/markup/desconto</b> atuais. Ajuste por <b>preço, desconto ou markup</b> e veja o <b>preço final</b>, os alertas (abaixo do custo / acima do PMC) e o impacto no <b>Lucro Bruto</b>. Selecione itens e <b>gere a planilha de pesquisa de preço</b> direto daqui.</p>
+    </>}
   </>);
 }

@@ -762,30 +762,34 @@ router.get('/orcamento/movimento', async (req, res) => {
   try {
     const unis = unisEmpresa(req.usuario.empresa_id, req.query.loja);
     if (!unis.length) return res.json({ movimento: [] });
+    // Respeita o PERÍODO filtrado — só os lançamentos entre as datas (não cai mais no extrato geral
+    // da conta, que misturava novembro/outubro). Período sem lançamento vem vazio. (Joe 2026-12-03)
     let rows = await orcamento.orcamentoMovimento(unis, { de: req.query.de, ate: req.query.ate, contas: req.query.contas });
     let fallback = false;
-    // Clicar no nome da loja tem que SEMPRE trazer os lançamentos da conta no ERP. Se o período
-    // informado não tem movimento nessa conta (ex.: 1º dia do mês, nada lançado ainda) mas a conta
-    // tem saldo, mostramos o EXTRATO que compõe o saldo — todos os lançamentos até a data final
-    // informada — em vez de deixar a tela vazia. Com movimento no período, respeita a data informada.
-    if (!rows.length && req.query.contas) {
-      const extrato = await orcamento.orcamentoMovimento(unis, { de: null, ate: req.query.ate, contas: req.query.contas });
-      if (extrato.length) { rows = extrato; fallback = true; }
-    }
     // Comprovação de cada GASTO: o gerente anexa a foto pelo portal (ref_orcamento = id do lançamento).
     // A gestão abre o anexo aqui e valida fiscal / não fiscal; sem anexo fica PENDENTE.
     const emp = req.usuario.empresa_id;
     const ids = rows.filter(r => !r.credito && r.mov_id).map(r => String(r.mov_id));
-    const comp = {};
+    // Cada gasto pode ter VÁRIOS anexos (o responsável comprova com 1+ fotos pelo portal). O veredito
+    // fiscal é do GASTO (vale p/ todos os anexos): 1 fiscal, 0 não fiscal, 2 sem lançamento, null a validar.
+    const byMov = {};
     if (ids.length) {
       const ph = ids.map(() => '?').join(',');
-      db.prepare(`SELECT id, ref_orcamento, tipo_mime, fiscal, nome, criado_por FROM tesouraria_anexo WHERE empresa_id=? AND ref_orcamento IN (${ph})`).all(emp, ...ids)
-        .forEach(a => { comp[String(a.ref_orcamento)] = { anexoId: a.id, temFoto: !!a.tipo_mime, fiscal: a.fiscal, nome: a.nome, por: a.criado_por }; });
+      db.prepare(`SELECT id, ref_orcamento, tipo_mime, fiscal, nome, criado_por FROM tesouraria_anexo WHERE empresa_id=? AND tipo='orcamento' AND ref_orcamento IN (${ph})`).all(emp, ...ids)
+        .forEach(a => {
+          const k = String(a.ref_orcamento);
+          const e = byMov[k] || (byMov[k] = { anexos: [], fiscal: null });
+          if (a.tipo_mime) e.anexos.push({ anexoId: a.id, nome: a.nome, por: a.criado_por });
+          if (a.fiscal != null) e.fiscal = a.fiscal;
+        });
     }
     const movimento = rows.map(r => {
       if (r.credito) return { ...r }; // verba (crédito do escritório) não precisa de comprovação
-      const c = comp[String(r.mov_id)] || null;
-      return { ...r, comprovacao: c, comprovStatus: c ? (c.fiscal == null ? 'validar' : (c.fiscal ? 'fiscal' : 'nao_fiscal')) : 'pendente' };
+      const e = byMov[String(r.mov_id)] || null;
+      const fiscal = e ? e.fiscal : null;
+      const temFoto = !!(e && e.anexos.length);
+      const comprovStatus = fiscal === 1 ? 'fiscal' : fiscal === 0 ? 'nao_fiscal' : fiscal === 2 ? 'sem_lancamento' : (temFoto ? 'validar' : 'pendente');
+      return { ...r, comprovacao: e ? { anexos: e.anexos, temFoto, fiscal } : null, comprovStatus };
     });
     res.json({ movimento, fallback });
   } catch (e) { res.status(503).json({ erro: 'ERP indisponível para o movimento do orçamento.', detalhe: String(e.message || e) }); }
@@ -810,6 +814,29 @@ router.put('/orcamento/comprovacao/:anexoId/fiscal', exigePerfil(...PERFIS_ESCRI
   db.prepare("UPDATE tesouraria_anexo SET fiscal=?, fiscal_conf_por=?, fiscal_conf_em=datetime('now') WHERE id=? AND empresa_id=?")
     .run(fiscal, (req.usuario.nome || req.usuario.id || null), req.params.anexoId, emp);
   res.json({ ok: true, fiscal });
+});
+
+// Gestão classifica o GASTO inteiro (vale p/ todos os anexos do lançamento): fiscal(1) / não fiscal(0) /
+// sem lançamento(2) / a validar(null). Funciona mesmo sem anexo — nesse caso cria uma linha só de veredito.
+router.put('/orcamento/comprovacao/by-mov/:movId', exigePerfil(...PERFIS_ESCRITA), (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const mov = String(req.params.movId || '');
+  if (!mov) return res.status(400).json({ erro: 'Lançamento inválido.' });
+  let f = req.body && req.body.fiscal;
+  f = (f === 1 || f === '1' || f === true) ? 1 : (f === 0 || f === '0' || f === false) ? 0 : (f === 2 || f === '2' || f === 'sem') ? 2 : null;
+  const quem = req.usuario.nome || req.usuario.id || null;
+  const existe = db.prepare("SELECT COUNT(*) n FROM tesouraria_anexo WHERE empresa_id=? AND tipo='orcamento' AND ref_orcamento=?").get(emp, mov);
+  if (existe.n > 0) {
+    db.prepare("UPDATE tesouraria_anexo SET fiscal=?, fiscal_conf_por=?, fiscal_conf_em=datetime('now') WHERE empresa_id=? AND tipo='orcamento' AND ref_orcamento=?").run(f, quem, emp, mov);
+  } else if (f != null) {
+    // gasto sem anexo (ex.: marcar "sem lançamento"): grava uma linha de veredito sem arquivo.
+    const b = req.body || {};
+    db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,plano_contas,nome,tipo_mime,dados,origem,criado_por,fiscal,fiscal_conf_por,fiscal_conf_em,ref_orcamento)
+      VALUES (?,?,?,?,'orcamento',?,?,?,?,NULL,NULL,'gestao',?,?,?,datetime('now'),?)`)
+      .run(uuidv4(), emp, b.loja_id || '', (b.data || new Date().toISOString().slice(0, 10)), b.descricao || 'Gasto do orçamento',
+        b.valor != null && b.valor !== '' ? Number(b.valor) : null, b.plano_contas || null, 'veredito', quem, f, quem, mov);
+  }
+  res.json({ ok: true, fiscal: f });
 });
 
 // Gestão abre o anexo (foto/PDF) da comprovação do orçamento.

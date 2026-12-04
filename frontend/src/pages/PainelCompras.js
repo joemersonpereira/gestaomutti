@@ -30,7 +30,8 @@ export default function PainelCompras() {
   const gestao = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria'].includes(usuario.funcao);
   const diretoria = ['Diretor Geral', 'Gestor Geral'].includes(usuario.funcao); // só Diretoria cadastra meta/premiação
   const [aba, setAba] = useState('meusetor');
-  const [lateral, setLateral] = useState(() => { try { return localStorage.getItem('compras_lateral') !== '0'; } catch (e) { return true; } });
+  // Padrão: SEMPRE recolhido ao acessar (Joe 2026-12-03) — abre só quando o usuário clicar no botão.
+  const [lateral, setLateral] = useState(false);
   const [wide, setWide] = useState(typeof window !== 'undefined' ? window.innerWidth >= 1120 : true);
   useEffect(() => { const f = () => setWide(window.innerWidth >= 1120); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
   const setLat = v => { setLateral(v); try { localStorage.setItem('compras_lateral', v ? '1' : '0'); } catch (e) { } };
@@ -907,13 +908,17 @@ function Remanejamento({ API, gestao }) {
   const [dias, setDias] = useState(7);
   const [filtroSt, setFiltroSt] = useState(''); // '' = todas · 'A' · 'S' · 'E'
   const [erro, setErro] = useState('');
+  const [mostrarArq, setMostrarArq] = useState(false); // ver os pedidos arquivados (resolvidos só no app)
   useEffect(() => { API.get('/compras/metas').then(r => { const v = r.data.metas?.transf_dias?.usado; if (v) setDias(Number(v)); }).catch(() => {}); API.get('/compras/compradores').then(r => setComps(r.data.compradores || [])).catch(() => {}); }, [API]);
-  const carregar = useCallback((d, lj, cp) => {
+  const carregar = useCallback((d, lj, cp, arq) => {
     setErro(''); setDados(null);
-    API.get('/compras/pedidos-transferencia-pendentes', { params: { dias: d, loja: lj || undefined, comprador: cp || undefined } })
+    API.get('/compras/pedidos-transferencia-pendentes', { params: { dias: d, loja: lj || undefined, comprador: cp || undefined, arquivados: arq ? 1 : undefined } })
       .then(r => setDados(r.data)).catch(e => setErro(e.response?.data?.erro || 'Falha ao carregar.'));
   }, [API]);
-  useEffect(() => { carregar(dias, loja, comprador); }, [carregar, dias, loja, comprador]);
+  useEffect(() => { carregar(dias, loja, comprador, mostrarArq); }, [carregar, dias, loja, comprador, mostrarArq]);
+  const recarregar = () => carregar(dias, loja, comprador, mostrarArq);
+  const arquivarPedidos = (itens, motivo) => API.post('/compras/pedidos-transferencia/arquivar', { itens, motivo: motivo || '' }).then(() => { setDrill(null); recarregar(); }).catch(e => alert(e.response?.data?.erro || 'Falha ao arquivar.'));
+  const restaurarPedido = (codigo) => API.delete(`/compras/pedidos-transferencia/arquivar/${codigo}`).then(() => { setDrill(null); recarregar(); }).catch(() => {});
   const STATUS_OPC = dados?.statusOpcoes || [['', 'Todas'], ['A', 'Aberta'], ['S', 'Em separação'], ['E', 'Em trânsito']];
 
   const COLS_T = [
@@ -926,6 +931,7 @@ function Remanejamento({ API, gestao }) {
     { k: 'valor', label: 'Valor', get: t => t.valor || 0, tipo: 'num', center: true },
   ];
   const transfFiltradas = (dados?.transferencias || []).filter(t => !filtroSt || t.status === filtroSt);
+  const alvosBulk = transfFiltradas.filter(t => !t.arquivado && t.atrasada); // candidatos ao arquivar em lote
   const { linhas: linhasT, ordem: ordemT, clicar: clicarT, seta: setaT } = useOrdenavel(transfFiltradas, COLS_T, { col: 'dias', dir: 'desc' });
   const [drill, setDrill] = useState(null); const [itensDrill, setItensDrill] = useState(null);
   const abrir = (t) => { setDrill(t); setItensDrill(null); API.get(`/compras/pedidos-transferencia/${t.id}/itens`).then(r => setItensDrill(r.data.itens || [])).catch(() => setItensDrill([])); };
@@ -936,7 +942,7 @@ function Remanejamento({ API, gestao }) {
 
   return (
     <div>
-      <MetasInline API={API} gestao={gestao} chaves={['transf_dias']} onSaved={() => carregar(dias, loja, comprador)} />
+      <MetasInline API={API} gestao={gestao} chaves={['transf_dias']} onSaved={recarregar} />
       <div style={{ marginBottom: 10, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <LojaSelect lojas={lojas} value={loja} onChange={setLoja} />
         <select value={comprador} onChange={e => setComprador(e.target.value)} style={{ ...s.inp, padding: '6px 8px' }} title="filtrar transferências que têm produtos deste comprador">
@@ -963,13 +969,19 @@ function Remanejamento({ API, gestao }) {
       <div style={{ fontSize: 11.5, color: '#64748b', background: '#f8fafc', border: '1px solid #eef2f0', borderRadius: 8, padding: '7px 11px', marginBottom: 10 }}>
         <b>O que é cada situação:</b> <span style={{ color: '#666' }}>⬜ <b>Aberta</b> — pedido de transferência criado, ainda não começou a separar.</span> · <span style={{ color: '#B7791F' }}>🟨 <b>Em separação</b> — a loja de origem está separando os produtos.</span> · <span style={{ color: '#2E5C9E' }}>🟦 <b>Em trânsito</b> — já saiu da origem e está a caminho do destino.</span>
       </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+        {gestao && !mostrarArq && alvosBulk.length > 0 && <button onClick={() => { if (window.confirm(`Arquivar ${alvosBulk.length} pedido(s) parado(s) há mais de ${dias} dias?\n\nEles somem desta tela (o ERP é só leitura — o pedido continua lá como está). Dá pra restaurar depois.`)) arquivarPedidos(alvosBulk.map(t => ({ codigo: t.codigo, origem: t.origem, destino: t.destino })), `parado +${dias}d`); }} style={{ border: '1px solid #e3b7b7', background: '#fdf1f1', color: '#b45309', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>🗄️ Arquivar os {alvosBulk.length} parados há +{dias}d</button>}
+        {((dados.nOcultos || 0) > 0 || mostrarArq) && <button onClick={() => setMostrarArq(v => !v)} style={{ border: '1px solid ' + (mostrarArq ? '#0d6b5e' : '#e3e8ea'), background: mostrarArq ? '#eef7f2' : '#fff', color: mostrarArq ? '#0d6b5e' : '#555', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{mostrarArq ? '↩️ Voltar aos pendentes' : `🗄️ Ver ocultos (${dados.nOcultos || 0})`}</button>}
+        {!mostrarArq && (dados.nExecCancelada || 0) > 0 && <span style={{ fontSize: 11.5, color: '#888' }}>🚫 {dados.nExecCancelada} com execução já cancelada no ERP — ocultos automaticamente.</span>}
+        {mostrarArq && <span style={{ fontSize: 11.5, color: '#888' }}>Ocultos = 🚫 execução cancelada no ERP (automático) + 🗄️ arquivados por você. Clique numa linha para ver/restaurar.</span>}
+      </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={s.tab}>
           <thead><tr>{COLS_T.map(c => <ThOrd key={c.k} c={c} ordem={ordemT} clicar={clicarT} seta={setaT} base={s.th} />)}</tr></thead>
           <tbody>
             {linhasT.map(t => (
               <tr key={t.id} onClick={() => abrir(t)} title="ver os produtos desta transferência" style={{ borderTop: '1px solid #f0f0f0', background: t.atrasada ? '#FDF6F5' : '#fff', cursor: 'pointer' }}>
-                <td style={s.td}><span style={{ ...s.badge, background: t.status === 'E' ? '#EAF1FB' : t.status === 'S' ? '#FCF3E2' : '#F0F0F0', color: t.status === 'E' ? '#2E5C9E' : t.status === 'S' ? '#B7791F' : '#666' }}>{t.statusLabel}</span></td>
+                <td style={s.td}><span style={{ ...s.badge, background: t.status === 'E' ? '#EAF1FB' : t.status === 'S' ? '#FCF3E2' : '#F0F0F0', color: t.status === 'E' ? '#2E5C9E' : t.status === 'S' ? '#B7791F' : '#666' }}>{t.statusLabel}</span>{t.oculto && <div style={{ fontSize: 10, fontWeight: 700, marginTop: 3, color: t.execCancelada ? '#C0392B' : '#B7791F' }}>{t.execCancelada ? '🚫 execução cancelada' : '🗄️ arquivado'}</div>}</td>
                 <td style={{ ...s.td, color: '#555', whiteSpace: 'nowrap' }}>{dataBR(t.data)}</td>
                 <td style={{ ...s.td, color: '#888' }}>#{t.codigo}</td>
                 <td style={{ ...s.td, fontWeight: 600 }}>{t.origem} <span style={{ color: '#bbb' }}>→</span> {t.destino}</td>
@@ -993,6 +1005,12 @@ function Remanejamento({ API, gestao }) {
               <button onClick={() => setDrill(null)} style={s.btnMini}>✕</button>
             </div>
             <div style={{ fontSize: 12, color: '#888', margin: '4px 0 10px' }}>{drill.statusLabel} · parado há {drill.dias}d · {drill.itens} item(ns) · {brl(drill.valor)}</div>
+            {drill.execCancelada && <div style={{ fontSize: 12, color: '#C0392B', background: '#fdf1f1', border: '1px solid #f0c9c4', borderRadius: 8, padding: '7px 11px', marginBottom: 10 }}>🚫 A <b>execução</b> desta transferência já foi <b>cancelada no ERP</b> — por isso o pedido está oculto automaticamente. Não precisa fazer nada; se precisar de verdade, recrie a transferência no ERP.</div>}
+            {gestao && <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+              {drill.arquivado
+                ? <button onClick={() => restaurarPedido(drill.codigo)} style={{ border: '1px solid #cdd7d3', background: '#fff', color: '#0d6b5e', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>↺ Restaurar (voltar para pendentes)</button>
+                : !drill.execCancelada && <button onClick={() => { if (window.confirm(`Arquivar o pedido #${drill.codigo}?\n\nEle some da tela de pendentes (o ERP é só leitura — o pedido continua lá). Use isto quando a transferência já foi resolvida/cancelada no ERP. Dá pra restaurar depois.`)) arquivarPedidos([{ codigo: drill.codigo, origem: drill.origem, destino: drill.destino }]); }} style={{ border: '1px solid #e3b7b7', background: '#fdf1f1', color: '#b45309', borderRadius: 8, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>🗄️ Arquivar este pedido</button>}
+            </div>}
             {!itensDrill ? <div style={{ fontSize: 13, color: '#888' }}>Carregando produtos…</div> : (
               <div style={{ overflowX: 'auto' }}>
                 <table style={s.tab}>
@@ -1101,13 +1119,13 @@ function MetasInline({ API, gestao, chaves, onSaved, comprador, compradorNome })
   return (
     <div style={{ ...s.card, background: '#FBFAF7', borderColor: '#EDE7DA', padding: '10px 14px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-        <div style={{ fontSize: 12.5, color: '#7A6E52' }}>🎯 <b>Metas {comprador ? `de ${compradorNome || 'comprador'}` : 'desta tela (geral)'}:</b> {itens.map(([k, m]) => <span key={k} style={s.tag}>{m.label}: {fmt(m)}{m.un && m.un !== 'R$' ? m.un : ''}</span>)}</div>
-        {gestao && <button onClick={() => setOpen(o => !o)} style={s.btnMini}>{open ? 'Fechar' : (comprador ? 'Ajustar metas do comprador' : 'Ajustar metas')}</button>}
+        <div style={{ fontSize: 12.5, color: '#7A6E52' }}>🎯 <b>Metas {comprador ? `de ${compradorNome || 'comprador'}` : 'desta tela (geral)'}:</b> {itens.map(([k, m]) => <span key={k} style={s.tag} title={m.doMeuSetor ? 'Vem do Meu Setor de Compras (editar lá)' : undefined}>{m.label}: {fmt(m)}{m.un && m.un !== 'R$' ? m.un : ''}{m.doMeuSetor ? ' · 🏆 Meu Setor' : ''}</span>)}</div>
+        {gestao && itens.some(([, m]) => !m.doMeuSetor) && <button onClick={() => setOpen(o => !o)} style={s.btnMini}>{open ? 'Fechar' : (comprador ? 'Ajustar metas do comprador' : 'Ajustar metas')}</button>}
       </div>
       {open && (
         <div style={{ marginTop: 10, borderTop: '1px solid #EDE7DA', paddingTop: 10, display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           {comprador && <div style={{ width: '100%', fontSize: 11.5, color: '#8a7a54' }}>Editando as metas <b>só de {compradorNome || 'este comprador'}</b>. Em branco = herda a meta geral.</div>}
-          {itens.map(([k, m]) => (
+          {itens.filter(([, m]) => !m.doMeuSetor).map(([k, m]) => (
             <label key={k} style={s.lbl}>{m.label} {m.un ? `(${m.un})` : ''}
               <input type="number" step="any" defaultValue={m.valor ?? ''} placeholder={comprador ? `geral ${m.geral ?? m.sugerido ?? ''}` : `sugerida ${m.sugerido ?? ''}`}
                 onChange={e => setDraft(d => ({ ...d, [k]: e.target.value }))} style={{ ...s.inp, width: 150 }} />
@@ -1115,6 +1133,7 @@ function MetasInline({ API, gestao, chaves, onSaved, comprador, compradorNome })
           ))}
           <button onClick={salvar} style={s.btn}>Salvar metas</button>
           <span style={{ fontSize: 11, color: '#aaa' }}>Deixe em branco para {comprador ? 'herdar a meta geral' : 'voltar à meta sugerida'}.</span>
+          {itens.some(([, m]) => m.doMeuSetor) && <div style={{ width: '100%', fontSize: 11, color: '#8a7a54' }}>🏆 <b>{itens.filter(([, m]) => m.doMeuSetor).map(([, m]) => m.label).join(', ')}</b> vêm do <b>Meu Setor de Compras</b> (aba 🏆 Meu Setor / 🎯 Metas) — edite por lá p/ não ter meta em dois lugares.</div>}
         </div>
       )}
     </div>

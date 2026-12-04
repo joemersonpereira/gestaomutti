@@ -54,6 +54,19 @@ function config(emp, compradorId) {
     };
   });
 }
+// Meta RESOLVIDA de UM indicador (comprador → global → padrão do catálogo). Leve: 2 lookups, sem apurar.
+// Fonte única de metas do setor — usada por outras telas (ex.: Ruptura) p/ não duplicar a meta.
+function metaDe(emp, chave, compradorId = null) {
+  const c = CATALOGO.find(x => x.chave === chave);
+  if (!c) return null;
+  if (compradorId) {
+    const r = db.prepare('SELECT meta FROM compras_meusetor_meta WHERE empresa_id=? AND comprador_id=? AND chave=?').get(emp, Number(compradorId), chave);
+    if (r && r.meta != null) return Number(r.meta);
+  }
+  const g = db.prepare('SELECT meta FROM compras_meusetor_indicador WHERE empresa_id=? AND chave=?').get(emp, chave);
+  if (g && g.meta != null) return Number(g.meta);
+  return c.meta;
+}
 function setConfig(emp, { chave, pilar, peso, meta, direcao, ativo, mercado, comprador_id } = {}) {
   if (!CATALOGO.find(c => c.chave === chave)) throw new Error('Indicador desconhecido.');
   const cur = config(emp, comprador_id).find(c => c.chave === chave);
@@ -264,4 +277,4 @@ function removePremioPessoa(emp, comprador_id, colaborador_id) {
   return { ok: true };
 }
 
-module.exports = { CATALOGO, config, setConfig, pilaresConfig, setPilar, removerPilar, premioConfig, setPremioConfig, realizadoMap, setRealizado, apurar, listPremioPessoas, setPremioPessoa, removePremioPessoa };
+module.exports = { CATALOGO, config, setConfig, metaDe, pilaresConfig, setPilar, removerPilar, premioConfig, setPremioConfig, realizadoMap, setRealizado, apurar, listPremioPessoas, setPremioPessoa, removePremioPessoa };

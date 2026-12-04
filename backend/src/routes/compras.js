@@ -5,6 +5,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
 const { listarGruposCompra, listarClassificacoes, transferenciasPendentes, itensTransferencia, pedidosTransferenciaPendentes, itensPedidoTransferencia } = require('../lib/comprasErp');
+const transfArq = require('../lib/transferenciaArquivo');
 const { termometroFornecedores, compraAnoCorrente, FAIXA_VISITA, divergenciasFornecedor } = require('../lib/fornecedorErp');
 const { eficienciaCompradores, capturarSnapshot, conciliacaoComprador, pedidosPendentesDetalhe, itensPedido } = require('../lib/eficienciaCompradorErp');
 const { orcamentoCompra, getConfig } = require('../lib/orcamentoCompraErp'); // restaurado do git (27e1724)
@@ -396,8 +397,18 @@ router.get('/pedidos-transferencia-pendentes', compCache, async (req, res) => {
   try {
     const dias = Number(req.query.dias) || 7;
     const unis = req.query.loja ? unisEmpresa(req.usuario.empresa_id, req.query.loja) : null;
-    res.json(await pedidosTransferenciaPendentes(dias, unis, { empresaId: req.usuario.empresa_id, compradorId: req.query.comprador || null }));
+    const arquivados = transfArq.codigosSet(req.usuario.empresa_id);
+    res.json(await pedidosTransferenciaPendentes(dias, unis, { empresaId: req.usuario.empresa_id, compradorId: req.query.comprador || null, arquivados, incluirArquivados: req.query.arquivados === '1' }));
   } catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
+});
+// Arquivar / restaurar pedido(s) de transferência (só no app; o ERP é somente leitura). compInval limpa o cache.
+router.post('/pedidos-transferencia/arquivar', exigePerfil(...GESTAO_COMPRAS), compInval, (req, res) => {
+  try { res.json(transfArq.arquivar(req.usuario.empresa_id, (req.body || {}).itens || (req.body || {}).codigo, { motivo: (req.body || {}).motivo, usuario: req.usuario.nome || req.usuario.email })); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
+});
+router.delete('/pedidos-transferencia/arquivar/:codigo', exigePerfil(...GESTAO_COMPRAS), compInval, (req, res) => {
+  try { res.json(transfArq.desarquivar(req.usuario.empresa_id, req.params.codigo)); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
 });
 router.get('/pedidos-transferencia/:id/itens', async (req, res) => {
   try { res.json(await itensPedidoTransferencia(req.params.id)); }

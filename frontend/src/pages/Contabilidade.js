@@ -849,8 +849,9 @@ export function CartaoDespesas({ API }) {
     API.get(`/contabilidade/orcamento/movimento?${p.toString()}`).then(r => { setMov(r.data.movimento || []); setMovFallback(!!r.data.fallback); }).catch(() => {});
   }, [API, sel, qs]);
   // Abre o anexo da comprovação (foto/PDF) e marca fiscal/não fiscal (null = volta p/ "a validar").
-  const verAnexo = (c) => { if (!c || !c.anexoId) return; API.get(`/contabilidade/orcamento/comprovacao/${c.anexoId}/arquivo`, { responseType: 'blob' }).then(r => { const u = URL.createObjectURL(r.data); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60000); }).catch(() => {}); };
-  const setFiscal = (c, fiscal) => { if (!c || !c.anexoId) return; API.put(`/contabilidade/orcamento/comprovacao/${c.anexoId}/fiscal`, { fiscal }).then(() => carregarMov()).catch(() => {}); };
+  const verAnexo = (a) => { if (!a || !a.anexoId) return; API.get(`/contabilidade/orcamento/comprovacao/${a.anexoId}/arquivo`, { responseType: 'blob' }).then(r => { const u = URL.createObjectURL(r.data); window.open(u, '_blank'); setTimeout(() => URL.revokeObjectURL(u), 60000); }).catch(() => {}); };
+  // Veredito do GASTO (vale p/ todos os anexos): 1 fiscal, 0 não fiscal, 2 sem lançamento, null a validar.
+  const setFiscal = (l, fiscal) => { if (!l || !l.mov_id) return; API.put(`/contabilidade/orcamento/comprovacao/by-mov/${l.mov_id}`, { fiscal, valor: l.valor, plano_contas: l.plano_contas, descricao: l.descricao, data: l.data }).then(() => carregarMov()).catch(() => {}); };
   useEffect(() => { carregarMov(); }, [carregarMov]);
 
   const t = resumo.total || { verba: 0, gasto: 0, saldo: 0 };
@@ -931,31 +932,31 @@ export function CartaoDespesas({ API }) {
           )}
           <ScrollX>
             <table style={s.tbl}>
-              <thead><tr>{['Data', 'Tipo', 'Valor', 'Plano de contas', 'Documento', 'Descrição', 'Usuário', 'Comprovação'].map(h => <th key={h} style={h === 'Valor' ? { ...s.th, textAlign: 'right' } : s.th}>{h}</th>)}</tr></thead>
+              <thead><tr>{['Data', 'Comprovação', 'Valor', 'Plano de contas', 'Documento', 'Descrição', 'Usuário', 'Tipo'].map(h => <th key={h} style={h === 'Valor' ? { ...s.th, textAlign: 'right' } : s.th}>{h}</th>)}</tr></thead>
               <tbody>
                 {mov.map((l, i) => (
                   <tr key={i}>
                     <td style={s.td}>{l.data ? String(l.data).split('-').reverse().join('/') : '—'}</td>
-                    <td style={s.td}><span style={s.pill(l.credito ? { bg: '#dcfce7', fg: '#15803d' } : { bg: '#fef3c7', fg: '#b45309' })}>{l.credito ? 'Verba' : 'Gasto'}</span></td>
+                    <td style={s.td}>
+                      {l.credito ? <span style={{ color: '#cbd5e1' }}>—</span>
+                        : <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                            {l.comprovacao && (l.comprovacao.anexos || []).map(a => <button key={a.anexoId} onClick={() => verAnexo(a)} title={a.nome || 'anexo'} style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11.5, cursor: 'pointer', fontWeight: 600, color: '#0d6b5e' }}>📎 ver</button>)}
+                            <button onClick={() => setFiscal(l, l.comprovStatus === 'fiscal' ? null : 1)} style={{ border: '1px solid ' + (l.comprovStatus === 'fiscal' ? '#15803d' : '#cbd5e1'), background: l.comprovStatus === 'fiscal' ? '#15803d' : '#fff', color: l.comprovStatus === 'fiscal' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Fiscal</button>
+                            <button onClick={() => setFiscal(l, l.comprovStatus === 'nao_fiscal' ? null : 0)} style={{ border: '1px solid ' + (l.comprovStatus === 'nao_fiscal' ? '#64748b' : '#cbd5e1'), background: l.comprovStatus === 'nao_fiscal' ? '#64748b' : '#fff', color: l.comprovStatus === 'nao_fiscal' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Não fiscal</button>
+                            <button onClick={() => setFiscal(l, l.comprovStatus === 'sem_lancamento' ? null : 2)} style={{ border: '1px solid ' + (l.comprovStatus === 'sem_lancamento' ? '#b45309' : '#cbd5e1'), background: l.comprovStatus === 'sem_lancamento' ? '#b45309' : '#fff', color: l.comprovStatus === 'sem_lancamento' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Sem lançamento</button>
+                            {l.comprovStatus === 'validar' && <span style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>a validar</span>}
+                            {l.comprovStatus === 'pendente' && <span style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 600 }}>sem anexo</span>}
+                          </span>}
+                    </td>
                     <td style={{ ...s.tdNum, color: l.credito ? '#15803d' : '#b45309' }}>{brl(l.valor)}</td>
                     <td style={{ ...s.td, color: l.plano_contas ? '#334155' : '#cbd5e1' }}>{l.plano_contas || '— sem plano —'}</td>
                     <td style={s.td}>{l.numerodocumento || '—'}</td>
                     <td style={{ ...s.td, whiteSpace: 'normal', maxWidth: 260 }}>{l.descricao || '—'}</td>
                     <td style={s.td}>{l.usuario || '—'}</td>
-                    <td style={s.td}>
-                      {l.credito ? <span style={{ color: '#cbd5e1' }}>—</span>
-                        : l.comprovStatus === 'pendente'
-                          ? <span style={{ color: '#b45309', fontWeight: 700, fontSize: 12 }} title="O gerente ainda não anexou a comprovação pelo portal.">⏳ Pendente</span>
-                          : <span style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                              {l.comprovacao && l.comprovacao.temFoto && <button onClick={() => verAnexo(l.comprovacao)} style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11.5, cursor: 'pointer', fontWeight: 600, color: '#0d6b5e' }}>📎 ver</button>}
-                              <button onClick={() => setFiscal(l.comprovacao, l.comprovStatus === 'fiscal' ? null : 1)} style={{ border: '1px solid ' + (l.comprovStatus === 'fiscal' ? '#15803d' : '#cbd5e1'), background: l.comprovStatus === 'fiscal' ? '#15803d' : '#fff', color: l.comprovStatus === 'fiscal' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Fiscal</button>
-                              <button onClick={() => setFiscal(l.comprovacao, l.comprovStatus === 'nao_fiscal' ? null : 0)} style={{ border: '1px solid ' + (l.comprovStatus === 'nao_fiscal' ? '#64748b' : '#cbd5e1'), background: l.comprovStatus === 'nao_fiscal' ? '#64748b' : '#fff', color: l.comprovStatus === 'nao_fiscal' ? '#fff' : '#334', borderRadius: 999, padding: '2px 9px', fontSize: 11.5, cursor: 'pointer', fontWeight: 700 }}>Não fiscal</button>
-                              {l.comprovStatus === 'validar' && <span style={{ fontSize: 10.5, color: '#b45309', fontWeight: 700 }}>a validar</span>}
-                            </span>}
-                    </td>
+                    <td style={s.td}><span style={s.pill(l.credito ? { bg: '#dcfce7', fg: '#15803d' } : { bg: '#fef3c7', fg: '#b45309' })}>{l.credito ? 'Verba' : 'Gasto'}</span></td>
                   </tr>
                 ))}
-                {!mov.length && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={8}>Esta conta não tem lançamento no ERP.</td></tr>}
+                {!mov.length && <tr><td style={{ ...s.td, textAlign: 'center', color: '#94a3b8' }} colSpan={8}>Nenhum lançamento neste período.</td></tr>}
               </tbody>
             </table>
           </ScrollX>

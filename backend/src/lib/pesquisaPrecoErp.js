@@ -147,7 +147,8 @@ async function cruzar(empresaId, { base64 = '', filialRef = 'entrerios' } = {}) 
     if (menor != null && nossoPreco != null) status = nossoPreco > menor ? 'mais_caro' : nossoPreco < menor ? 'mais_barato' : 'igual';
     const gap = (menor != null && nossoPreco != null) ? Math.round((nossoPreco - menor) * 100) / 100 : null;
     return { ean, codigo: idxCod >= 0 ? r[idxCod] : null, descricao: (idxDesc >= 0 ? String(r[idxDesc] || '') : (a ? a.descricao : '')).trim(),
-      nossoPreco, precos, menorConc: menor, menorConcNome: menorNome, gap, gapPct: (menor && nossoPreco) ? Math.round((nossoPreco - menor) / menor * 1000) / 10 : null, status };
+      nossoPreco, precos, menorConc: menor, menorConcNome: menorNome, gap, gapPct: (menor && nossoPreco) ? Math.round((nossoPreco - menor) / menor * 1000) / 10 : null,
+      sugerido: status === 'mais_caro' && menor != null ? psico(menor) : null, status };
   }).filter(i => i.ean || i.descricao);
   const resumo = { total: itens.length, maisCaro: itens.filter(i => i.status === 'mais_caro').length,
     maisBarato: itens.filter(i => i.status === 'mais_barato').length, igual: itens.filter(i => i.status === 'igual').length,
