@@ -155,6 +155,24 @@ async function recruzar(empresaId, id) {
   return cruzar(empresaId, { base64: r.devolutiva_b64 });
 }
 
+// Reprocessa um envio devolvido: reroda o cruzamento com o parser ATUAL e REGRAVA as correções do zero
+// (apaga as antigas). Serve p/ consertar envios salvos antes de uma melhoria no parser — ex.: cidade ou
+// nome do concorrente que ficaram vazios porque a devolutiva foi lida por uma versão anterior. ATENÇÃO:
+// reseta as marcações de "corrigido" do envio, porque a base estava errada mesmo (o item muda de chave
+// quando a cidade passa a vir preenchida). Idempotente: rodar de novo num envio já certo não muda nada.
+async function reprocessar(empresaId, id) {
+  const r = db.prepare(`SELECT devolutiva_b64 FROM pesquisa_envio WHERE empresa_id=? AND id=?`).get(empresaId, Number(id));
+  if (!r || !r.devolutiva_b64) throw new Error('Esse envio não tem devolutiva guardada.');
+  const cruz = await cruzar(empresaId, { base64: r.devolutiva_b64 });
+  const resumo = cruz && cruz.resumo ? cruz.resumo : {};
+  db.transaction(() => {
+    db.prepare('DELETE FROM pesquisa_correcao WHERE empresa_id=? AND envio_id=?').run(empresaId, Number(id));
+    db.prepare('UPDATE pesquisa_envio SET resumo_json=? WHERE empresa_id=? AND id=?').run(JSON.stringify(resumo), empresaId, Number(id));
+  })();
+  const nCorr = salvarCorrecoes(empresaId, id, cruz); // transação própria — fora do tx acima (better-sqlite3 não aninha)
+  return { ok: true, envio: buscar(empresaId, id), cruzamento: cruz, correcoes: nCorr, resumo };
+}
+
 function setStatus(empresaId, id, status) {
   if (!['pesquisando', 'devolvido', 'cancelado'].includes(status)) throw new Error('Status inválido.');
   db.prepare(`UPDATE pesquisa_envio SET status=? WHERE empresa_id=? AND id=?`).run(status, empresaId, Number(id));
@@ -176,4 +194,4 @@ function arquivo(empresaId, id, qual) {
   return { nome: (dev ? r.devolutiva_nome : r.arquivo_nome) || (dev ? 'devolutiva.xlsx' : 'enviado.xlsx'), b64 };
 }
 
-module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, setStatus, excluir, arquivo, correcoes, correcoesAuto, marcarCorrecao, atualizarCorrecoesErp };
+module.exports = { listar, criar, buscar, devolver, criarDoRetorno, recruzar, reprocessar, setStatus, excluir, arquivo, correcoes, correcoesAuto, marcarCorrecao, atualizarCorrecoesErp };

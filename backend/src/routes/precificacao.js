@@ -112,6 +112,9 @@ router.post('/pesquisa/envios/:id/status', exigePerfil(...GESTAO), (req, res) =>
 router.get('/pesquisa/envios/:id/correcoes', async (req, res) => { try { res.json(await envios.correcoesAuto(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.put('/pesquisa/correcoes/:cid', (req, res) => { try { res.json(envios.marcarCorrecao(req.usuario.empresa_id, req.params.cid, { corrigido: (req.body || {}).corrigido, usuario: req.usuario.nome || req.usuario.email })); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.post('/pesquisa/envios/:id/correcoes/atualizar', async (req, res) => { try { res.json(await envios.atualizarCorrecoesErp(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
+// Reprocessa a devolutiva guardada com o parser ATUAL e regrava as correções do zero (conserta envios
+// antigos com cidade/concorrente vazios). GESTÃO: reseta as marcações de "corrigido" do envio.
+router.post('/pesquisa/envios/:id/reprocessar', exigePerfil(...GESTAO), async (req, res) => { try { res.json(await envios.reprocessar(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.delete('/pesquisa/envios/:id', exigePerfil(...GESTAO), (req, res) => { try { res.json(envios.excluir(req.usuario.empresa_id, req.params.id)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.get('/pesquisa/envios/:id/arquivo', (req, res) => {
   try {
