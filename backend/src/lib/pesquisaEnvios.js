@@ -38,10 +38,17 @@ function marcarCorrecao(empresaId, id, { corrigido, usuario } = {}) {
 async function atualizarCorrecoesErp(empresaId, envioId) {
   const cruz = await recruzar(empresaId, envioId);
   const aindaCaro = new Set(((cruz && cruz.itens) || []).filter(i => i.status === 'mais_caro').map(i => (i.ean || '') + '|' + (i.cidade || '')));
+  const mapa = {}; ((cruz && cruz.itens) || []).forEach(i => { mapa[(i.ean || '') + '|' + (i.cidade || '')] = i; });
   const rows = db.prepare('SELECT id, ean, cidade FROM pesquisa_correcao WHERE empresa_id=? AND envio_id=?').all(empresaId, Number(envioId));
+  const upd = db.prepare('UPDATE pesquisa_correcao SET nosso_preco=?, nosso_cheio=?, desc_pct=?, menor_conc=?, concorrente=?, sugerido=?, gap=? WHERE id=?');
+  const confirmar = db.prepare("UPDATE pesquisa_correcao SET status='corrigido', confirmado_erp=1, corrigido_em=COALESCE(corrigido_em,datetime('now')), corrigido_por=COALESCE(NULLIF(corrigido_por,''),'ERP') WHERE id=? AND confirmado_erp=0");
   let confirmados = 0;
   const tx = db.transaction(() => {
-    for (const r of rows) { if (!aindaCaro.has((r.ean || '') + '|' + (r.cidade || ''))) { const inf = db.prepare("UPDATE pesquisa_correcao SET status='corrigido', confirmado_erp=1, corrigido_em=COALESCE(corrigido_em,datetime('now')), corrigido_por=COALESCE(NULLIF(corrigido_por,''),'ERP') WHERE id=? AND confirmado_erp=0").run(r.id); confirmados += inf.changes; } }
+    for (const r of rows) {
+      const it = mapa[(r.ean || '') + '|' + (r.cidade || '')];
+      if (it) upd.run(it.nossoPreco, it.nossoCheio != null ? it.nossoCheio : null, it.descPct != null ? it.descPct : null, it.menorConc, it.menorConcNome || '', it.sugerido, it.gap, r.id);  // reatualiza os preços (último de venda)
+      if (!aindaCaro.has((r.ean || '') + '|' + (r.cidade || ''))) { confirmados += confirmar.run(r.id).changes; }
+    }
   });
   tx();
   return { ok: true, confirmados, ...correcoes(empresaId, envioId).resumo };

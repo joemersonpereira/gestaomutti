@@ -582,7 +582,7 @@ function Envios({ API, gestao }) {
               <tr key={c.id} style={{ borderTop: '1px solid #f3f4f6', background: c.status === 'corrigido' ? '#f0fdf4' : undefined }}>
                 <td style={{ ...UI.td, fontWeight: 600 }}>{c.produto}{c.ean ? <div style={{ fontSize: 10, color: CORES.suave, fontWeight: 400 }}>EAN {c.ean}</div> : ''}</td>
                 <td style={{ ...UI.td, fontSize: 11.5 }}>{c.cidade || '—'}</td>
-                <td style={rR}>{brl(c.nosso_preco)}</td>
+                <td style={rR}>{brl(c.nosso_preco)}{c.nosso_cheio != null && c.desc_pct ? <div style={{ fontSize: 9, color: CORES.suave, fontWeight: 400 }}>cheio {brl(c.nosso_cheio)} · −{Math.round(c.desc_pct)}%</div> : null}</td>
                 <td style={{ ...rR, color: CORES.ok, fontWeight: 700 }}>{brl(c.menor_conc)}</td>
                 <td style={{ ...UI.td, fontSize: 11.5, color: CORES.suave }}>{c.concorrente || '—'}</td>
                 <td style={{ ...rR, color: CORES.marca, fontWeight: 800 }}>{brl(c.sugerido)}</td>
