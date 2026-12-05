@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import Banner from '../components/Banner';
+import MetasEquipe from '../components/MetasEquipe';
 
 const hoje = new Date();
 const APROV_COR = { aprovado: ['#EAF3DE', '#3B6D11'], pendente: ['#FAEEDA', '#854F0B'], correcao: ['#FCEBEB', '#993C1D'], auto: ['#EAF3DE', '#3B6D11'] };
@@ -21,11 +22,12 @@ export default function Premiacao() {
   const [mes, setMes] = useState(hoje.getMonth() + 1);
   const [ano, setAno] = useState(hoje.getFullYear());
   const [lista, setLista] = useState([]);
-  const [form, setForm] = useState({ nome: '', loja_id: '', valor_meta: '', valor_super_meta: '', modo: 'geral', escopo: 'uma', grupos: {}, lojasMeta: {} });
+  const [form, setForm] = useState({ nome: '', loja_id: '', valor_meta: '', valor_super_meta: '', modo: 'geral', escopo: 'uma', grupos: {}, lojasMeta: {}, cadernos: [] });
   const [msg, setMsg] = useState('');
   const [aceiteAlvo, setAceiteAlvo] = useState(null);
-  const [aba, setAba] = useState('campanhas');
+  const [aba, setAba] = useState('equipe');
   const [sugerindo, setSugerindo] = useState(false);
+  const [cadernosDisp, setCadernosDisp] = useState(null); // cadernos de oferta do ERP (p/ meta de campanha)
 
   // Sugerir a meta de TODAS as lojas pelo histórico do ERP (mesma base do modo "uma loja").
   async function sugerirTodas() {
@@ -44,6 +46,12 @@ export default function Premiacao() {
   }, [API, mes, ano]);
   useEffect(() => { API.get('/referencias/lojas').then(r => setLojas(r.data.lojas || [])); }, [API]);
   useEffect(() => { carregar(); }, [carregar]);
+  // Carrega os cadernos de oferta do ERP só quando o modo "campanha por cadernos" for escolhido.
+  useEffect(() => {
+    if (form.modo === 'cadernos' && cadernosDisp === null) {
+      API.get('/vendas/cadernos-oferta').then(r => setCadernosDisp(r.data.cadernos || [])).catch(() => setCadernosDisp([]));
+    }
+  }, [form.modo, cadernosDisp, API]);
 
   async function lancar() {
     setMsg('');
@@ -54,7 +62,7 @@ export default function Premiacao() {
       try {
         const r = await API.post('/metas/lote', { nome: form.nome, mes, ano, lojas: lojasMeta });
         setMsg('✅ ' + r.data.mensagem);
-        setForm({ nome: '', loja_id: '', valor_meta: '', valor_super_meta: '', modo: 'geral', escopo: 'uma', grupos: {}, lojasMeta: {} });
+        setForm({ nome: '', loja_id: '', valor_meta: '', valor_super_meta: '', modo: 'geral', escopo: 'uma', grupos: {}, lojasMeta: {}, cadernos: [] });
         carregar();
       } catch (e) { setMsg(e.response?.data?.erro || 'Erro ao lançar campanha.'); }
       return;
@@ -65,6 +73,12 @@ export default function Premiacao() {
       const grupos = GRUPOS_VENDA.map(g => ({ grupo: g.key, valor_meta: Number(form.grupos?.[g.key]?.valor_meta) || 0, valor_super: Number(form.grupos?.[g.key]?.valor_super) || 0 })).filter(g => g.valor_meta || g.valor_super);
       if (!grupos.length) { setMsg('Informe a meta de ao menos um grupo.'); return; }
       payload.grupos = grupos;
+    } else if (form.modo === 'cadernos') {
+      if (!(form.cadernos || []).length) { setMsg('Selecione ao menos um caderno de oferta.'); return; }
+      if (!form.valor_meta) { setMsg('Informe a meta em unidades.'); return; }
+      payload.cadernos = form.cadernos;
+      payload.valor_meta = Number(form.valor_meta);
+      payload.valor_super_meta = form.valor_super_meta ? Number(form.valor_super_meta) : undefined;
     } else {
       if (!form.valor_meta) { setMsg('Informe o valor da meta.'); return; }
       payload.valor_meta = Number(form.valor_meta);
@@ -73,7 +87,7 @@ export default function Premiacao() {
     try {
       const r = await API.post('/metas', payload);
       setMsg('✅ ' + r.data.mensagem);
-      setForm({ nome: '', loja_id: '', valor_meta: '', valor_super_meta: '', modo: 'geral', escopo: 'uma', grupos: {}, lojasMeta: {} });
+      setForm({ nome: '', loja_id: '', valor_meta: '', valor_super_meta: '', modo: 'geral', escopo: 'uma', grupos: {}, lojasMeta: {}, cadernos: [] });
       carregar();
     } catch (e) { setMsg(e.response?.data?.erro || 'Erro ao lançar campanha.'); }
   }
@@ -93,8 +107,9 @@ export default function Premiacao() {
       <Banner emoji="🏆" titulo="Campanhas" cor="verde" sub="Campanhas de premiação — toda meta que paga é uma campanha (nome + período)" />
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-        <button onClick={() => setAba('campanhas')} style={{ ...s.tab, ...(aba === 'campanhas' ? s.tabAtiva : {}) }}>Campanhas</button>
-        <button onClick={() => setAba('equipe')} style={{ ...s.tab, ...(aba === 'equipe' ? s.tabAtiva : {}) }}>Metas da equipe</button>
+        <button onClick={() => setAba('equipe')} style={{ ...s.tab, ...(aba === 'equipe' ? s.tabAtiva : {}) }}>Premiação</button>
+        <button onClick={() => setAba('perfumista')} style={{ ...s.tab, ...(aba === 'perfumista' ? s.tabAtiva : {}) }}>💄 Perfumista</button>
+        <button onClick={() => setAba('campanhas')} style={{ ...s.tab, ...(aba === 'campanhas' ? s.tabAtiva : {}) }}>Gamificação</button>
         <button onClick={() => setAba('indicadores')} style={{ ...s.tab, ...(aba === 'indicadores' ? s.tabAtiva : {}) }}>Indicadores</button>
         <button onClick={() => setAba('vitaminas')} style={{ ...s.tab, ...(aba === 'vitaminas' ? s.tabAtiva : {}) }}>Premiação vitaminas</button>
       </div>
@@ -102,9 +117,15 @@ export default function Premiacao() {
       {aba === 'indicadores' && <MetasIndicadores API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} />}
       {aba === 'vitaminas' && <PremiacaoVitaminas API={API} />}
 
-      {aba === 'equipe' && <EquipeMetas API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} />}
+      {aba === 'equipe' && <MetasEquipe />}
+
+      {aba === 'perfumista' && <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} />}
 
       {aba === 'campanhas' && (<>
+      <Competicoes API={API} usuario={usuario} lojas={lojas} ehLanca={ehLanca} />
+      <details style={{ marginTop: 10 }}>
+        <summary style={{ cursor: 'pointer', fontSize: 12, color: '#8a8f98', padding: '6px 2px' }}>▸ Campanha de meta (modelo antigo — meta de venda por loja/grupo/cadernos)</summary>
+        <div style={{ marginTop: 8 }}>
       {ehLanca && (
         <div style={s.card}>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10 }}>Nova campanha</div>
@@ -151,23 +172,53 @@ export default function Premiacao() {
           <AnaliseVendas API={API} lojaId={form.loja_id} mes={mes} ano={ano}
             onUsar={(meta, superM) => setForm(f => ({ ...f, modo: 'geral', valor_meta: String(meta), valor_super_meta: superM ? String(superM) : f.valor_super_meta }))}
             onUsarGrupos={(grupos) => setForm(f => ({ ...f, modo: 'grupo', grupos: Object.fromEntries(grupos.map(g => [g.grupo, { valor_meta: String(g.sugestao), valor_super: String(g.super) }])) }))} />
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8 }}>
-            {['geral', 'grupo'].map(mo => (
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
+            {[['geral', 'Meta geral'], ['grupo', 'Por grupo'], ['cadernos', 'Campanha por cadernos']].map(([mo, lbl]) => (
               <button key={mo} onClick={() => setForm({ ...form, modo: mo })}
                 style={{ fontSize: 11, padding: '4px 12px', borderRadius: 12, cursor: 'pointer', border: `1px solid ${form.modo === mo ? '#111' : '#ddd'}`, background: form.modo === mo ? '#111' : '#fff', color: form.modo === mo ? '#fff' : '#666' }}>
-                {mo === 'geral' ? 'Meta geral' : 'Por grupo'}
+                {lbl}
               </button>
             ))}
           </div>
           {form.modo === 'grupo' ? (
             <div style={{ marginBottom: 8 }}>
-              {GRUPOS_VENDA.map(g => (
-                <div key={g.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, width: 130, color: '#444' }}>{g.label}</span>
-                  <input style={{ ...s.campo, marginBottom: 0 }} type="number" placeholder="Meta (R$)" value={form.grupos?.[g.key]?.valor_meta ?? ''} onChange={e => setForm({ ...form, grupos: { ...form.grupos, [g.key]: { ...form.grupos?.[g.key], valor_meta: e.target.value } } })} />
-                  <input style={{ ...s.campo, marginBottom: 0 }} type="number" placeholder="Super (R$)" value={form.grupos?.[g.key]?.valor_super ?? ''} onChange={e => setForm({ ...form, grupos: { ...form.grupos, [g.key]: { ...form.grupos?.[g.key], valor_super: e.target.value } } })} />
-                </div>
-              ))}
+              {GRUPOS_VENDA.map(g => {
+                const un = g.key === 'vitaminas'; // vitaminas é meta por UNIDADE
+                return (
+                  <div key={g.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+                    <span style={{ fontSize: 11, width: 130, color: '#444' }}>{g.label}{un ? ' 🔢' : ''}</span>
+                    <input style={{ ...s.campo, marginBottom: 0 }} type="number" placeholder={un ? 'Meta (un)' : 'Meta (R$)'} value={form.grupos?.[g.key]?.valor_meta ?? ''} onChange={e => setForm({ ...form, grupos: { ...form.grupos, [g.key]: { ...form.grupos?.[g.key], valor_meta: e.target.value } } })} />
+                    <input style={{ ...s.campo, marginBottom: 0 }} type="number" placeholder={un ? 'Super (un)' : 'Super (R$)'} value={form.grupos?.[g.key]?.valor_super ?? ''} onChange={e => setForm({ ...form, grupos: { ...form.grupos, [g.key]: { ...form.grupos?.[g.key], valor_super: e.target.value } } })} />
+                  </div>
+                );
+              })}
+            </div>
+          ) : form.modo === 'cadernos' ? (
+            <div style={{ marginBottom: 8, border: '1px solid #f0e2f0', background: '#fdf7fd', borderRadius: 8, padding: 10 }}>
+              <div style={{ fontSize: 11, color: '#7a2e7a', fontWeight: 600, marginBottom: 6 }}>Cadernos de oferta que entram na campanha (apuração em UNIDADES vendidas dos itens):</div>
+              {cadernosDisp === null ? <div style={{ fontSize: 12, color: '#999' }}>carregando cadernos do ERP…</div>
+                : !cadernosDisp.length ? <div style={{ fontSize: 12, color: '#999' }}>Nenhum caderno de oferta vigente no ERP.</div>
+                : (
+                  <div style={{ maxHeight: 180, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3, marginBottom: 8 }}>
+                    {cadernosDisp.map(c => {
+                      const sel = (form.cadernos || []).some(x => String(x.id) === String(c.id));
+                      return (
+                        <label key={c.id} style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '3px 6px', borderRadius: 6, background: sel ? '#f3e2f3' : 'transparent' }}>
+                          <input type="checkbox" checked={sel} onChange={e => {
+                            const cur = (form.cadernos || []).filter(x => String(x.id) !== String(c.id));
+                            if (e.target.checked) cur.push({ id: c.id, nome: c.nome });
+                            setForm({ ...form, cadernos: cur });
+                          }} />
+                          <span style={{ flex: 1 }}>{c.nome}</span>
+                          <span style={{ fontSize: 10, color: '#999' }}>{c.ini}→{c.fim} · {c.itens} itens</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              <div style={{ fontSize: 10.5, color: '#888', marginBottom: 6 }}>A meta é em <b>unidades</b>: a loja (e cada vendedor, na aba Metas da equipe) precisa vender essa quantidade de itens dos cadernos marcados.</div>
+              <input style={s.campo} type="number" placeholder="Meta da loja (unidades) *" value={form.valor_meta} onChange={e => setForm({ ...form, valor_meta: e.target.value })} />
+              <input style={s.campo} type="number" placeholder="Super meta (unidades) — opcional, padrão +5%" value={form.valor_super_meta} onChange={e => setForm({ ...form, valor_super_meta: e.target.value })} />
             </div>
           ) : (
             <>
@@ -198,8 +249,10 @@ export default function Premiacao() {
             <div key={m.id} style={s.item}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 13, fontWeight: 600 }}>{m.nome_campanha || 'Campanha'}</div>
-                  <div style={{ fontSize: 11, color: '#999' }}>{m.loja_nome} · Meta R$ {Number(m.valor_meta).toLocaleString('pt-BR')} · Super R$ {Number(m.valor_super_meta).toLocaleString('pt-BR')}</div>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>{m.nome_campanha || 'Campanha'}{m.modo === 'cadernos' ? ' 📒' : ''}</div>
+                  <div style={{ fontSize: 11, color: '#999' }}>{m.loja_nome} · {m.modo === 'cadernos'
+                    ? `Meta ${Number(m.valor_meta).toLocaleString('pt-BR')} un · Super ${Number(m.valor_super_meta).toLocaleString('pt-BR')} un`
+                    : `Meta R$ ${Number(m.valor_meta).toLocaleString('pt-BR')} · Super R$ ${Number(m.valor_super_meta).toLocaleString('pt-BR')}`}</div>
                   {m.comentario_diretor ? <div style={{ fontSize: 11, color: '#993C1D' }}>Diretor: {m.comentario_diretor}</div> : null}
                 </div>
                 <div style={{ textAlign: 'right' }}>
@@ -230,6 +283,8 @@ export default function Premiacao() {
         O responsável só passa a <strong>acompanhar depois de aceitar</strong> — e o aceite registra IP, selfie e gera o
         <strong> termo</strong> (prova de ciência de que é campanha, não comissão).
       </div>
+        </div>
+      </details>
       </>)}
 
       {aceiteAlvo && <ModalAceite API={API} usuario={usuario} meta={aceiteAlvo} onFechar={() => setAceiteAlvo(null)} onAceito={() => { setAceiteAlvo(null); carregar(); }} />}
@@ -326,6 +381,8 @@ function AnaliseVendas({ API, lojaId, mes, ano, onUsar, onUsarGrupos }) {
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
   const [periodo, setPeriodo] = useState(null);
+  const [incMeta, setIncMeta] = useState(5);   // % acrescido à média p/ a META
+  const [incSuper, setIncSuper] = useState(10); // % acrescido à média p/ a SUPER
   const carregar = useCallback(() => {
     if (!lojaId) return;
     setD(null); setErro('');
@@ -372,6 +429,29 @@ function AnaliseVendas({ API, lojaId, mes, ano, onUsar, onUsarGrupos }) {
               {d.mes_alvo_parcial ? <span>{String(mes).padStart(2, '0')}/{ano} até agora: <strong>{brl(d.mes_alvo_parcial)}</strong></span> : null}
             </div>
 
+            {/* Média do histórico + acréscimo editável (meta e super). Joe: média +5% meta / +10% super. */}
+            {d.media3 > 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', background: '#EAF3E0', border: '1px solid #CBE0B4', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>
+                <span style={{ fontSize: 11, color: '#3B6D11', fontWeight: 600 }}>Média do histórico + acréscimo:</span>
+                <label style={{ fontSize: 11, color: '#444', display: 'flex', alignItems: 'center', gap: 3 }}>
+                  meta +<input type="number" value={incMeta} onChange={e => setIncMeta(Number(e.target.value))} style={{ width: 46, padding: '2px 4px', fontSize: 11, border: '1px solid #bbb', borderRadius: 4 }} />%
+                </label>
+                <label style={{ fontSize: 11, color: '#444', display: 'flex', alignItems: 'center', gap: 3 }}>
+                  super +<input type="number" value={incSuper} onChange={e => setIncSuper(Number(e.target.value))} style={{ width: 46, padding: '2px 4px', fontSize: 11, border: '1px solid #bbb', borderRadius: 4 }} />%
+                </label>
+                {(() => {
+                  const m = Math.round((d.media3 * (1 + (incMeta || 0) / 100)) / 1000) * 1000;
+                  const sp = Math.round((d.media3 * (1 + (incSuper || 0) / 100)) / 1000) * 1000;
+                  return (
+                    <button type="button" onClick={() => onUsar(m, sp)}
+                      style={{ fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 8, cursor: 'pointer', border: '1px solid #3B6D11', background: '#3B6D11', color: '#fff', marginLeft: 'auto' }}>
+                      Usar {brl(m)} <span style={{ fontWeight: 400 }}>/ super {brl(sp)}</span>
+                    </button>
+                  );
+                })()}
+              </div>
+            )}
+
             {/* Sugestões (meta + super) */}
             <div style={{ fontSize: 11, fontWeight: 600, color: '#444', marginBottom: 4 }}>Sugestões de meta — clique para preencher meta + super (a super é o alvo de esforço maior):</div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
@@ -401,11 +481,14 @@ function AnaliseVendas({ API, lojaId, mes, ano, onUsar, onUsarGrupos }) {
                   </button>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {d.por_grupo.map(g => (
-                    <span key={g.grupo} style={{ fontSize: 11, background: '#fff', border: '1px solid #e5e5e5', borderRadius: 6, padding: '4px 8px' }}>
-                      {g.label}: <strong>{brl(g.sugestao)}</strong> <span style={{ color: '#999' }}>· super {brl(g.super)}</span>
-                    </span>
-                  ))}
+                  {d.por_grupo.map(g => {
+                    const fmt = g.unidade ? (v => Number(v || 0).toLocaleString('pt-BR') + ' un') : brl;
+                    return (
+                      <span key={g.grupo} style={{ fontSize: 11, background: '#fff', border: '1px solid #e5e5e5', borderRadius: 6, padding: '4px 8px' }}>
+                        {g.label}: <strong>{fmt(g.sugestao)}</strong> <span style={{ color: '#999' }}>· super {fmt(g.super)}</span>
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -567,6 +650,23 @@ function MetasIndicadores({ API, usuario, lojas, mes, ano, setMes }) {
     }
     setMsg('✅ Metas dos indicadores salvas.'); carregar();
   }
+  // Repetir as metas de indicadores da loja atual para TODAS as outras lojas (padrão, ajustável depois).
+  async function repetirTodasLojas() {
+    const outras = (lojas || []).filter(l => l.id !== lojaId);
+    if (!outras.length) { setMsg('Só há uma loja — nada a repetir.'); return; }
+    const temAlgo = inds.some(i => { const ed = edits[i.indicador] || {}; return ed.meta_loja !== '' || ed.meta_colaborador !== ''; });
+    if (!temAlgo) { setMsg('Preencha ao menos uma meta antes de repetir.'); return; }
+    if (!window.confirm(`Repetir estas metas de indicadores para as outras ${outras.length} loja(s) em ${String(mes).padStart(2, '0')}/${ano}? Isso sobrescreve as metas de indicadores dessas lojas (você pode ajustar cada uma depois).`)) return;
+    setMsg('⏳ Aplicando às demais lojas…');
+    for (const l of outras) {
+      for (const i of inds) {
+        const ed = edits[i.indicador] || {};
+        if (ed.meta_loja === '' && ed.meta_colaborador === '') continue;
+        await API.post('/vendas/indicador-metas', { loja_id: l.id, mes, ano, indicador: i.indicador, unidade: ed.unidade, meta_loja: ed.meta_loja === '' ? undefined : ed.meta_loja, meta_colaborador: ed.meta_colaborador === '' ? undefined : ed.meta_colaborador });
+      }
+    }
+    setMsg(`✅ Metas repetidas para ${outras.length} loja(s).`);
+  }
   function set(ind, campo, v) { setEdits({ ...edits, [ind]: { ...edits[ind], [campo]: v } }); }
 
   return (
@@ -628,7 +728,10 @@ function MetasIndicadores({ API, usuario, lojas, mes, ano, setMes }) {
             </table>
           </div>
         )}
-        {inds.length > 0 && <button style={{ ...s.btn, marginTop: 10 }} onClick={salvarTodas}>Salvar todas</button>}
+        {inds.length > 0 && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+          <button style={s.btn} onClick={salvarTodas}>Salvar todas</button>
+          {ehGestao && (lojas || []).length > 1 && <button style={{ ...s.btn, background: '#fff', color: '#3B6D11', border: '1px solid #3B6D11' }} onClick={repetirTodasLojas} title="Aplica estas metas de indicadores a todas as outras lojas (você pode ajustar cada uma depois)">🏬 Repetir para as demais lojas</button>}
+        </div>}
         {msg && <div style={{ fontSize: 12, color: msg.startsWith('✅') ? '#3B6D11' : '#993C1D', marginTop: 8 }}>{msg}</div>}
       </div>
     </>
@@ -653,7 +756,7 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
       setLista(r.data.equipe || []);
       const e = {}; (r.data.equipe || []).forEach(v => {
         const gmap = {}; (v.grupos || []).forEach(g => { gmap[g.grupo] = { valor_meta: g.valor_meta ?? '', valor_super: g.valor_super ?? '' }; });
-        e[v.colaborador_id] = { modo: v.modo || 'geral', valor_meta: v.valor_meta ?? '', valor_super_meta: v.valor_super_meta ?? '', grupos: gmap };
+        e[v.colaborador_id] = { modo: v.modo || 'geral', valor_meta: v.valor_meta ?? '', valor_super_meta: v.valor_super_meta ?? '', grupos: gmap, grupos_sel: v.grupos_sel ? v.grupos_sel.split(',') : [] };
       });
       setEdits(e);
     });
@@ -666,6 +769,15 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
       const grupos = (dados.grupos_disponiveis || []).map(g => ({ grupo: g.key, valor_meta: Number(ed.grupos?.[g.key]?.valor_meta) || 0, valor_super: Number(ed.grupos?.[g.key]?.valor_super) || 0 })).filter(g => g.valor_meta || g.valor_super);
       if (!grupos.length) return null;
       return { colaborador_id, mes, ano, modo: 'grupo', grupos };
+    }
+    if (ed.modo === 'perfumista') {
+      const grupos_sel = ed.grupos_sel || [];
+      if (!grupos_sel.length || !ed.valor_meta) return null;
+      return { colaborador_id, mes, ano, modo: 'perfumista', grupos_sel, valor_meta: Number(ed.valor_meta), valor_super_meta: ed.valor_super_meta ? Number(ed.valor_super_meta) : undefined };
+    }
+    if (ed.modo === 'cadernos') {
+      if (!ed.valor_meta) return null; // cadernos herdados da campanha da loja (vínculo no servidor)
+      return { colaborador_id, mes, ano, modo: 'cadernos', valor_meta: Number(ed.valor_meta), valor_super_meta: ed.valor_super_meta ? Number(ed.valor_super_meta) : undefined };
     }
     if (!ed.valor_meta) return null;
     return { colaborador_id, mes, ano, modo: 'geral', valor_meta: Number(ed.valor_meta), valor_super_meta: ed.valor_super_meta ? Number(ed.valor_super_meta) : undefined };
@@ -765,9 +877,11 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
       <div style={s.card}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 600 }}>Meta da loja no período</div>
+            <div style={{ fontSize: 13, fontWeight: 600 }}>Meta da loja no período <span style={{ fontWeight: 400, color: '#999', fontSize: 11 }}>(responsável: gerente)</span></div>
             <div style={{ fontSize: 11, color: '#999' }}>
-              {dados.loja_meta ? <>Meta R$ {Number(dados.loja_meta).toLocaleString('pt-BR')}{dados.loja_super ? ` · Super R$ ${Number(dados.loja_super).toLocaleString('pt-BR')}` : ''}</> : 'Nenhuma meta de loja cadastrada (lance na aba Campanhas).'}
+              {!dados.loja_meta ? 'Nenhuma meta de loja cadastrada (lance na aba Campanhas).'
+                : dados.loja_unidade ? <>Meta {Number(dados.loja_meta).toLocaleString('pt-BR')} un{dados.loja_super ? ` · Super ${Number(dados.loja_super).toLocaleString('pt-BR')} un` : ''}{dados.loja_vendido != null ? ` · vendido ${Number(dados.loja_vendido).toLocaleString('pt-BR')} un` : ''}{dados.loja_cadernos?.length ? ` · 📒 ${dados.loja_cadernos.length} caderno(s)` : ''}</>
+                : <>Meta R$ {Number(dados.loja_meta).toLocaleString('pt-BR')}{dados.loja_super ? ` · Super R$ ${Number(dados.loja_super).toLocaleString('pt-BR')}` : ''}</>}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -810,18 +924,18 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
                       <tr style={{ borderTop: '1px solid #f0f0f0' }}>
                         <td style={{ padding: '6px 8px' }}>
                           <div style={{ fontWeight: 600 }}>{v.nome} <span style={{ fontSize: 10, color: '#aaa', fontWeight: 400 }}>· {v.funcao}</span></div>
-                          <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-                            {['geral', 'grupo'].map(mo => (
+                          <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                            {[['geral', 'Geral'], ['grupo', 'Por grupo'], ['perfumista', 'Perfumista'], ['cadernos', 'Cadernos']].map(([mo, lbl]) => (
                               <button key={mo} onClick={() => setEdits({ ...edits, [v.colaborador_id]: { ...ed, modo: mo } })}
-                                style={{ fontSize: 9, padding: '2px 8px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${modo === mo ? '#111' : '#ddd'}`, background: modo === mo ? '#111' : '#fff', color: modo === mo ? '#fff' : '#666' }}>{mo === 'geral' ? 'Geral' : 'Por grupo'}</button>
+                                style={{ fontSize: 9, padding: '2px 8px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${modo === mo ? '#111' : '#ddd'}`, background: modo === mo ? '#111' : '#fff', color: modo === mo ? '#fff' : '#666' }}>{lbl}</button>
                             ))}
                           </div>
                         </td>
                         {modo === 'grupo' ? (
                           <td colSpan={2} style={{ padding: '4px 8px', color: '#999', fontStyle: 'italic' }}>por grupo (abaixo)</td>
                         ) : (<>
-                          <td style={{ padding: '4px 8px', textAlign: 'right' }}><input style={{ ...s.campo, marginBottom: 0, width: 100 }} type="number" placeholder="Meta" value={ed.valor_meta ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, valor_meta: e.target.value } })} /></td>
-                          <td style={{ padding: '4px 8px', textAlign: 'right' }}><input style={{ ...s.campo, marginBottom: 0, width: 100 }} type="number" placeholder="Super" value={ed.valor_super_meta ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, valor_super_meta: e.target.value } })} /></td>
+                          <td style={{ padding: '4px 8px', textAlign: 'right' }}><input style={{ ...s.campo, marginBottom: 0, width: 100 }} type="number" placeholder={modo === 'cadernos' ? 'Meta (un)' : 'Meta'} value={ed.valor_meta ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, valor_meta: e.target.value } })} /></td>
+                          <td style={{ padding: '4px 8px', textAlign: 'right' }}><input style={{ ...s.campo, marginBottom: 0, width: 100 }} type="number" placeholder={modo === 'cadernos' ? 'Super (un)' : 'Super'} value={ed.valor_super_meta ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, valor_super_meta: e.target.value } })} /></td>
                         </>)}
                         <td style={{ padding: '4px 8px' }}>
                           {v.tem_meta && v.status_aceite !== 'aceito' && <span style={{ fontSize: 10, padding: '2px 6px', borderRadius: 5, background: '#E6F1FB', color: '#185FA5' }}>aguarda aceite</span>}
@@ -835,13 +949,54 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
                       </tr>
                       {modo === 'grupo' && (
                         <tr><td colSpan={5} style={{ padding: '4px 8px 10px', background: '#fafafa' }}>
-                          {(dados.grupos_disponiveis || []).map(g => (
+                          {(dados.grupos_disponiveis || []).map(g => {
+                            const un = g.key === 'vitaminas'; // vitaminas é meta por UNIDADE, não R$
+                            return (
                             <div key={g.key} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
-                              <span style={{ fontSize: 11, width: 130, color: '#444' }}>{g.label}</span>
-                              <input style={{ ...s.campo, marginBottom: 0, width: 110 }} type="number" placeholder="Meta (R$)" value={ed.grupos?.[g.key]?.valor_meta ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, grupos: { ...ed.grupos, [g.key]: { ...ed.grupos?.[g.key], valor_meta: e.target.value } } } })} />
-                              <input style={{ ...s.campo, marginBottom: 0, width: 110 }} type="number" placeholder="Super (R$)" value={ed.grupos?.[g.key]?.valor_super ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, grupos: { ...ed.grupos, [g.key]: { ...ed.grupos?.[g.key], valor_super: e.target.value } } } })} />
+                              <span style={{ fontSize: 11, width: 130, color: '#444' }}>{g.label}{un ? ' 🔢' : ''}</span>
+                              <input style={{ ...s.campo, marginBottom: 0, width: 110 }} type="number" placeholder={un ? 'Meta (un)' : 'Meta (R$)'} value={ed.grupos?.[g.key]?.valor_meta ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, grupos: { ...ed.grupos, [g.key]: { ...ed.grupos?.[g.key], valor_meta: e.target.value } } } })} />
+                              <input style={{ ...s.campo, marginBottom: 0, width: 110 }} type="number" placeholder={un ? 'Super (un)' : 'Super (R$)'} value={ed.grupos?.[g.key]?.valor_super ?? ''} onChange={e => setEdits({ ...edits, [v.colaborador_id]: { ...ed, grupos: { ...ed.grupos, [g.key]: { ...ed.grupos?.[g.key], valor_super: e.target.value } } } })} />
                             </div>
-                          ))}
+                          ); })}
+                        </td></tr>
+                      )}
+                      {modo === 'perfumista' && (
+                        <tr><td colSpan={5} style={{ padding: '4px 8px 10px', background: '#fbf4fb' }}>
+                          <div style={{ fontSize: 11, color: '#7a2e7a', fontWeight: 600, marginBottom: 4 }}>Grupos que compõem a meta da perfumista (a meta/super acima vale sobre a soma deles):</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                            {(dados.grupos_disponiveis || []).map(g => {
+                              const sel = (ed.grupos_sel || []).includes(g.key);
+                              return (
+                                <label key={g.key} style={{ fontSize: 11, display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer', border: `1px solid ${sel ? '#9c489c' : '#ddd'}`, background: sel ? '#f3e2f3' : '#fff', borderRadius: 8, padding: '3px 8px', color: sel ? '#7a2e7a' : '#555' }}>
+                                  <input type="checkbox" checked={sel} onChange={e => {
+                                    const cur = new Set(ed.grupos_sel || []);
+                                    if (e.target.checked) cur.add(g.key); else cur.delete(g.key);
+                                    setEdits({ ...edits, [v.colaborador_id]: { ...ed, grupos_sel: [...cur] } });
+                                  }} />
+                                  {g.label}
+                                </label>
+                              );
+                            })}
+                          </div>
+                          <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <button style={{ ...s.btnMini, background: '#8E44AD', color: '#fff' }} onClick={async () => {
+                              const gs = ed.grupos_sel || [];
+                              if (!gs.length) { setMsg('Selecione os grupos da perfumista primeiro.'); return; }
+                              try {
+                                const r = await API.get('/metas/perfumista-sugestao', { params: { colaborador_id: v.colaborador_id, mes, ano, grupos: gs.join(',') } });
+                                setEdits(prev => ({ ...prev, [v.colaborador_id]: { ...prev[v.colaborador_id], valor_meta: String(r.data.meta_sugerida), valor_super_meta: String(r.data.super_sugerida), _sug: r.data } }));
+                              } catch (e) { setMsg('Não consegui calcular a sugestão (ERP indisponível?).'); }
+                            }}>✨ Sugerir meta justa</button>
+                            {ed._sug && (
+                              <span style={{ fontSize: 11, color: '#7a2e7a' }}>
+                                {ed._sug.qtd_perfumistas >= 2 ? <>
+                                  👥 <b>{ed._sug.qtd_perfumistas} perfumistas</b> na loja — bolo delas (~<b>R$ {Number(ed._sug.venda_perfs_grupos_mes).toLocaleString('pt-BR')}</b>/mês) <b>dividido por igual</b> → meta justa <b>R$ {Number(ed._sug.meta_sugerida).toLocaleString('pt-BR')}</b> cada. Ajuste se quiser.
+                                </> : <>
+                                  Participação real dela: <b>{ed._sug.share_pct}%</b> dos grupos da loja (últ. 3 meses) · a loja vende ~<b>R$ {Number(ed._sug.venda_loja_grupos_mes).toLocaleString('pt-BR')}</b>/mês nesses grupos → meta justa <b>R$ {Number(ed._sug.meta_sugerida).toLocaleString('pt-BR')}</b>. Ajuste se quiser.
+                                </>}
+                              </span>
+                            )}
+                          </div>
                         </td></tr>
                       )}
                     </React.Fragment>
@@ -876,6 +1031,499 @@ export function abrirTermoCampanha(a) {
     <p style="margin-top:24px;font-size:12px;color:#666">Documento gerado eletronicamente pelo Sistema Mutti como comprovação de ciência e aceite voluntário.</p>
     </body></html>`);
   w.document.close(); setTimeout(() => w.print(), 300);
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 💄 Painel da PERFUMISTA (Premiações › Campanhas) — config (grupos padrão + faixas)
+// e lançamento da meta em R$ de cada perfumista da loja. Tudo num lugar só (Joe 2026-12-05).
+// ───────────────────────────────────────────────────────────────────────────
+function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno }) {
+  const gestao = ['Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'].includes(usuario.funcao);
+  const [perf, setPerf] = useState(null);
+  const [cfgMsg, setCfgMsg] = useState('');
+  const [lojaId, setLojaId] = useState(usuario.loja_id || '');
+  const [linhas, setLinhas] = useState([]);
+  const [edits, setEdits] = useState({});   // colaborador_id -> {valor_meta, valor_super_meta, _sug}
+  const [msg, setMsg] = useState('');
+  const [carregando, setCarregando] = useState(false);
+  const flash = (setter, t, ms = 4000) => { setter(t); setTimeout(() => setter(''), ms); };
+
+  useEffect(() => { API.get('/regras/premiacao-pct').then(r => setPerf(r.data.perfumista || null)).catch(() => {}); }, [API]);
+  useEffect(() => { if (!lojaId && lojas.length) setLojaId(lojas[0].id); }, [lojas, lojaId]);
+
+  const carregar = useCallback(() => {
+    if (!lojaId) return;
+    setCarregando(true);
+    API.get('/metas/perfumistas', { params: { loja_id: lojaId, mes, ano } }).then(r => {
+      const ps = r.data.perfumistas || [];
+      setLinhas(ps);
+      const e = {}; ps.forEach(p => { e[p.colaborador_id] = { valor_meta: p.valor_meta ?? '', valor_super_meta: p.valor_super_meta ?? '' }; });
+      setEdits(e);
+    }).catch(() => setLinhas([])).finally(() => setCarregando(false));
+  }, [API, lojaId, mes, ano]);
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const salvarCfg = async () => {
+    try { const r = await API.put('/regras/premiacao-pct', { perfumista: perf }); setPerf(r.data.perfumista || perf); flash(setCfgMsg, '✅ Configuração salva.'); }
+    catch { flash(setCfgMsg, '⚠️ erro ao salvar.'); }
+  };
+  const sugerir = async (cid) => {
+    try {
+      const r = await API.get('/metas/perfumista-sugestao', { params: { colaborador_id: cid, mes, ano } });
+      setEdits(prev => ({ ...prev, [cid]: { ...prev[cid], valor_meta: String(r.data.meta_sugerida), valor_super_meta: String(r.data.super_sugerida), _sug: r.data } }));
+    } catch { flash(setMsg, '⚠️ não consegui sugerir (sem histórico?).'); }
+  };
+  const salvarMeta = async (cid) => {
+    const ed = edits[cid] || {};
+    const vm = Number(ed.valor_meta) || 0;
+    if (!vm) { flash(setMsg, 'Informe a meta (R$) da perfumista.'); return; }
+    try {
+      await API.post('/metas/colaborador', { colaborador_id: cid, mes, ano, modo: 'perfumista', valor_meta: vm, valor_super_meta: ed.valor_super_meta ? Number(ed.valor_super_meta) : undefined });
+      flash(setMsg, '✅ Meta da perfumista lançada.'); carregar();
+    } catch (e) { flash(setMsg, '⚠️ ' + (e.response?.data?.erro || 'erro ao salvar.')); }
+  };
+
+  const lojaNome = lojas.find(l => l.id === lojaId)?.nome;
+  return (
+    <>
+      {/* Configuração (padrão da empresa) */}
+      {perf && gestao && (
+        <div style={{ ...s.card, borderTop: '3px solid #8E44AD' }}>
+          <div style={{ fontWeight: 800, fontSize: 15, color: '#8E44AD', marginBottom: 2 }}>💄 Como a perfumista é premiada (padrão da empresa)</div>
+          <div style={{ fontSize: 11.5, color: '#888', marginBottom: 10 }}>Vale pra toda colaboradora marcada "É perfumista" no cadastro. Se alguma tiver grupos diferentes, dá pra escolher os dela no cadastro.</div>
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#8E44AD', marginBottom: 4 }}>Grupos de foco — PADRÃO</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {GRUPOS_VENDA.map(({ key, label }) => {
+                const on = (perf.grupos || []).includes(key);
+                return (
+                  <button key={key} type="button"
+                    onClick={() => setPerf({ ...perf, grupos: on ? (perf.grupos || []).filter(x => x !== key) : [...(perf.grupos || []), key] })}
+                    style={{ fontSize: 11, fontWeight: 600, padding: '5px 10px', borderRadius: 16, cursor: 'pointer', border: `1px solid ${on ? '#8E44AD' : '#ddd'}`, background: on ? '#F3E8FA' : '#fff', color: on ? '#8E44AD' : '#888' }}>
+                    {on ? '✓ ' : '+ '}{label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+            {[['sup', 'Bateu super', '#3B6D11'], ['meta', 'Bateu meta', '#8E44AD'], ['piso', 'Abaixo da meta', '#BA7517']].map(([k, lbl, cor]) => (
+              <div key={k}>
+                <div style={{ fontSize: 10.5, color: cor, fontWeight: 600 }}>{lbl} (dos grupos)</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                  <input type="number" min="0" step="0.5" value={perf[k]} onChange={e => setPerf({ ...perf, [k]: Number(e.target.value) || 0 })} style={{ width: 66, padding: '6px 8px', border: '1px solid #ddd', borderRadius: 7, fontWeight: 700 }} /><span style={{ fontSize: 12, color: '#999' }}>%</span>
+                </div>
+              </div>
+            ))}
+            <div>
+              <div style={{ fontSize: 10.5, color: '#666', fontWeight: 600 }}>Plano "Premiação" (travado)</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                <input type="number" min="0" step="0.5" value={perf.premiacao_fixa} onChange={e => setPerf({ ...perf, premiacao_fixa: Number(e.target.value) || 0 })} style={{ width: 66, padding: '6px 8px', border: '1px solid #ddd', borderRadius: 7 }} /><span style={{ fontSize: 12, color: '#999' }}>%</span>
+              </div>
+            </div>
+          </div>
+          <div style={{ fontSize: 10.5, color: '#999', marginBottom: 8 }}>A perfumista ganha essa escala sobre a venda dos <b>grupos de foco</b> acima; o plano <b>Premiação</b> geral dela fica <b>travado em {perf.premiacao_fixa}%</b> (não escala pra 4/5), pra direcionar o foco dela aos grupos dela.</div>
+          <button onClick={salvarCfg} style={{ ...s.btn, background: '#8E44AD' }}>Salvar configuração</button>
+          {cfgMsg && <span style={{ marginLeft: 10, fontSize: 12, fontWeight: 600, color: cfgMsg.startsWith('⚠️') ? '#b45309' : '#15803d' }}>{cfgMsg}</span>}
+        </div>
+      )}
+
+      {/* Lançamento da meta de cada perfumista */}
+      <div style={s.card}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>💄 Meta da perfumista</div>
+          <select value={lojaId} onChange={e => setLojaId(e.target.value)} style={{ padding: '7px 9px', border: '1px solid #ddd', borderRadius: 8, fontSize: 13 }}>
+            <option value="">Loja…</option>
+            {lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}
+          </select>
+          <select value={mes} onChange={e => setMes(Number(e.target.value))} style={{ padding: '7px 9px', border: '1px solid #ddd', borderRadius: 8, fontSize: 13 }}>
+            {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{MESES[i + 1]}</option>)}
+          </select>
+          <input type="number" value={ano} onChange={e => setAno(Number(e.target.value))} style={{ width: 80, padding: '7px 9px', border: '1px solid #ddd', borderRadius: 8, fontSize: 13 }} />
+        </div>
+        {msg && <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: msg.startsWith('⚠️') || msg.startsWith('Informe') ? '#b45309' : '#15803d' }}>{msg}</div>}
+        {carregando ? <div style={{ color: '#999', fontSize: 13 }}>carregando…</div>
+          : linhas.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13 }}>Nenhuma perfumista ativa nesta loja. Marque "💄 É perfumista" no cadastro da colaboradora.</div>
+            : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {linhas.map(p => {
+                  const ed = edits[p.colaborador_id] || {};
+                  return (
+                    <div key={p.colaborador_id} style={{ border: '1px solid #f0e6f6', borderRadius: 10, padding: '10px 12px', background: '#FDFBFE' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <span style={{ fontWeight: 700, fontSize: 13.5 }}>{p.nome}</span>
+                        {p.valor_meta != null && <span style={{ fontSize: 10.5, background: '#EAF3DE', color: '#3B6D11', borderRadius: 10, padding: '2px 8px', fontWeight: 600 }}>meta lançada</span>}
+                        <span style={{ fontSize: 10.5, color: '#9B7BB0' }}>grupos: {p.grupos.map(g => (GRUPOS_VENDA.find(x => x.key === g) || {}).label || g).join(', ')} {p.grupos_proprios ? '(próprios)' : '(padrão)'}</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <label style={{ fontSize: 11, color: '#666' }}>Meta (R$)
+                          <input type="number" value={ed.valor_meta ?? ''} onChange={e => setEdits({ ...edits, [p.colaborador_id]: { ...ed, valor_meta: e.target.value } })}
+                            style={{ display: 'block', width: 120, padding: '6px 8px', border: '1px solid #ddd', borderRadius: 7, fontWeight: 700 }} /></label>
+                        <label style={{ fontSize: 11, color: '#666' }}>Super (R$)
+                          <input type="number" placeholder="meta +5%" value={ed.valor_super_meta ?? ''} onChange={e => setEdits({ ...edits, [p.colaborador_id]: { ...ed, valor_super_meta: e.target.value } })}
+                            style={{ display: 'block', width: 120, padding: '6px 8px', border: '1px solid #ddd', borderRadius: 7 }} /></label>
+                        {gestao && <button type="button" onClick={() => sugerir(p.colaborador_id)} style={{ ...s.btnMini, alignSelf: 'flex-end', borderColor: '#8E44AD', color: '#8E44AD' }}>✨ Sugerir meta justa</button>}
+                        {gestao && <button type="button" onClick={() => salvarMeta(p.colaborador_id)} style={{ ...s.btn, background: '#8E44AD', alignSelf: 'flex-end', padding: '7px 12px' }}>Salvar</button>}
+                      </div>
+                      {ed._sug && (
+                        <div style={{ fontSize: 10.5, color: '#7a2e7a', marginTop: 6 }}>
+                          {ed._sug.qtd_perfumistas >= 2 ? <>
+                            👥 <b>{ed._sug.qtd_perfumistas} perfumistas</b> na loja — o bolo das perfumistas (~<b>R$ {Number(ed._sug.venda_perfs_grupos_mes).toLocaleString('pt-BR')}</b>/mês nos grupos) é <b>dividido por igual</b> → meta justa <b>R$ {Number(ed._sug.meta_sugerida).toLocaleString('pt-BR')}</b> cada (não pesa só numa). Ajuste se quiser.
+                          </> : <>
+                            Participação real dela: <b>{ed._sug.share_pct}%</b> dos grupos da loja (últ. 3 meses) · a loja vende ~<b>R$ {Number(ed._sug.venda_loja_grupos_mes).toLocaleString('pt-BR')}</b>/mês nesses grupos → meta justa <b>R$ {Number(ed._sug.meta_sugerida).toLocaleString('pt-BR')}</b>. Ajuste se quiser.
+                          </>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+      </div>
+    </>
+  );
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// 🏁 GAMIFICAÇÃO FASE 2 — Competição / ranking (Joe 2026-12-05). FATIA 1: cadastro.
+// Vínculo a lab/fornecedor/marca/caderno, período livre, escopo loja/rede, público
+// vendedor/gerente/ambos, medida un/R$, e um modelo de prêmio cadastrável (JSON).
+// A apuração ao vivo do ERP + pódio visual vêm na FATIA 2.
+// ───────────────────────────────────────────────────────────────────────────
+const COMP_VINC = [['laboratorio', 'Laboratório'], ['marca', 'Marca'], ['produto', 'Produto'], ['grupo_remarcacao', 'Grupo de remarcação'], ['caderno', 'Caderno de oferta'], ['fornecedor', 'Fornecedor'], ['livre', 'Livre (toda a venda)']];
+// vínculo → endpoint de busca no ERP (autocomplete). caderno/fornecedor/livre tratados à parte.
+const COMP_VINC_AUX = { laboratorio: '/competicoes/aux/fabricantes', marca: '/competicoes/aux/fabricantes', produto: '/competicoes/aux/produtos', grupo_remarcacao: '/competicoes/aux/grupos-remarcacao' };
+const COMP_MODELOS = [
+  ['podio', '🥇 Pódio (1º/2º/3º)', 'Quem mais vender ganha. Defina o prêmio de cada colocação.'],
+  ['por_unidade', '📦 R$ por unidade', 'Cada unidade vendida do vínculo vale X reais.'],
+  ['meta_un_valor', '🎯 Meta de unidades → valor', 'Vendeu X unidades, ganha um valor fechado.'],
+  ['pct_valor', '％ sobre o vendido', 'Ganha uma % sobre o R$ vendido do vínculo.'],
+  ['meta_rs_valor', '🎯 Meta de R$ → valor', 'Vendeu R$ X do vínculo, ganha um valor fechado.'],
+];
+const COMP_VAZIA = { nome: '', vinculo_tipo: 'laboratorio', vinculo_label: '', vinculo_ref: '', escopo: 'loja', publico: 'vendedor', medida: 'unidades', periodo_ini: '', periodo_fim: '', premio_modelo: 'podio', premio_config: { posicoes: [{ pos: 1, valor: '' }, { pos: 2, valor: '' }, { pos: 3, valor: '' }] }, lojas_sel: [], min_para_valer: '', vinc_sel: [], status: 'rascunho' };
+const COMP_STATUS_COR = { rascunho: ['#eef0f3', '#6b7280'], ativa: ['#E7F5EC', '#15803d'], encerrada: ['#FBEAEA', '#9b2c2c'] };
+
+// autocomplete MULTI de entidade do ERP (fabricante/produto/grupo de remarcação).
+// sel = [{id,nome}] selecionados; onChange(novaLista). Permite escolher vários (chips).
+function VincBusca({ API, endpoint, sel, onChange }) {
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState([]);
+  const [aberto, setAberto] = useState(false);
+  const [buscando, setBuscando] = useState(false);
+  const selArr = Array.isArray(sel) ? sel : [];
+  useEffect(() => { setQ(''); }, [endpoint]);
+  useEffect(() => {
+    if (!aberto || q.trim().length < 2) { setRes([]); return; }
+    const t = setTimeout(() => {
+      setBuscando(true);
+      API.get(endpoint, { params: { q: q.trim() } }).then(r => setRes(r.data.itens || [])).catch(() => setRes([])).finally(() => setBuscando(false));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q, endpoint, aberto, API]);
+  const inp = { border: '1px solid #ddd', borderRadius: 8, padding: '7px 9px', fontSize: 13, width: '100%', boxSizing: 'border-box', fontWeight: 400 };
+  const add = it => { if (!selArr.some(x => String(x.id) === String(it.id))) onChange([...selArr, { id: String(it.id), nome: it.nome }]); setQ(''); setAberto(false); };
+  const rem = id => onChange(selArr.filter(x => String(x.id) !== String(id)));
+  return (
+    <div style={{ fontWeight: 400 }}>
+      {selArr.length > 0 && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+          {selArr.map(x => (
+            <span key={x.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, background: '#E7F5EC', color: '#0E7C5A', border: '1px solid #bfe4cf', borderRadius: 14, padding: '3px 8px' }}>
+              {x.nome}<span onClick={() => rem(x.id)} style={{ cursor: 'pointer', fontWeight: 700 }}>×</span>
+            </span>
+          ))}
+        </div>
+      )}
+      <div style={{ position: 'relative' }}>
+        <input style={inp} value={q} placeholder={selArr.length ? 'adicionar outro…' : 'digite 2+ letras p/ buscar no ERP…'}
+          onChange={e => { setQ(e.target.value); setAberto(true); }} onFocus={() => setAberto(true)} />
+        {aberto && (q.trim().length >= 2) && (
+          <div style={{ position: 'absolute', zIndex: 20, top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid #ddd', borderRadius: 8, maxHeight: 220, overflowY: 'auto', boxShadow: '0 4px 12px rgba(0,0,0,.08)' }}>
+            {buscando && <div style={{ padding: 8, fontSize: 12, color: '#999' }}>buscando…</div>}
+            {!buscando && res.length === 0 && <div style={{ padding: 8, fontSize: 12, color: '#999' }}>nada encontrado</div>}
+            {res.map(it => (
+              <div key={it.id} onClick={() => add(it)} onMouseDown={e => e.preventDefault()}
+                style={{ padding: '7px 10px', fontSize: 12.5, cursor: 'pointer', borderTop: '1px solid #f4f4f4', color: selArr.some(x => String(x.id) === String(it.id)) ? '#bbb' : '#111' }}>
+                {selArr.some(x => String(x.id) === String(it.id)) ? '✓ ' : ''}{it.nome}</div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// pódio/ranking de uma competição (puxa /competicoes/:id/ranking)
+function PodioCompeticao({ API, comp, onFechar }) {
+  const [r, setR] = useState(null);
+  const [erro, setErro] = useState('');
+  useEffect(() => { API.get(`/competicoes/${comp.id}/ranking`).then(x => setR(x.data)).catch(e => setErro(e.response?.data?.erro || 'falha ao apurar')); }, [API, comp.id]);
+  const medalha = p => p === 1 ? '🥇' : p === 2 ? '🥈' : p === 3 ? '🥉' : `${p}º`;
+  const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const valOf = x => r.medida === 'valor' ? brl(x.rs) : `${Number(x.un).toLocaleString('pt-BR')} un`;
+  const Linha = ({ x }) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 7, background: x.pos <= 3 ? '#FBF7EC' : 'transparent', opacity: x.qualificou === false ? 0.5 : 1 }}>
+      <span style={{ width: 34, fontSize: 14, fontWeight: 700 }}>{medalha(x.pos)}</span>
+      <span style={{ flex: 1, fontSize: 12.5 }}>{x.nome}{x.loja_nome && x.loja_nome !== x.nome ? <span style={{ color: '#999' }}> · {x.loja_nome}</span> : ''}</span>
+      <span style={{ fontSize: 12, color: '#555', width: 110, textAlign: 'right' }}>{valOf(x)}</span>
+      <span style={{ fontSize: 12, fontWeight: 700, color: x.premio > 0 ? '#15803d' : '#bbb', width: 90, textAlign: 'right' }}>{x.premio > 0 ? brl(x.premio) : '—'}</span>
+    </div>
+  );
+  return (
+    <div style={{ border: '1px solid #e6dcc2', background: '#fffdf8', borderRadius: 10, padding: 12, marginTop: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+        <span style={{ fontWeight: 800, fontSize: 13.5 }}>🏆 Pódio — {comp.nome}</span>
+        <button onClick={onFechar} style={{ marginLeft: 'auto', ...s.btnMini, borderColor: '#bbb', color: '#888' }}>fechar</button>
+      </div>
+      {erro && <div style={{ fontSize: 12, color: '#b45309' }}>{erro}</div>}
+      {!r && !erro && <div style={{ fontSize: 12, color: '#999' }}>apurando no ERP…</div>}
+      {r && r.erro && <div style={{ fontSize: 12, color: '#b45309' }}>{r.erro}</div>}
+      {r && !r.erro && (
+        <>
+          {(r.publico === 'vendedor' || r.publico === 'ambos') && (
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 4 }}>Vendedores {r.escopo === 'rede' ? '(geral — rede)' : '(por loja)'}</div>
+              {r.escopo === 'loja'
+                ? (Array.isArray(r.vendedor) && r.vendedor.length ? r.vendedor.map(l => (
+                    <div key={l.loja_id} style={{ marginBottom: 6 }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#0E7C5A' }}>{l.loja_nome}</div>
+                      {l.itens.slice(0, 10).map((x, i) => <Linha key={i} x={x} />)}
+                    </div>
+                  )) : <div style={{ fontSize: 12, color: '#999' }}>sem venda no período.</div>)
+                : (Array.isArray(r.vendedor) && r.vendedor.length ? r.vendedor.slice(0, 15).map((x, i) => <Linha key={i} x={x} />) : <div style={{ fontSize: 12, color: '#999' }}>sem venda no período.</div>)}
+            </div>
+          )}
+          {(r.publico === 'gerente' || r.publico === 'ambos') && (
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginBottom: 4 }}>Gerentes (ranking de lojas)</div>
+              {Array.isArray(r.gerente) && r.gerente.length ? r.gerente.map((x, i) => <Linha key={i} x={x} />) : <div style={{ fontSize: 12, color: '#999' }}>sem venda no período.</div>}
+            </div>
+          )}
+          {r.min_para_valer ? <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Só recebe o prêmio quem vendeu ≥ {r.medida === 'valor' ? brl(r.min_para_valer) : Number(r.min_para_valer).toLocaleString('pt-BR') + ' un'} (os demais aparecem no pódio, mas sem prêmio).</div> : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Competicoes({ API, usuario, lojas, ehLanca }) {
+  const [lista, setLista] = useState(null);
+  const [form, setForm] = useState(null);   // null = fechado; objeto = criando/editando
+  const [editId, setEditId] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [podioId, setPodioId] = useState(null);     // competição com pódio aberto
+  const [cadList, setCadList] = useState(null);      // cadernos de oferta do ERP (p/ vínculo caderno)
+  const flash = (t, ms = 4000) => { setMsg(t); setTimeout(() => setMsg(''), ms); };
+  const carregar = useCallback(() => { API.get('/competicoes').then(r => setLista(r.data.competicoes || [])).catch(() => setLista([])); }, [API]);
+  useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { if (form && form.vinculo_tipo === 'caderno' && cadList === null) API.get('/vendas/cadernos-oferta').then(r => setCadList(r.data.cadernos || [])).catch(() => setCadList([])); }, [form, cadList, API]);
+
+  const abrirNova = () => { setEditId(null); setForm(JSON.parse(JSON.stringify(COMP_VAZIA))); setMsg(''); };
+  const abrirEdit = (c) => {
+    setEditId(c.id);
+    const ids = String(c.vinculo_ref || '').split(',').filter(Boolean);
+    const labels = String(c.vinculo_label || '').split(', ');
+    const vinc_sel = ids.map((id, i) => ({ id, nome: labels[i] || id }));
+    setForm({ ...COMP_VAZIA, ...c, vinculo_label: c.vinculo_label || '', vinculo_ref: c.vinculo_ref || '', vinc_sel, periodo_ini: (c.periodo_ini || '').slice(0, 10), periodo_fim: (c.periodo_fim || '').slice(0, 10), lojas_sel: c.lojas_sel || [], min_para_valer: c.min_para_valer ?? '', premio_config: c.premio_config && Object.keys(c.premio_config).length ? c.premio_config : COMP_VAZIA.premio_config });
+    setMsg('');
+  };
+  const trocarModelo = (m) => {
+    const base = { podio: { posicoes: [{ pos: 1, valor: '' }, { pos: 2, valor: '' }, { pos: 3, valor: '' }] }, por_unidade: { valor: '' }, meta_un_valor: { un: '', valor: '' }, pct_valor: { pct: '' }, meta_rs_valor: { rs: '', valor: '' } };
+    setForm({ ...form, premio_modelo: m, premio_config: base[m] });
+  };
+  const salvar = async () => {
+    if (!form.nome.trim()) return flash('Informe o nome da competição.');
+    if (!form.periodo_ini || !form.periodo_fim) return flash('Informe o período (início e fim).');
+    try {
+      if (editId) await API.patch(`/competicoes/${editId}`, form);
+      else await API.post('/competicoes', form);
+      flash('✅ Competição salva.'); setForm(null); setEditId(null); carregar();
+    } catch (e) { flash('⚠️ ' + (e.response?.data?.erro || 'erro ao salvar.')); }
+  };
+  const mudarStatus = async (c, status) => { try { await API.patch(`/competicoes/${c.id}`, { status }); carregar(); } catch { flash('⚠️ erro.'); } };
+  const excluir = async (c) => { if (!window.confirm(`Excluir a competição "${c.nome}"?`)) return; try { await API.delete(`/competicoes/${c.id}`); carregar(); } catch { flash('⚠️ erro.'); } };
+
+  const fld = { display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11.5, color: '#64748b', fontWeight: 600 };
+  const inp = { border: '1px solid #ddd', borderRadius: 8, padding: '7px 9px', fontSize: 13, fontWeight: 400, color: '#111' };
+  const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR');
+
+  return (
+    <div style={s.card}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+        <div style={{ fontWeight: 800, fontSize: 16 }}>🏁 Competições</div>
+        <span style={{ fontSize: 11.5, color: '#94a3b8' }}>ranking/pódio por laboratório, fornecedor, marca ou caderno — período livre</span>
+        {ehLanca && !form && <button onClick={abrirNova} style={{ ...s.btn, marginLeft: 'auto', background: '#0E7C5A' }}>+ Nova competição</button>}
+      </div>
+      {msg && <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: msg.startsWith('⚠️') || msg.startsWith('Informe') ? '#b45309' : '#15803d' }}>{msg}</div>}
+
+      {form && (
+        <div style={{ border: '1px solid #e3e8ea', borderRadius: 12, padding: 14, marginBottom: 12, background: '#fbfdfc' }}>
+          <div style={{ fontWeight: 700, fontSize: 13.5, marginBottom: 10 }}>{editId ? 'Editar competição' : 'Nova competição'}</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10, marginBottom: 10 }}>
+            <label style={{ ...fld, gridColumn: '1 / -1' }}>Nome da competição
+              <input style={inp} value={form.nome} onChange={e => setForm({ ...form, nome: e.target.value })} placeholder='ex.: "CIMED — Semana do Caderno"' /></label>
+            <label style={fld}>Vínculo
+              <select style={inp} value={form.vinculo_tipo} onChange={e => setForm({ ...form, vinculo_tipo: e.target.value, vinculo_ref: '', vinculo_label: '', vinc_sel: [] })}>
+                {COMP_VINC.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+            <div style={{ ...fld, gridColumn: 'span 2' }}>
+              {COMP_VINC_AUX[form.vinculo_tipo] ? COMP_VINC.find(x => x[0] === form.vinculo_tipo)?.[1] : form.vinculo_tipo === 'caderno' ? 'Cadernos de oferta' : form.vinculo_tipo === 'fornecedor' ? 'Fornecedor' : 'Vínculo'}
+              {COMP_VINC_AUX[form.vinculo_tipo] ? (
+                <VincBusca API={API} endpoint={COMP_VINC_AUX[form.vinculo_tipo]} sel={form.vinc_sel}
+                  onChange={arr => setForm({ ...form, vinc_sel: arr, vinculo_ref: arr.map(x => x.id).join(','), vinculo_label: arr.map(x => x.nome).join(', ') })} />
+              ) : form.vinculo_tipo === 'caderno' ? (
+                <div style={{ border: '1px solid #ddd', borderRadius: 8, padding: 8, maxHeight: 150, overflowY: 'auto', fontWeight: 400 }}>
+                  {cadList === null ? <span style={{ fontSize: 12, color: '#999' }}>carregando cadernos…</span>
+                    : !cadList.length ? <span style={{ fontSize: 12, color: '#999' }}>nenhum caderno vigente no ERP.</span>
+                      : cadList.map(cd => {
+                        const ids = String(form.vinculo_ref || '').split(',').filter(Boolean);
+                        const on = ids.includes(String(cd.id));
+                        return (
+                          <label key={cd.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, padding: '2px 0', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={on} onChange={e => {
+                              let n = ids.filter(x => x !== String(cd.id));
+                              if (e.target.checked) n.push(String(cd.id));
+                              const labels = cadList.filter(c => n.includes(String(c.id))).map(c => c.nome).join(', ');
+                              setForm({ ...form, vinculo_ref: n.join(','), vinculo_label: labels });
+                            }} />
+                            <span style={{ flex: 1 }}>{cd.nome}</span><span style={{ fontSize: 10, color: '#999' }}>{cd.ini}→{cd.fim}</span>
+                          </label>
+                        );
+                      })}
+                </div>
+              ) : form.vinculo_tipo === 'fornecedor' ? (
+                <>
+                  <input style={inp} value={form.vinculo_label} onChange={e => setForm({ ...form, vinculo_label: e.target.value })} placeholder="nome do fornecedor" />
+                  <span style={{ fontSize: 10, color: '#b45309', fontWeight: 400 }}>⚠️ apuração por fornecedor ainda não disponível — use laboratório/marca, produto, grupo de remarcação ou caderno.</span>
+                </>
+              ) : (
+                <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400, padding: '7px 2px' }}>Sem vínculo: conta <b>toda a venda</b> do período (quem mais vende no geral).</span>
+              )}
+            </div>
+            <label style={fld}>Escopo
+              <select style={inp} value={form.escopo} onChange={e => setForm({ ...form, escopo: e.target.value })}>
+                <option value="loja">Por loja (pódio por loja)</option><option value="rede">Rede (pódio único)</option></select></label>
+            <label style={fld}>Quem compete
+              <select style={inp} value={form.publico} onChange={e => setForm({ ...form, publico: e.target.value })}>
+                <option value="vendedor">Vendedor</option><option value="gerente">Gerente</option><option value="ambos">Ambos</option></select></label>
+            <label style={fld}>Medida
+              <select style={inp} value={form.medida} onChange={e => setForm({ ...form, medida: e.target.value })}>
+                <option value="unidades">Unidades</option><option value="valor">R$ (valor)</option></select></label>
+            <label style={fld}>Início
+              <input type="date" style={inp} value={form.periodo_ini} onChange={e => setForm({ ...form, periodo_ini: e.target.value })} /></label>
+            <label style={fld}>Fim
+              <input type="date" style={inp} value={form.periodo_fim} onChange={e => setForm({ ...form, periodo_fim: e.target.value })} /></label>
+          </div>
+
+          {/* Lojas que entram (vazio = todas) */}
+          <div style={{ marginBottom: 10 }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, marginBottom: 4 }}>Lojas que entram <span style={{ color: '#aaa', fontWeight: 400 }}>(nenhuma marcada = todas)</span></div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {lojas.map(l => { const on = (form.lojas_sel || []).includes(l.id); return (
+                <button key={l.id} type="button" onClick={() => setForm({ ...form, lojas_sel: on ? form.lojas_sel.filter(x => x !== l.id) : [...(form.lojas_sel || []), l.id] })}
+                  style={{ fontSize: 11, fontWeight: 600, padding: '5px 10px', borderRadius: 16, cursor: 'pointer', border: `1px solid ${on ? '#0E7C5A' : '#ddd'}`, background: on ? '#E7F5EC' : '#fff', color: on ? '#0E7C5A' : '#888' }}>
+                  {on ? '✓ ' : '+ '}{l.nome}</button>); })}
+            </div>
+          </div>
+
+          {/* Modelo de prêmio */}
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, marginBottom: 4 }}>Modelo de prêmio</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+              {COMP_MODELOS.map(([m, lbl]) => (
+                <button key={m} type="button" onClick={() => trocarModelo(m)}
+                  style={{ fontSize: 11.5, fontWeight: 600, padding: '6px 11px', borderRadius: 10, cursor: 'pointer', border: `1px solid ${form.premio_modelo === m ? '#0E7C5A' : '#ddd'}`, background: form.premio_modelo === m ? '#0E7C5A' : '#fff', color: form.premio_modelo === m ? '#fff' : '#555' }}>{lbl}</button>
+              ))}
+            </div>
+            <div style={{ fontSize: 10.5, color: '#94a3b8', marginBottom: 8 }}>{COMP_MODELOS.find(x => x[0] === form.premio_modelo)?.[2]}</div>
+            {form.premio_modelo === 'podio' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {(form.premio_config.posicoes || []).map((p, i) => (
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 12, width: 60, color: '#444' }}>{p.pos}º lugar</span>
+                    <span style={{ fontSize: 12, color: '#888' }}>R$</span>
+                    <input type="number" style={{ ...inp, width: 110 }} value={p.valor} onChange={e => { const ps = [...form.premio_config.posicoes]; ps[i] = { ...ps[i], valor: e.target.value }; setForm({ ...form, premio_config: { posicoes: ps } }); }} />
+                    {(form.premio_config.posicoes.length > 1) && <button type="button" onClick={() => setForm({ ...form, premio_config: { posicoes: form.premio_config.posicoes.filter((_, j) => j !== i) } })} style={{ ...s.btnMini, borderColor: '#bbb', color: '#999' }}>remover</button>}
+                  </div>
+                ))}
+                <button type="button" onClick={() => { const ps = [...(form.premio_config.posicoes || [])]; ps.push({ pos: ps.length + 1, valor: '' }); setForm({ ...form, premio_config: { posicoes: ps } }); }} style={{ ...s.btnMini, alignSelf: 'flex-start' }}>+ colocação</button>
+              </div>
+            )}
+            {form.premio_modelo === 'por_unidade' && (
+              <label style={{ ...fld }}>R$ por unidade vendida
+                <input type="number" step="0.01" style={{ ...inp, width: 140 }} value={form.premio_config.valor} onChange={e => setForm({ ...form, premio_config: { valor: e.target.value } })} /></label>
+            )}
+            {form.premio_modelo === 'meta_un_valor' && (
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <label style={fld}>Meta (unidades)<input type="number" style={{ ...inp, width: 120 }} value={form.premio_config.un} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, un: e.target.value } })} /></label>
+                <label style={fld}>Prêmio (R$)<input type="number" style={{ ...inp, width: 120 }} value={form.premio_config.valor} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, valor: e.target.value } })} /></label>
+              </div>
+            )}
+            {form.premio_modelo === 'pct_valor' && (
+              <label style={fld}>% sobre o R$ vendido do vínculo
+                <input type="number" step="0.01" style={{ ...inp, width: 120 }} value={form.premio_config.pct} onChange={e => setForm({ ...form, premio_config: { pct: e.target.value } })} /></label>
+            )}
+            {form.premio_modelo === 'meta_rs_valor' && (
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <label style={fld}>Meta (R$ vendidos)<input type="number" style={{ ...inp, width: 140 }} value={form.premio_config.rs} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, rs: e.target.value } })} /></label>
+                <label style={fld}>Prêmio (R$)<input type="number" style={{ ...inp, width: 120 }} value={form.premio_config.valor} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, valor: e.target.value } })} /></label>
+              </div>
+            )}
+          </div>
+
+          <div style={{ marginTop: 10, borderTop: '1px dashed #e3e8ea', paddingTop: 10 }}>
+            <label style={{ ...fld, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <span>Pra valer, precisa vender ao menos</span>
+              <input type="number" style={{ ...inp, width: 110, fontWeight: 400 }} value={form.min_para_valer ?? ''} onChange={e => setForm({ ...form, min_para_valer: e.target.value })} placeholder="0" />
+              <span style={{ fontWeight: 400, color: '#94a3b8' }}>{form.medida === 'valor' ? 'R$ (0 = sem piso)' : 'unidades (0 = sem piso)'}</span>
+            </label>
+            <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 4 }}>Quem não atingir esse mínimo aparece no pódio, mas não recebe o prêmio. Vale pra qualquer modelo.</div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button onClick={salvar} style={{ ...s.btn, background: '#0E7C5A' }}>{editId ? 'Salvar alterações' : 'Criar competição'}</button>
+            <button onClick={() => { setForm(null); setEditId(null); }} style={s.btnSec}>Cancelar</button>
+          </div>
+        </div>
+      )}
+
+      {/* Lista */}
+      {lista === null ? <div style={{ color: '#999', fontSize: 13 }}>carregando…</div>
+        : lista.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13 }}>Nenhuma competição criada ainda.{ehLanca ? ' Clique "+ Nova competição".' : ''}</div>
+          : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {lista.map(c => {
+                const sc = COMP_STATUS_COR[c.status] || ['#eee', '#666'];
+                const modeloLbl = COMP_MODELOS.find(x => x[0] === c.premio_modelo)?.[1] || c.premio_modelo;
+                return (
+                  <div key={c.id} style={{ border: '1px solid #eef1f4', borderRadius: 10, padding: '10px 12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 700, fontSize: 13.5 }}>{c.nome}</span>
+                      <span style={{ fontSize: 10.5, background: sc[0], color: sc[1], borderRadius: 10, padding: '2px 8px', fontWeight: 700 }}>{c.status}</span>
+                      {c.vinculo_label && <span style={{ fontSize: 11, color: '#64748b' }}>{COMP_VINC.find(x => x[0] === c.vinculo_tipo)?.[1]}: <b>{c.vinculo_label}</b></span>}
+                      <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                        <button onClick={() => setPodioId(podioId === c.id ? null : c.id)} style={{ ...s.btnMini, borderColor: '#BA8B2E', color: '#9a6f12' }}>🏆 {podioId === c.id ? 'fechar' : 'pódio'}</button>
+                        {ehLanca && <>
+                          {c.status !== 'ativa' && <button onClick={() => mudarStatus(c, 'ativa')} style={{ ...s.btnMini, ...s.btnMiniOk }}>ativar</button>}
+                          {c.status === 'ativa' && <button onClick={() => mudarStatus(c, 'encerrada')} style={{ ...s.btnMini, ...s.btnMiniBad }}>encerrar</button>}
+                          <button onClick={() => abrirEdit(c)} style={s.btnMini}>editar</button>
+                          <button onClick={() => excluir(c)} style={{ ...s.btnMini, ...s.btnMiniBad }}>excluir</button>
+                        </>}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4 }}>
+                      {(c.periodo_ini || '').slice(0, 10)} → {(c.periodo_fim || '').slice(0, 10)} · {c.escopo === 'rede' ? 'rede (pódio único)' : 'por loja'} · {c.publico} · {c.medida === 'valor' ? 'R$' : 'unidades'} · {modeloLbl}
+                      {c.premio_modelo === 'podio' && (c.premio_config.posicoes || []).length ? ' · ' + c.premio_config.posicoes.map(p => `${p.pos}º ${brl(p.valor)}`).join(' / ') : ''}
+                      {c.min_para_valer ? ` · pra valer ≥ ${c.medida === 'valor' ? brl(c.min_para_valer) : Number(c.min_para_valer).toLocaleString('pt-BR') + ' un'}` : ''}
+                    </div>
+                    {podioId === c.id && <PodioCompeticao API={API} comp={c} onFechar={() => setPodioId(null)} />}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+      <div style={{ ...s.info, marginTop: 10 }}>🏁 Cadastre a competição (vínculo, período, prêmio, piso) e clique <strong>🏆 pódio</strong> pra ver o ranking ao vivo do ERP. O pódio aparece em <strong>qualquer modelo</strong> de prêmio.</div>
+    </div>
+  );
 }
 
 const s = {

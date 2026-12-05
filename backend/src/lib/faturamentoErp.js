@@ -23,6 +23,12 @@ const PG_CTE = `WITH pg AS (
 // filtro de canal: 'entrega' restringe às vendas que têm entrega (online); '' / 'todos' = tudo.
 const canalClause = canal => canal === 'entrega' ? " AND v.orcamentoid IS NOT NULL AND EXISTS (SELECT 1 FROM entrega e WHERE e.orcamentoid=v.orcamentoid)" : '';
 
+// VENDEDOR REAL da venda = quem fez o orçamento (pré-venda), não o caixa que fechou (Joe 2026-12-05).
+// venda.usuarioid costuma ser o CAIXA; o vendedor está no itemorcamento/orcamento. Mesma regra do
+// fechamento (premiacaoFechamento.SELLER_JOIN) e das competições. Exige JOIN itemvenda (iv) e venda (v).
+const SELLER_JOINS = 'LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid';
+const SELLER_ID = 'COALESCE(io.usuarioid, o.usuarioid, v.usuarioid)';
+
 async function faturamento(empresaId, { lojaId = '', dias = 30, ini = '', fim = '', canal = 'todos' } = {}) {
   if (!habilitado()) return { erp: false };
   const unis = unisEmpresa(empresaId, lojaId);
@@ -45,17 +51,18 @@ async function faturamento(empresaId, { lojaId = '', dias = 30, ini = '', fim = 
       WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
         AND ${periodo}${cc}
       GROUP BY v.unidadenegocioid`, per),
-    // por VENDEDOR (usuarioid → usuario.nome)
-    erpQuery(`SELECT v.usuarioid, COALESCE(up.nome, u.apelido, u.login) nome,
+    // por VENDEDOR REAL (COALESCE itemorcamento/orcamento/venda → usuario.nome) — NÃO o caixa que fechou
+    erpQuery(`SELECT ${SELLER_ID} usuarioid, u.pessoaid, COALESCE(up.nome, u.apelido, u.login) nome,
         count(DISTINCT v.id) cupons,
         count(DISTINCT v.pessoaid) FILTER (WHERE v.pessoaid IS NOT NULL) clientes,
         sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) unidades
       FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
-      LEFT JOIN usuario u ON u.id=v.usuarioid
+      ${SELLER_JOINS}
+      LEFT JOIN usuario u ON u.id=${SELLER_ID}
       LEFT JOIN pessoa up ON up.id=u.pessoaid
       WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
         AND ${periodo}${cc}
-      GROUP BY v.usuarioid, COALESCE(up.nome, u.apelido, u.login) ORDER BY sum(iv.valortotal) DESC NULLS LAST LIMIT 100`, per),
+      GROUP BY ${SELLER_ID}, u.pessoaid, COALESCE(up.nome, u.apelido, u.login) ORDER BY sum(iv.valortotal) DESC NULLS LAST LIMIT 100`, per),
     // por GRUPO PRINCIPAL + CLASSIFICAÇÃO (item-nível)
     erpQuery(`${PG_CTE}
       SELECT pg.grupo, pg.classificacao,
@@ -112,7 +119,7 @@ async function faturamento(empresaId, { lojaId = '', dias = 30, ini = '', fim = 
 
   const porVendedor = vendR.map(r => {
     const venda = ri(r.venda), custo = ri(r.custo);
-    return { usuarioId: r.usuarioid ? Number(r.usuarioid) : null, nome: (r.nome || 'Sem vendedor').trim(),
+    return { usuarioId: r.usuarioid ? Number(r.usuarioid) : null, pessoaId: r.pessoaid ? Number(r.pessoaid) : null, nome: (r.nome || 'Sem vendedor').trim(),
       venda, custo, cmv: cmvPct(custo, venda), unidades: ri(r.unidades),
       cupons: Number(r.cupons) || 0, clientes: Number(r.clientes) || 0, ticket: ticket(venda, Number(r.cupons) || 0),
       identificacao: r.cupons > 0 ? Math.round(Number(r.clientes) / Number(r.cupons) * 1000) / 10 : null };
@@ -168,23 +175,25 @@ async function historico(empresaId, { lojaId = '', vendedorId = null, meses = 6,
   const unis = unisEmpresa(empresaId, lojaId);
   if (!unis.length) return { erp: true, meses: [] };
   const m = Math.max(1, Math.min(12, Number(meses) || 6));
-  const vend = (vendedorId ? ` AND v.usuarioid = ${Number(vendedorId)}` : '') + canalClause(canal);
+  // filtro por vendedor = pelo VENDEDOR REAL (itemorcamento/orcamento), não o caixa (Joe 2026-12-05)
+  const sj = vendedorId ? ` ${SELLER_JOINS}` : '';
+  const vend = (vendedorId ? ` AND ${SELLER_ID} = ${Number(vendedorId)}` : '') + canalClause(canal);
   const janela = `v.datahorafechamento >= date_trunc('month', now()) - (($2-1) || ' months')::interval`;
   const [geral, vit, ent] = await Promise.all([
     erpQuery(`SELECT to_char(date_trunc('month',v.datahorafechamento),'YYYY-MM') mes,
         count(DISTINCT v.id) cupons, count(DISTINCT v.pessoaid) FILTER (WHERE v.pessoaid IS NOT NULL) clientes,
         sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) unidades
-      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
+      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid${sj}
       WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])${vend} AND ${janela}
       GROUP BY 1 ORDER BY 1`, [unis, m]),
     erpQuery(`${PG_CTE}
       SELECT to_char(date_trunc('month',v.datahorafechamento),'YYYY-MM') mes, sum(iv.valortotal) venda
-      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN embalagem em ON em.id=iv.embalagemid JOIN pg ON pg.produtoid=em.produtoid
+      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN embalagem em ON em.id=iv.embalagemid JOIN pg ON pg.produtoid=em.produtoid${sj}
       WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])${vend}
         AND (pg.grupo ILIKE '%VITAMIN%' OR pg.grupo ILIKE '%SUPLEMENTO%') AND ${janela}
       GROUP BY 1`, [unis, m]),
     erpQuery(`SELECT to_char(date_trunc('month',v.datahorafechamento),'YYYY-MM') mes, sum(iv.valortotal) venda
-      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id
+      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id${sj}
       WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])${vend}
         AND v.orcamentoid IS NOT NULL AND EXISTS(SELECT 1 FROM entrega e WHERE e.orcamentoid=v.orcamentoid) AND ${janela}
       GROUP BY 1`, [unis, m]),
@@ -211,8 +220,9 @@ async function vendedorGrupos(empresaId, { usuarioId, lojaId = '', dias = 30, ca
     SELECT pg.grupo, sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) unidades
     FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
       JOIN embalagem em ON em.id=iv.embalagemid JOIN pg ON pg.produtoid=em.produtoid
+      ${SELLER_JOINS}
     WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
-      AND v.usuarioid=$3 AND v.datahorafechamento >= now() - ($2 || ' days')::interval${canalClause(canal)}
+      AND ${SELLER_ID}=$3 AND v.datahorafechamento >= now() - ($2 || ' days')::interval${canalClause(canal)}
     GROUP BY pg.grupo`, [unis, dd, Number(usuarioId)]);
   const tot = rows.reduce((a, r) => a + ri(r.venda), 0);
   const grupos = rows.map(r => { const venda = ri(r.venda), custo = ri(r.custo);
@@ -317,11 +327,11 @@ async function mediaVendaVendedores(empresaId, { lojaId = '', meses = 6, canal =
   if (!unis.length) return {};
   const m = Math.max(1, Math.min(12, Number(meses) || 6));
   const cc = canalClause(canal);
-  const rows = await erpQuery(`SELECT v.usuarioid, to_char(date_trunc('month',v.datahorafechamento),'YYYY-MM') mes, sum(iv.valortotal) venda
-    FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id
-    WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[]) AND v.usuarioid IS NOT NULL
+  const rows = await erpQuery(`SELECT ${SELLER_ID} usuarioid, to_char(date_trunc('month',v.datahorafechamento),'YYYY-MM') mes, sum(iv.valortotal) venda
+    FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id ${SELLER_JOINS}
+    WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[]) AND ${SELLER_ID} IS NOT NULL
       AND v.datahorafechamento >= date_trunc('month',now()) - (($2-1)||' months')::interval${cc}
-    GROUP BY v.usuarioid, mes`, [unis, m]);
+    GROUP BY ${SELLER_ID}, mes`, [unis, m]);
   const map = {};
   for (const r of rows) { const u = String(r.usuarioid); (map[u] = map[u] || {}); map[u][r.mes] = ri(r.venda); }
   const out = {};
@@ -339,7 +349,7 @@ async function mediaIndicadoresVendedores(empresaId, { lojaId = '', meses = 6, c
   const cc = canalClause(canal);
   const rows = await erpQuery(`${PG_CTE},
     mensal AS (
-      SELECT v.usuarioid uid, date_trunc('month',v.datahorafechamento) mes,
+      SELECT ${SELLER_ID} uid, date_trunc('month',v.datahorafechamento) mes,
         count(DISTINCT v.id) cupons,
         count(DISTINCT v.pessoaid) FILTER (WHERE v.pessoaid IS NOT NULL) clientes,
         sum(iv.valortotal) venda,
@@ -352,10 +362,11 @@ async function mediaIndicadoresVendedores(empresaId, { lojaId = '', meses = 6, c
       JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
       JOIN embalagem em ON em.id=iv.embalagemid
       LEFT JOIN pg ON pg.produtoid=em.produtoid
+      ${SELLER_JOINS}
       WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
-        AND v.usuarioid IS NOT NULL
+        AND ${SELLER_ID} IS NOT NULL
         AND v.datahorafechamento >= date_trunc('month',now()) - (($2-1)||' months')::interval${cc}
-      GROUP BY v.usuarioid, mes)
+      GROUP BY ${SELLER_ID}, mes)
     SELECT uid,
       avg(venda) venda,
       avg(CASE WHEN venda>0 THEN custo/venda*100 END) cmv,

@@ -10,6 +10,14 @@ import { Contrato as ContratoEstagio } from './EstagioRH';
 import { MODULOS_META } from '../App';
 import { Tabs } from '../components/ui';
 
+// Grupos de venda (espelha backend/src/lib/gruposVenda.js) — usados na config/cadastro da perfumista.
+const GRUPOS_PERF = [
+  { key: 'generico', label: 'Genérico' }, { key: 'similar', label: 'Similar' },
+  { key: 'perfumaria', label: 'Perfumaria' }, { key: 'varejo', label: 'Varejo' },
+  { key: 'conveniencia', label: 'Conveniência' }, { key: 'propagado', label: 'Propagado' },
+  { key: 'vitaminas', label: 'Vitaminas e Suplementos' },
+];
+
 export default function Cadastros({ modo = 'tudo' }) {
   const { API, usuario } = useAuth();
   const podeLoja = ['Diretor Geral', 'Gestor Geral'].includes(usuario.funcao);
@@ -133,7 +141,7 @@ function Colaboradores({ API }) {
   const [payxContas, setPayxContas] = useState([]);
   const [departamentos, setDepartamentos] = useState([]);
   const [lista, setLista] = useState([]);
-  const [form, setForm] = useState({ nome: '', email: '', cpf: '', funcao_id: '', loja_id: '', departamento: '', salario: '', admissao: '', inicio_loja: '', nascimento: '', chefe_setor: false, lideranca: false, conferente: false, perfumista: false, premiacao_gestao: '', premiacao_caixa: false, id_premiacao: '', payx_cnpj: '', is_estagiario: false, is_socio: false, lojas_extra: [], empresa_registro: '', empresa_atuacao: '', telefone: '', endereco: '', apelido: '', contato_emergencia_nome: '', contato_emergencia_telefone: '', foto: null, cep: '', endereco_numero: '', complemento: '', bairro: '', cidade: '', uf: '', num_calcado: '', tam_blusa: '', tam_calca: '', tam_jaleco: '', bio: '', presente_favorito: '', cores_favoritas: '', estilo_musical: '', hobbies: '', time_coracao: '', dependentes: [], lgpd: false });
+  const [form, setForm] = useState({ nome: '', email: '', cpf: '', funcao_id: '', loja_id: '', departamento: '', salario: '', admissao: '', inicio_loja: '', nascimento: '', chefe_setor: false, lideranca: false, conferente: false, perfumista: false, perfumista_grupos: [], premiacao_gestao: '', premiacao_caixa: false, id_premiacao: '', payx_cnpj: '', is_estagiario: false, is_socio: false, lojas_extra: [], empresa_registro: '', empresa_atuacao: '', telefone: '', endereco: '', apelido: '', contato_emergencia_nome: '', contato_emergencia_telefone: '', foto: null, cep: '', endereco_numero: '', complemento: '', bairro: '', cidade: '', uf: '', num_calcado: '', tam_blusa: '', tam_calca: '', tam_jaleco: '', bio: '', presente_favorito: '', cores_favoritas: '', estilo_musical: '', hobbies: '', time_coracao: '', dependentes: [], lgpd: false });
   const [editId, setEditId] = useState(null);
   const [temFotoAtual, setTemFotoAtual] = useState(false);
   const [lgpdInfo, setLgpdInfo] = useState({ consentido: false, em: null });
@@ -185,7 +193,7 @@ function Colaboradores({ API }) {
     setEditId(c.id);
     setMostrarForm(true);
     setTemFotoAtual(!!c.tem_foto);
-    setForm({ nome: c.nome || '', email: c.email || '', cpf: c.cpf || '', funcao_id: c.funcao_id || '', loja_id: c.loja_id || '', departamento: c.departamento || '', salario: c.salario || '', admissao: c.admissao || '', inicio_loja: (c.inicio_loja || '').slice(0, 10), nascimento: c.nascimento || '', chefe_setor: !!c.chefe_setor, lideranca: !!c.lideranca, conferente: !!c.conferente, perfumista: !!c.perfumista, premiacao_gestao: c.premiacao_gestao || '', premiacao_caixa: !!c.premiacao_caixa, id_premiacao: c.id_premiacao || '', payx_cnpj: c.payx_cnpj || '', is_estagiario: !!c.is_estagiario, is_socio: !!c.is_socio, lojas_extra: c.lojas_extra ? c.lojas_extra.split(',') : [], empresa_registro: c.empresa_registro || '', empresa_atuacao: c.empresa_atuacao || '', telefone: c.telefone || '', endereco: c.endereco || '', apelido: c.apelido || '', contato_emergencia_nome: c.contato_emergencia_nome || '', contato_emergencia_telefone: c.contato_emergencia_telefone || '', foto: c.foto || null, cep: c.cep || '', endereco_numero: c.endereco_numero || '', complemento: c.complemento || '', bairro: c.bairro || '', cidade: c.cidade || '', uf: c.uf || '', num_calcado: c.num_calcado || '', tam_blusa: c.tam_blusa || '', tam_calca: c.tam_calca || '', tam_jaleco: c.tam_jaleco || '', bio: c.bio || '', presente_favorito: c.presente_favorito || '', cores_favoritas: c.cores_favoritas || '', estilo_musical: c.estilo_musical || '', hobbies: c.hobbies || '', time_coracao: c.time_coracao || '', dependentes: [], lgpd: !!c.lgpd_consentido, tangerino_id: c.tangerino_id || '', tangerino_nome: c.tangerino_nome || '' });
+    setForm({ nome: c.nome || '', email: c.email || '', cpf: c.cpf || '', funcao_id: c.funcao_id || '', loja_id: c.loja_id || '', departamento: c.departamento || '', salario: c.salario || '', admissao: c.admissao || '', inicio_loja: (c.inicio_loja || '').slice(0, 10), nascimento: c.nascimento || '', chefe_setor: !!c.chefe_setor, lideranca: !!c.lideranca, conferente: !!c.conferente, perfumista: !!c.perfumista, perfumista_grupos: c.perfumista_grupos ? String(c.perfumista_grupos).split(',').filter(Boolean) : [], premiacao_gestao: c.premiacao_gestao || '', premiacao_caixa: !!c.premiacao_caixa, id_premiacao: c.id_premiacao || '', payx_cnpj: c.payx_cnpj || '', is_estagiario: !!c.is_estagiario, is_socio: !!c.is_socio, lojas_extra: c.lojas_extra ? c.lojas_extra.split(',') : [], empresa_registro: c.empresa_registro || '', empresa_atuacao: c.empresa_atuacao || '', telefone: c.telefone || '', endereco: c.endereco || '', apelido: c.apelido || '', contato_emergencia_nome: c.contato_emergencia_nome || '', contato_emergencia_telefone: c.contato_emergencia_telefone || '', foto: c.foto || null, cep: c.cep || '', endereco_numero: c.endereco_numero || '', complemento: c.complemento || '', bairro: c.bairro || '', cidade: c.cidade || '', uf: c.uf || '', num_calcado: c.num_calcado || '', tam_blusa: c.tam_blusa || '', tam_calca: c.tam_calca || '', tam_jaleco: c.tam_jaleco || '', bio: c.bio || '', presente_favorito: c.presente_favorito || '', cores_favoritas: c.cores_favoritas || '', estilo_musical: c.estilo_musical || '', hobbies: c.hobbies || '', time_coracao: c.time_coracao || '', dependentes: [], lgpd: !!c.lgpd_consentido, tangerino_id: c.tangerino_id || '', tangerino_nome: c.tangerino_nome || '' });
     setLgpdInfo({ consentido: !!c.lgpd_consentido, em: c.lgpd_consentido_em });
     setMsg(null);
     if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -196,7 +204,7 @@ function Colaboradores({ API }) {
     setMostrarForm(false);
     setTemFotoAtual(false);
     setLgpdInfo({ consentido: false, em: null });
-    setForm({ nome: '', email: '', cpf: '', funcao_id: '', loja_id: '', departamento: '', salario: '', admissao: '', inicio_loja: '', nascimento: '', chefe_setor: false, lideranca: false, conferente: false, perfumista: false, premiacao_gestao: '', premiacao_caixa: false, id_premiacao: '', payx_cnpj: '', is_estagiario: false, is_socio: false, lojas_extra: [], empresa_registro: '', empresa_atuacao: '', telefone: '', endereco: '', apelido: '', contato_emergencia_nome: '', contato_emergencia_telefone: '', foto: null, cep: '', endereco_numero: '', complemento: '', bairro: '', cidade: '', uf: '', num_calcado: '', tam_blusa: '', tam_calca: '', tam_jaleco: '', bio: '', presente_favorito: '', cores_favoritas: '', estilo_musical: '', hobbies: '', time_coracao: '', dependentes: [], lgpd: false });
+    setForm({ nome: '', email: '', cpf: '', funcao_id: '', loja_id: '', departamento: '', salario: '', admissao: '', inicio_loja: '', nascimento: '', chefe_setor: false, lideranca: false, conferente: false, perfumista: false, perfumista_grupos: [], premiacao_gestao: '', premiacao_caixa: false, id_premiacao: '', payx_cnpj: '', is_estagiario: false, is_socio: false, lojas_extra: [], empresa_registro: '', empresa_atuacao: '', telefone: '', endereco: '', apelido: '', contato_emergencia_nome: '', contato_emergencia_telefone: '', foto: null, cep: '', endereco_numero: '', complemento: '', bairro: '', cidade: '', uf: '', num_calcado: '', tam_blusa: '', tam_calca: '', tam_jaleco: '', bio: '', presente_favorito: '', cores_favoritas: '', estilo_musical: '', hobbies: '', time_coracao: '', dependentes: [], lgpd: false });
     setMsg(null);
   }
 
@@ -216,7 +224,7 @@ function Colaboradores({ API }) {
         const r = await API.post('/colaboradores', payload);
         if (form.lgpd && r.data.id) { try { await API.post(`/colaboradores/${r.data.id}/lgpd`); } catch { /* ignora */ } }
         setMsg({ ok: true, senha: r.data.senha_provisoria, email: form.email });
-        setForm({ nome: '', email: '', cpf: '', funcao_id: '', loja_id: '', departamento: '', salario: '', admissao: '', inicio_loja: '', nascimento: '', chefe_setor: false, lideranca: false, conferente: false, perfumista: false, premiacao_gestao: '', premiacao_caixa: false, id_premiacao: '', payx_cnpj: '', is_estagiario: false, is_socio: false, lojas_extra: [], empresa_registro: '', empresa_atuacao: '', telefone: '', endereco: '', apelido: '', contato_emergencia_nome: '', contato_emergencia_telefone: '', foto: null, cep: '', endereco_numero: '', complemento: '', bairro: '', cidade: '', uf: '', num_calcado: '', tam_blusa: '', tam_calca: '', tam_jaleco: '', bio: '', presente_favorito: '', cores_favoritas: '', estilo_musical: '', hobbies: '', time_coracao: '', dependentes: [], lgpd: false });
+        setForm({ nome: '', email: '', cpf: '', funcao_id: '', loja_id: '', departamento: '', salario: '', admissao: '', inicio_loja: '', nascimento: '', chefe_setor: false, lideranca: false, conferente: false, perfumista: false, perfumista_grupos: [], premiacao_gestao: '', premiacao_caixa: false, id_premiacao: '', payx_cnpj: '', is_estagiario: false, is_socio: false, lojas_extra: [], empresa_registro: '', empresa_atuacao: '', telefone: '', endereco: '', apelido: '', contato_emergencia_nome: '', contato_emergencia_telefone: '', foto: null, cep: '', endereco_numero: '', complemento: '', bairro: '', cidade: '', uf: '', num_calcado: '', tam_blusa: '', tam_calca: '', tam_jaleco: '', bio: '', presente_favorito: '', cores_favoritas: '', estilo_musical: '', hobbies: '', time_coracao: '', dependentes: [], lgpd: false });
         carregar();
       }
     } catch (e) {
@@ -359,6 +367,29 @@ function Colaboradores({ API }) {
             </select>
           </label>
         </div>
+
+        {form.perfumista && (
+          <div style={{ margin: '8px 0 4px', padding: '8px 10px', background: '#FAF5FD', border: '1px solid #ECD9F5', borderRadius: 8 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#8E44AD', marginBottom: 4 }}>💄 Grupos de foco desta perfumista</div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {GRUPOS_PERF.map(({ key, label }) => {
+                const sel = Array.isArray(form.perfumista_grupos) ? form.perfumista_grupos
+                  : (form.perfumista_grupos ? String(form.perfumista_grupos).split(',').filter(Boolean) : []);
+                const on = sel.includes(key);
+                return (
+                  <button key={key} type="button"
+                    onClick={() => setForm({ ...form, perfumista_grupos: on ? sel.filter(x => x !== key) : [...sel, key] })}
+                    style={{ fontSize: 11, fontWeight: 600, padding: '5px 10px', borderRadius: 16, cursor: 'pointer', border: `1px solid ${on ? '#8E44AD' : '#ddd'}`, background: on ? '#F3E8FA' : '#fff', color: on ? '#8E44AD' : '#888' }}>
+                    {on ? '✓ ' : '+ '}{label}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 10.5, color: '#9B7BB0', marginTop: 4 }}>
+              Deixe em branco para usar o <b>padrão da empresa</b> (definido no menu 🏆 Campanhas › aba 💄 Perfumista). Só escolha aqui se esta perfumista tiver grupos diferentes do padrão.
+            </div>
+          </div>
+        )}
 
         {msg?.erro && <div style={{ fontSize: 12, color: '#993C1D', margin: '10px 0 8px' }}>{msg.erro}</div>}
         {msg?.ok && msg.editado && <div style={s.senhaBox}>✅ Colaborador atualizado.</div>}
@@ -672,13 +703,13 @@ function PremiacaoPct({ API }) {
           </div>
         ))}
         <div>
-          <div style={{ fontSize: 10.5, color: '#666', fontWeight: 600 }}>Nota mín. p/ o super %</div>
+          <div style={{ fontSize: 10.5, color: '#666', fontWeight: 600 }}>Tolerância dos indicadores</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
-            <input type="number" min="0" max="100" value={vend.limiar} onChange={e => setVend({ ...vend, limiar: Number(e.target.value) || 0 })} style={{ ...s.campoSm, width: 70 }} /><span style={{ fontSize: 12, color: '#999' }}>%</span>
+            <input type="number" min="0" max="100" value={vend.tol ?? 90} onChange={e => setVend({ ...vend, tol: Number(e.target.value) || 0 })} style={{ ...s.campoSm, width: 70 }} /><span style={{ fontSize: 12, color: '#999' }}>%</span>
           </div>
         </div>
       </div>
-      <div style={{ fontSize: 10.5, color: '#999', marginBottom: 12 }}>Ex.: só ganha o super % se bater a super meta E tiver nota dos indicadores ≥ {vend.limiar}%.</div>
+      <div style={{ fontSize: 10.5, color: '#999', marginBottom: 12 }}>Para ganhar 4% (meta) ou 5% (super), cada indicador — <b>identificação, vitaminas, PBM e campanhas</b> — precisa chegar a <b>{vend.tol ?? 90}%</b> da sua meta. Se qualquer um falhar, fica no piso ({vend.parcial}%), mesmo batendo a venda.</div>
 
       <div style={{ fontSize: 12, fontWeight: 700, color: '#185FA5', marginBottom: 6 }}>Gerente — % conforme a nota geral dos pilares</div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -688,6 +719,10 @@ function PremiacaoPct({ API }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, marginTop: 3 }}>ganha <input type="number" min="0" step="0.5" value={f.pct} onChange={e => setG(i, 'pct', e.target.value)} style={{ ...s.campoSm, width: 56, fontWeight: 700 }} />%</div>
           </div>
         ))}
+      </div>
+
+      <div style={{ marginTop: 14, borderTop: '1px dashed #eee', paddingTop: 12, fontSize: 11.5, color: '#8E44AD' }}>
+        💄 A premiação da <b>perfumista</b> (grupos de foco padrão + faixas 1/1,5/2% + plano Premiação travado) e o lançamento da meta dela ficam no menu <b>🏆 Campanhas › aba 💄 Perfumista</b>.
       </div>
 
       {msg && <div style={{ fontSize: 12, color: '#3B6D11', margin: '10px 0 0' }}>{msg}</div>}

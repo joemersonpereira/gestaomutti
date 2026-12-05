@@ -4,7 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
 const { gerarTarefa } = require('./tarefas');
-const { GRUPOS_VENDA, GRUPO_KEYS } = require('../lib/gruposVenda');
+const { GRUPOS_VENDA, GRUPO_KEYS, resolverGruposPerfumista } = require('../lib/gruposVenda');
 const vendasErp = require('../lib/vendasErp');
 const calc = require('../lib/calculosVendas');
 
@@ -25,7 +25,29 @@ function salvarGruposMeta(empresaId, metaId, grupos) {
   return { total_meta: tm, total_super: ts };
 }
 function gruposDaMeta(metaId) {
-  return db.prepare('SELECT grupo, valor_meta, valor_super FROM meta_grupos WHERE meta_id = ?').all(metaId);
+  // vitaminas é meta por UNIDADE (não R$); marca o flag p/ o front formatar certo.
+  return db.prepare('SELECT grupo, valor_meta, valor_super FROM meta_grupos WHERE meta_id = ?').all(metaId)
+    .map(g => ({ ...g, unidade: g.grupo === 'vitaminas' }));
+}
+
+// Cadernos de oferta de uma campanha (meta modo='cadernos'). cadernos = [{caderno_id, nome}] ou ids.
+function salvarCadernosMeta(empresaId, metaId, cadernos) {
+  db.prepare('DELETE FROM meta_cadernos WHERE meta_id = ?').run(metaId);
+  const ins = db.prepare('INSERT OR IGNORE INTO meta_cadernos (id,empresa_id,meta_id,caderno_id,nome) VALUES (?,?,?,?,?)');
+  for (const c of cadernos || []) {
+    const cid = String((c && (c.caderno_id ?? c.id)) ?? c ?? '').trim();
+    if (!cid) continue;
+    ins.run(uuidv4(), empresaId, metaId, cid, (c && c.nome) || null);
+  }
+}
+function cadernosDaMeta(metaId) {
+  return db.prepare('SELECT caderno_id, nome FROM meta_cadernos WHERE meta_id = ?').all(metaId);
+}
+// Ids dos cadernos que valem para esta meta: os próprios ou, se vazio, os da campanha vinculada.
+function cadernoIdsEfetivos(meta) {
+  let rows = cadernosDaMeta(meta.id);
+  if (!rows.length && meta.campanha_id) rows = cadernosDaMeta(meta.campanha_id);
+  return rows.map(r => r.caderno_id);
 }
 
 // GET /metas?loja_id=&mes=&ano=
@@ -82,8 +104,8 @@ function liberar(empresaId, meta, criadoPor) {
 
 router.post('/', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
   const { empresa_id } = req.usuario;
-  const { loja_id, nome, responsavel_id, grupos } = req.body;
-  const modo = req.body.modo === 'grupo' ? 'grupo' : 'geral';
+  const { loja_id, nome, responsavel_id, grupos, cadernos } = req.body;
+  const modo = ['grupo', 'cadernos'].includes(req.body.modo) ? req.body.modo : 'geral';
   const hoje = new Date();
   const mes = parseInt(req.body.mes) || hoje.getMonth() + 1;
   const ano = parseInt(req.body.ano) || hoje.getFullYear();
@@ -91,6 +113,11 @@ router.post('/', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (re
   if (modo === 'grupo') {
     const tot = (grupos || []).reduce((a, g) => ({ m: a.m + (Number(g.valor_meta) || 0), s: a.s + (Number(g.valor_super) || 0) }), { m: 0, s: 0 });
     valor_meta = tot.m; valor_super_meta = tot.s;
+  } else if (modo === 'cadernos') {
+    // meta em UNIDADES; precisa de ao menos um caderno
+    if (!(cadernos || []).length) return res.status(400).json({ erro: 'Selecione os cadernos de oferta da campanha.' });
+    valor_meta = Number(req.body.valor_meta) || 0;
+    valor_super_meta = req.body.valor_super_meta ? Number(req.body.valor_super_meta) : undefined;
   }
   if (!loja_id || !valor_meta) return res.status(400).json({ erro: 'Loja e valor da meta obrigatórios.' });
   if (!nome || !nome.trim()) return res.status(400).json({ erro: 'A campanha precisa de um nome (ex.: "Campanha Junho – Premiado").' });
@@ -108,6 +135,7 @@ router.post('/', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (re
     VALUES (?,?,?,NULL,?,?,?,?,1.0,?,?,?, 'pendente',0,?,datetime('now'))
   `).run(id, empresa_id, loja_id, mes, ano, valor_meta, superMeta, status, nome.trim(), resp, modo);
   if (modo === 'grupo') salvarGruposMeta(empresa_id, id, grupos);
+  if (modo === 'cadernos') salvarCadernosMeta(empresa_id, id, cadernos);
 
   const metaRow = db.prepare('SELECT * FROM metas WHERE id = ?').get(id);
   let aprovacao_pendente = false;
@@ -286,16 +314,24 @@ router.post('/pesos', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral', 'Dire
 router.post('/colaborador', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
   const { empresa_id } = req.usuario;
   const { colaborador_id, campanha_id, grupos } = req.body;
-  const modo = req.body.modo === 'grupo' ? 'grupo' : 'geral';
+  const modo = ['grupo', 'perfumista', 'cadernos'].includes(req.body.modo) ? req.body.modo : 'geral';
   const hoje = new Date();
   const mes = parseInt(req.body.mes) || hoje.getMonth() + 1;
   const ano = parseInt(req.body.ano) || hoje.getFullYear();
   // No modo grupo, a meta total vem da soma dos grupos
   let valor_meta = req.body.valor_meta, valor_super_meta = req.body.valor_super_meta;
+  // Perfumista: UMA meta (vinda do req.body) medida só sobre os grupos selecionados.
+  let grupos_sel = null;
   if (modo === 'grupo') {
     const tot = (grupos || []).reduce((a, g) => ({ m: a.m + (Number(g.valor_meta) || 0), s: a.s + (Number(g.valor_super) || 0) }), { m: 0, s: 0 });
     valor_meta = tot.m; valor_super_meta = tot.s;
     if (!valor_meta) return res.status(400).json({ erro: 'Informe a meta de pelo menos um grupo.' });
+  } else if (modo === 'perfumista') {
+    // Grupos: override no body (compat) → senão a cadeia única (cadastro → PADRÃO da empresa →
+    // meta antiga → fallback). Com o seletor padrão sempre há grupos, não trava mais o lançamento.
+    let sel = (req.body.grupos_sel || []).filter(k => GRUPO_KEYS.includes(k));
+    if (!sel.length) sel = resolverGruposPerfumista(empresa_id, colaborador_id, null);
+    grupos_sel = sel.join(',');
   }
   if (!colaborador_id || !valor_meta) return res.status(400).json({ erro: 'Colaborador e valor da meta obrigatórios.' });
   const colab = db.prepare('SELECT loja_id, nome, situacao FROM colaboradores WHERE id = ? AND empresa_id = ?').get(colaborador_id, empresa_id);
@@ -304,10 +340,12 @@ router.post('/colaborador', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral',
     return res.status(400).json({ erro: `${colab.nome} está ${colab.situacao === 'ferias' ? 'de férias' : 'afastado(a)'} e não pode receber meta.` });
   }
 
-  // vincula à campanha da loja (a informada ou a campanha aprovada do mesmo período)
+  // vincula à campanha da loja (a informada ou a campanha aprovada do mesmo período).
+  // Meta de cadernos do vendedor prefere vincular à CAMPANHA DE CADERNOS da loja (p/ herdar os cadernos).
   let campId = campanha_id || null;
   if (!campId) {
-    const camp = db.prepare(`SELECT id, nome_campanha FROM metas WHERE empresa_id=? AND loja_id=? AND colaborador_id IS NULL AND mes=? AND ano=? AND status_aprovacao IN ('aprovado','auto') ORDER BY criado_em DESC LIMIT 1`).get(empresa_id, colab.loja_id, mes, ano);
+    const filtroModo = modo === 'cadernos' ? "AND modo='cadernos'" : '';
+    const camp = db.prepare(`SELECT id, nome_campanha FROM metas WHERE empresa_id=? AND loja_id=? AND colaborador_id IS NULL AND mes=? AND ano=? AND status_aprovacao IN ('aprovado','auto') ${filtroModo} ORDER BY criado_em DESC LIMIT 1`).get(empresa_id, colab.loja_id, mes, ano);
     campId = camp?.id || null;
   }
   const campNome = campId ? (db.prepare('SELECT nome_campanha FROM metas WHERE id=?').get(campId)?.nome_campanha || 'Campanha') : 'Meta individual';
@@ -315,7 +353,7 @@ router.post('/colaborador', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral',
   const existente = db.prepare('SELECT id, status_aceite FROM metas WHERE empresa_id = ? AND colaborador_id = ? AND mes = ? AND ano = ?').get(empresa_id, colaborador_id, mes, ano);
 
   if (existente) {
-    db.prepare('UPDATE metas SET valor_meta = ?, valor_super_meta = ?, campanha_id = ?, modo = ? WHERE id = ?').run(valor_meta, superMeta, campId, modo, existente.id);
+    db.prepare('UPDATE metas SET valor_meta = ?, valor_super_meta = ?, campanha_id = ?, modo = ?, grupos_sel = ? WHERE id = ?').run(valor_meta, superMeta, campId, modo, grupos_sel, existente.id);
     if (modo === 'grupo') salvarGruposMeta(empresa_id, existente.id, grupos); else db.prepare('DELETE FROM meta_grupos WHERE meta_id = ?').run(existente.id);
     // garante o aceite (qualquer função): se ainda não aceitou e não há tarefa aberta, recria
     if (existente.status_aceite !== 'aceito') {
@@ -333,9 +371,9 @@ router.post('/colaborador', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral',
   }
 
   const metaId = uuidv4();
-  db.prepare(`INSERT INTO metas (id,empresa_id,loja_id,colaborador_id,mes,ano,valor_meta,valor_super_meta,peso,status_aprovacao,status_aceite,campanha_id,modo,criado_em)
-    VALUES (?,?,?,?,?,?,?,?,1.0,'aprovado','pendente',?,?,datetime('now'))`)
-    .run(metaId, empresa_id, colab.loja_id, colaborador_id, mes, ano, valor_meta, superMeta, campId, modo);
+  db.prepare(`INSERT INTO metas (id,empresa_id,loja_id,colaborador_id,mes,ano,valor_meta,valor_super_meta,peso,status_aprovacao,status_aceite,campanha_id,modo,grupos_sel,criado_em)
+    VALUES (?,?,?,?,?,?,?,?,1.0,'aprovado','pendente',?,?,?,datetime('now'))`)
+    .run(metaId, empresa_id, colab.loja_id, colaborador_id, mes, ano, valor_meta, superMeta, campId, modo, grupos_sel);
   if (modo === 'grupo') salvarGruposMeta(empresa_id, metaId, grupos);
   // tarefa de aceite para o PRÓPRIO colaborador (mesma comprovação: IP + selfie + termo)
   gerarTarefa({
@@ -347,9 +385,106 @@ router.post('/colaborador', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral',
   res.status(201).json({ mensagem: `Meta de ${colab.nome} definida. Aguardando aceite do colaborador.` });
 });
 
-// GET /metas/minhas — metas do próprio colaborador logado (para aceite e acompanhamento)
+// GET /metas/perfumista-sugestao?colaborador_id=&mes=&ano=&grupos=g1,g2 — meta JUSTA da perfumista.
+// A meta NÃO é a venda inteira dos grupos na loja (impossível ela responder por 100%): é a
+// PARTICIPAÇÃO REAL dela nesses grupos (venda dela ÷ venda da loja nos grupos) nos últimos 3 meses
+// fechados, aplicada sobre a projeção da venda da loja nesses grupos. Devolve a % justa + a meta
+// sugerida (a gestão pode ajustar/fixar, ex. 60%). Grupos = chaves de GRUPO_KEYS (default: os da
+// meta atual da perfumista, senão perfumaria+vitaminas).
+router.get('/perfumista-sugestao', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), async (req, res) => {
+  try {
+    const { empresa_id } = req.usuario;
+    const colaborador_id = req.query.colaborador_id;
+    if (!colaborador_id) return res.status(400).json({ erro: 'colaborador_id obrigatório.' });
+    const colab = db.prepare('SELECT loja_id, perfumista_grupos FROM colaboradores WHERE id=? AND empresa_id=?').get(colaborador_id, empresa_id);
+    if (!colab) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
+    // Se vier ?grupos= usa-os; senão aplica a cadeia única (cadastro → padrão da empresa → meta antiga → fallback).
+    let grupos = String(req.query.grupos || '').split(',').map(s => s.trim()).filter(k => GRUPO_KEYS.includes(k));
+    if (!grupos.length) grupos = resolverGruposPerfumista(empresa_id, colaborador_id, null);
+    const mesAlvo = parseInt(req.query.mes) || (new Date().getMonth() + 1);
+    const anoAlvo = parseInt(req.query.ano) || new Date().getFullYear();
+    // 3 meses FECHADOS anteriores ao alvo
+    const meses = [];
+    let mm = mesAlvo, aa = anoAlvo;
+    for (let i = 0; i < 3; i++) { mm--; if (mm <= 0) { mm = 12; aa--; } meses.unshift({ mes: mm, ano: aa }); }
+    // Quantas perfumistas ATIVAS há na loja (p/ dividir o bolo quando há mais de uma — Joe 2026-12-05:
+    // "quando tiver duas perfumista na mesma loja, dividir correto e não ficar pesado só pra uma").
+    const perfs = db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND loja_id=? AND perfumista=1 AND ativo=1`).all(empresa_id, colab.loja_id);
+    const qtd = Math.max(1, perfs.length);
+    const somaG = o => grupos.reduce((a, k) => a + (Number(o[k]) || 0), 0);
+    let somaLoja = 0, somaEla = 0, somaPerf = 0; const detalhe = [];
+    for (const p of meses) {
+      const gl = await vendasErp.vendasGruposLojaMes(colab.loja_id, p.mes, p.ano);
+      const vl = somaG(gl); somaLoja += vl;
+      // venda da ELA e a SOMA de todas as perfumistas nos grupos, no mês
+      let perfMes = 0, elaMes = 0;
+      for (const pf of perfs) {
+        const ge = await vendasErp.vendasGruposVendedor(pf.id, p.mes, p.ano);
+        const v = somaG(ge); perfMes += v;
+        if (pf.id === colaborador_id) elaMes = v;
+      }
+      if (!perfs.some(pf => pf.id === colaborador_id)) { // alvo pode não estar marcado perfumista ainda
+        const ge = await vendasErp.vendasGruposVendedor(colaborador_id, p.mes, p.ano); elaMes = somaG(ge); perfMes += elaMes;
+      }
+      somaEla += elaMes; somaPerf += perfMes;
+      detalhe.push({ mes: p.mes, ano: p.ano, venda_loja_grupos: Math.round(vl), venda_ela_grupos: Math.round(elaMes), venda_perfs_grupos: Math.round(perfMes), share: vl > 0 ? Math.round(elaMes / vl * 1000) / 10 : null });
+    }
+    const share = somaLoja > 0 ? somaEla / somaLoja : 0;          // participação real DELA na loja (0..1)
+    const projLojaMes = somaLoja / meses.length;                   // projeção da venda da loja nos grupos/mês
+    const poolPerfMes = somaPerf / meses.length;                   // o que TODAS as perfumistas entregam juntas/mês
+    const metaIndividual = Math.round((projLojaMes * share) / 100) * 100;  // pela participação histórica dela
+    const metaDividida = Math.round((poolPerfMes / qtd) / 100) * 100;      // bolo das perfumistas ÷ nº de perfumistas (igual)
+    const metaSug = qtd >= 2 ? metaDividida : metaIndividual;      // 2+ perfumistas → divide igual; 1 → individual
+    res.json({
+      grupos, meses: detalhe, qtd_perfumistas: qtd,
+      share_pct: Math.round(share * 1000) / 10,                    // a "% justa" individual (ex. 57,3%)
+      venda_loja_grupos_mes: Math.round(projLojaMes),
+      venda_perfs_grupos_mes: Math.round(poolPerfMes),
+      venda_ela_grupos_mes: Math.round(somaEla / meses.length),
+      meta_individual: metaIndividual,
+      meta_dividida: metaDividida,
+      base_divisao: qtd >= 2 ? 'dividida' : 'individual',
+      meta_sugerida: metaSug,
+      super_sugerida: Math.round((metaSug * 1.05) / 100) * 100,
+    });
+  } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+// GET /metas/perfumistas?loja_id=&mes=&ano= — perfumistas (ativas) de uma loja + a meta atual
+// delas (modo perfumista no período) + os grupos de foco resolvidos (cadastro → padrão → fallback).
+// Base do painel "💄 Perfumista" em Premiações › Campanhas, onde a gestão lança a meta em R$ delas.
+router.get('/perfumistas', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  try {
+    const { empresa_id } = req.usuario;
+    const lojaId = req.query.loja_id || req.usuario.loja_id;
+    if (!lojaId) return res.status(400).json({ erro: 'loja_id obrigatório.' });
+    const hoje = new Date();
+    const mes = parseInt(req.query.mes) || (hoje.getMonth() + 1);
+    const ano = parseInt(req.query.ano) || hoje.getFullYear();
+    const pessoas = db.prepare(`SELECT id, nome FROM colaboradores
+        WHERE empresa_id=? AND loja_id=? AND perfumista=1 AND ativo=1 ORDER BY nome`).all(empresa_id, lojaId);
+    const itens = pessoas.map(p => {
+      const m = db.prepare(`SELECT id, valor_meta, valor_super_meta, grupos_sel FROM metas
+          WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=? AND modo='perfumista'
+          ORDER BY criado_em DESC LIMIT 1`).get(empresa_id, p.id, mes, ano);
+      const grupos = resolverGruposPerfumista(empresa_id, p.id, m && m.grupos_sel);
+      const col = db.prepare('SELECT perfumista_grupos FROM colaboradores WHERE id=?').get(p.id);
+      return {
+        colaborador_id: p.id, nome: p.nome, grupos,
+        grupos_proprios: !!(col && col.perfumista_grupos), // true = tem grupos no cadastro (senão usa o padrão)
+        meta_id: m ? m.id : null, valor_meta: m ? m.valor_meta : null, valor_super_meta: m ? m.valor_super_meta : null,
+      };
+    });
+    res.json({ loja_id: lojaId, mes, ano, perfumistas: itens });
+  } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+// GET /metas/minhas — metas do próprio colaborador logado (acompanhamento + aceite opcional)
 // PRIVACIDADE: para o colaborador só devolvemos % (meta/super) e o quanto ele precisa
-// vender HOJE — NUNCA o valor acumulado que ele já vendeu (ele poderia expor a terceiros).
+// vender HOJE — NUNCA o valor da meta em R$ nem o acumulado vendido (com os dois dava
+// pra deduzir o vendido a partir do %). O acompanhamento aparece assim que a meta é
+// lançada — NÃO depende mais do aceite (Joe 2026-12-05); o aceite da premiação (selfie/
+// termo) continua disponível, mas opcional, e não trava a visualização.
 router.get('/minhas', async (req, res) => {
   const eid = req.usuario.empresa_id, uid = req.usuario.id;
   const linhas = db.prepare(`SELECT m.*, l.nome as loja_nome, camp.nome_campanha as campanha_nome
@@ -359,26 +494,34 @@ router.get('/minhas', async (req, res) => {
 
   const metas = [];
   for (const m of linhas) {
-    // Só expõe dados sensíveis (valor da meta) e progresso depois do ACEITE.
     const base = {
       id: m.id, mes: m.mes, ano: m.ano, loja_nome: m.loja_nome,
       campanha_nome: m.campanha_nome, campanha_id: m.campanha_id,
-      status_aceite: m.status_aceite, modo: m.modo,
+      status_aceite: m.status_aceite, modo: m.modo, grupos_sel: m.grupos_sel || null,
+      unidade: m.modo === 'cadernos', // meta em unidades (não R$)
+      // sinaliza se é campanha de premiação (aceite com termo faz sentido) sem expor valor
+      eh_premiacao: !!m.campanha_id || !!m.nome_campanha,
     };
-    // O valor da meta só vai no payload ANTES do aceite (para o modal). Depois de aceita,
-    // NÃO enviamos valor_meta — assim o colaborador não consegue deduzir o vendido a partir do %.
-    if (m.status_aceite !== 'aceito') {
-      base.valor_meta = m.valor_meta;
-      base.valor_super_meta = m.valor_super_meta;
-    }
-    if (m.status_aceite === 'aceito' && m.valor_meta > 0) {
-      await vendasErp.prewarmLoja(m.loja_id, m.mes, m.ano);
-      const vendido = vendasErp.totalVendedorMesSync(m.colaborador_id, m.mes, m.ano);
+    if (m.valor_meta > 0) {
+      // Perfumista: soma dos grupos selecionados. Cadernos: unidades dos cadernos da campanha.
+      // Demais: venda total. (tudo medido ao vivo do ERP)
+      let vendido;
+      if (m.modo === 'perfumista') {
+        const gk = resolverGruposPerfumista(eid, m.colaborador_id, m.grupos_sel);
+        const g = await vendasErp.vendasGruposVendedor(m.colaborador_id, m.mes, m.ano);
+        vendido = gk.reduce((a, k) => a + (Number(g[k]) || 0), 0);
+      } else if (m.modo === 'cadernos') {
+        const ids = cadernoIdsEfetivos(m);
+        vendido = await vendasErp.unidadesCadernosVendedor(m.colaborador_id, ids, m.mes, m.ano);
+      } else {
+        await vendasErp.prewarmLoja(m.loja_id, m.mes, m.ano);
+        vendido = vendasErp.totalVendedorMesSync(m.colaborador_id, m.mes, m.ano);
+      }
       const superMeta = m.valor_super_meta || Math.round(m.valor_meta * 1.05);
       const feriados = db.prepare(`SELECT data FROM dias_nao_uteis WHERE empresa_id=? AND loja_id=?
         AND CAST(strftime('%m',data) AS INTEGER)=? AND CAST(strftime('%Y',data) AS INTEGER)=?`)
         .all(eid, m.loja_id, m.mes, m.ano).map(r => r.data);
-      // NÃO devolvemos `vendido`. Só % e o ritmo (quanto vender hoje).
+      // NÃO devolvemos `vendido` nem valor_meta. Só % e o ritmo (quanto vender hoje).
       base.progresso = {
         pct_meta: calc.pct(vendido, m.valor_meta),
         pct_super: calc.pct(vendido, superMeta),
@@ -459,11 +602,19 @@ router.get('/analise-vendas', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral
   const recomendada = recomendadaVal ? { valor: recomendadaVal, super: superDe(recomendadaVal) } : null;
 
   // Sugestão POR GRUPO (média dos últimos 3 meses por grupo de produto).
+  // Vitaminas é medida em UNIDADES (a premiação de vitaminas paga por unidade vendida),
+  // os demais grupos em R$.
   const mg = await vendasErp.mediaGruposLoja(lojaId, mes, ano, 3);
   const arredG = v => Math.max(0, Math.round(v / 100) * 100);
   const superG = v => Math.max(0, Math.ceil((v * 1.10) / 100) * 100);
-  const porGrupo = GRUPOS_VENDA.map(g => ({ grupo: g.key, label: g.label, media: arredG(mg[g.key] || 0), sugestao: arredG(mg[g.key] || 0), super: superG(mg[g.key] || 0) }))
-    .filter(x => x.media > 0);
+  const arredUn = v => Math.max(0, Math.round(v));           // unidades: número inteiro
+  const superUn = v => Math.max(0, Math.ceil(v * 1.10));     // super em unidades
+  const porGrupo = GRUPOS_VENDA.map(g => {
+    const unidade = g.key === 'vitaminas';
+    const base = unidade ? (mg.vitaminas_un || 0) : (mg[g.key] || 0);
+    const sug = unidade ? arredUn(base) : arredG(base);
+    return { grupo: g.key, label: g.label, unidade, media: sug, sugestao: sug, super: unidade ? superUn(base) : superG(base) };
+  }).filter(x => x.media > 0);
 
   // Andamento do mês alvo (parcial, se for o mês corrente).
   let mesAlvoParcial = null;
@@ -530,12 +681,22 @@ router.get('/equipe', async (req, res) => {
     WHERE m.empresa_id=? AND m.loja_id=? AND m.colaborador_id IS NOT NULL AND m.mes=? AND m.ano=?`).all(eid, lojaId, mes, ano);
   const mapaPessoas = new Map();
   comMetaRows.forEach(p => { if (!mapaPessoas.has(p.colaborador_id)) mapaPessoas.set(p.colaborador_id, { id: p.colaborador_id, nome: p.nome, funcao: p.funcao }); });
-  const equipe = [...mapaPessoas.values()].map(p => {
+  const equipe = (await Promise.all([...mapaPessoas.values()].map(async p => {
     const m = db.prepare('SELECT * FROM metas WHERE empresa_id = ? AND colaborador_id = ? AND mes = ? AND ano = ?').get(eid, p.id, mes, ano);
-    const vendido = vendasErp.totalVendedorMesSync(p.id, mes, ano);
+    // Perfumista: soma dos grupos. Cadernos: unidades dos cadernos da campanha. Demais: venda total.
+    let vendido;
+    if (m && m.modo === 'perfumista') {
+      const gk = resolverGruposPerfumista(eid, p.id, m.grupos_sel);
+      const g = await vendasErp.vendasGruposVendedor(p.id, mes, ano);
+      vendido = gk.reduce((a, k) => a + (Number(g[k]) || 0), 0);
+    } else if (m && m.modo === 'cadernos') {
+      vendido = await vendasErp.unidadesCadernosVendedor(p.id, cadernoIdsEfetivos(m), mes, ano);
+    } else {
+      vendido = vendasErp.totalVendedorMesSync(p.id, mes, ano);
+    }
     const atingida = m && m.valor_meta > 0 && vendido >= m.valor_meta ? 1 : 0;
-    return { colaborador_id: p.id, nome: p.nome, funcao: p.funcao, meta_id: m?.id || null, valor_meta: m?.valor_meta ?? null, valor_super_meta: m?.valor_super_meta ?? null, modo: m?.modo || 'geral', grupos: m ? gruposDaMeta(m.id) : [], vendido, atingida, status_aceite: m?.status_aceite || null, tem_meta: !!m };
-  }).sort((a, b) => a.nome.localeCompare(b.nome));
+    return { colaborador_id: p.id, nome: p.nome, funcao: p.funcao, meta_id: m?.id || null, valor_meta: m?.valor_meta ?? null, valor_super_meta: m?.valor_super_meta ?? null, modo: m?.modo || 'geral', grupos_sel: m?.grupos_sel || null, grupos: m ? gruposDaMeta(m.id) : [], unidade: m?.modo === 'cadernos', vendido, atingida, status_aceite: m?.status_aceite || null, tem_meta: !!m };
+  }))).sort((a, b) => a.nome.localeCompare(b.nome));
   // meta/super da loja (nível loja, colaborador_id IS NULL)
   const lojaMetaRow = db.prepare(`SELECT id, valor_meta, valor_super_meta, modo FROM metas WHERE empresa_id=? AND loja_id=? AND colaborador_id IS NULL AND mes=? AND ano=? AND status_aprovacao IN ('aprovado','auto') ORDER BY criado_em DESC LIMIT 1`).get(eid, lojaId, mes, ano);
   // roster completo (para incluir/reincluir) — o front filtra quem já está na lista
@@ -544,9 +705,17 @@ router.get('/equipe', async (req, res) => {
   const comMeta = equipe.filter(e => e.tem_meta);
   const atingiram = comMeta.filter(e => e.atingida).length;
   const pct = comMeta.length ? Math.round((atingiram / comMeta.length) * 100) : 0;
+  // Nível LOJA (o gerente é o responsável): se a campanha da loja é por cadernos, mede as
+  // unidades vendidas da loja inteira nos cadernos da campanha (ao vivo do ERP).
+  let loja_cadernos = [], loja_vendido = null;
+  if (lojaMetaRow && lojaMetaRow.modo === 'cadernos') {
+    loja_cadernos = cadernosDaMeta(lojaMetaRow.id);
+    loja_vendido = await vendasErp.unidadesCadernosLojaMes(lojaId, loja_cadernos.map(c => c.caderno_id), mes, ano);
+  }
   res.json({ mes, ano, loja_id: lojaId, equipe, roster, grupos_disponiveis: GRUPOS_VENDA,
     loja_meta: lojaMetaRow?.valor_meta ?? null, loja_super: lojaMetaRow?.valor_super_meta ?? null,
     loja_modo: lojaMetaRow?.modo || 'geral', loja_grupos: lojaMetaRow ? gruposDaMeta(lojaMetaRow.id) : [],
+    loja_cadernos, loja_vendido, loja_unidade: lojaMetaRow?.modo === 'cadernos',
     total_com_meta: comMeta.length, atingiram, pct, positiva_gerente: pct >= 90 });
 });
 

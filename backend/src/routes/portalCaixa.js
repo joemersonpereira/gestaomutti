@@ -16,8 +16,10 @@ const { v4: uuid } = require('uuid');
 const { erpQuery, habilitado } = require('../db/erp');
 const tes = require('../lib/tesourariaErp');
 const cpontos = require('../lib/caixaPontos');
+const tang = require('../lib/tangerino');
 const cc = require('../lib/conciliacaoCartao');
 const orcErp = require('../lib/orcamentoErp');
+const vendasErp = require('../lib/vendasErp');
 const { unisEmpresa, lojasEmpresa } = require('../lib/escopoCompras');
 const ehContaAdm = nome => /\badm\b/i.test(String(nome || '')); // contas "ADM …" (e ESC) são do escritório
 const EMP = 'empresa-mutti-001';
@@ -107,12 +109,55 @@ router.post('/acesso', async (req, res) => {
   res.json({ ok: true, token, papel, nome: colab.nome, apelido: colab.apelido || null, loja: lojaNomeSessao || null, loja_id: lojaIdSessao || null, lojas: lojasAcesso, funcao: colab.funcao_nome || null, dataMinima: dataMin() });
 });
 
-// middleware: exige uma sessão de portal válida (token emitido em /acesso)
-function exigePortal(req, res, next) {
+// ── TRAVA DE PONTO (Joe 2026-12-05): só acessa o portal quem está com o ponto ABERTO ──
+// Vale p/ TODO o portal (caixa + gerente + faturamento). Fail-closed: se o Tangerino não
+// confirmar a batida aberta, bloqueia. Isentos: SÓ o ESCRITÓRIO (lista 'portal_ponto_isento_cpfs').
+// Gerente/liderança de loja NÃO é isento — bate ponto como todo mundo (Joe 2026-12-05): só quem é
+// do escritório acessa a qualquer momento.
+const pontoCache = new Map(); // colaborador_id -> { r, ts }
+const PONTO_TTL = 150000;     // 2,5 min (não martela a API do Tangerino a cada request)
+function pontoIsento(cpf) {
+  try {
+    const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_ponto_isento_cpfs'").get(EMP);
+    return !!(r && String(r.valor || '').split(',').map(soDig).includes(cpf));
+  } catch (e) { return false; }
+}
+// Liga/desliga a trava inteira (config 'portal_trava_ponto'; default LIGADA). Reversível sem deploy.
+function travaPontoLigada() {
+  try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_trava_ponto'").get(EMP); return !(r && String(r.valor) === '0'); }
+  catch (e) { return true; }
+}
+async function statusPonto(colaboradorId, tangerinoId) {
+  const c = pontoCache.get(colaboradorId);
+  if (c && Date.now() - c.ts < PONTO_TTL) return c.r;
+  const r = await tang.pontoAberto(tangerinoId); // lança se a API falhar (→ fail-closed no chamador)
+  pontoCache.set(colaboradorId, { r, ts: Date.now() });
+  return r;
+}
+
+// middleware: exige uma sessão de portal válida (token emitido em /acesso) + ponto aberto.
+async function exigePortal(req, res, next) {
   const tok = String(req.get('x-portal') || req.query.portal || '');
   const s = tok && db.prepare('SELECT * FROM portal_caixa_sessao WHERE token=? AND empresa_id=?').get(tok, EMP);
   if (!s) return res.status(401).json({ erro_acesso: true, erro: 'Entre com seu CPF para continuar.' });
   req.portal = s;
+  // Trava de ponto
+  if (travaPontoLigada() && !pontoIsento(s.cpf)) {
+    if (!tang.habilitado()) return res.status(423).json({ ponto_bloqueado: true, erro: 'Controle de ponto indisponível no momento. Tente novamente em instantes.' });
+    const colab = db.prepare('SELECT tangerino_id FROM colaboradores WHERE id=?').get(s.colaborador_id);
+    if (!colab || !colab.tangerino_id) return res.status(423).json({ ponto_bloqueado: true, erro: 'Seu cadastro não está vinculado ao ponto. Procure o RH.' });
+    try {
+      const r = await statusPonto(s.colaborador_id, colab.tangerino_id);
+      if (!r.aberto) {
+        const msg = r.motivo === 'fora'
+          ? 'Seu ponto está fechado (almoço/saída). Bata a entrada para acessar o portal.'
+          : 'Você precisa estar com o ponto aberto (bater a entrada) para acessar o portal.';
+        return res.status(423).json({ ponto_bloqueado: true, erro: msg });
+      }
+    } catch (e) {
+      return res.status(423).json({ ponto_bloqueado: true, erro: 'Não foi possível validar seu ponto agora. Tente novamente em instantes.' });
+    }
+  }
   next();
 }
 function soGerente(req, res, next) { if (req.portal.papel !== 'gerente') return res.status(403).json({ erro: 'Disponível só para o gerente da loja.' }); next(); }
@@ -452,6 +497,34 @@ router.get('/anexo/:id/arquivo', exigePortal, soGerente, (req, res) => {
   if (!a.dados) return res.status(404).end();
   res.setHeader('Content-Type', a.tipo_mime || 'application/octet-stream');
   res.end(Buffer.from(String(a.dados).replace(/^data:[^,]+,/, ''), 'base64'));
+});
+
+// ── FATURAMENTO (Joe 2026-12-05) — gated pela trava de ponto (exigePortal) ──
+// Gerente: faturamento da(s) loja(s) dele no mês. Vendedor/caixa: o faturamento INDIVIDUAL dele.
+router.get('/faturamento', exigePortal, async (req, res) => {
+  const s = req.portal;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || (hoje.getMonth() + 1);
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  if (!habilitado()) return res.json({ ok: false, erro: 'Faturamento indisponível (ERP fora do ar).' });
+  try {
+    if (s.papel === 'gerente') {
+      const lojas = gerenteLojas(req); // [{id,nome}]
+      const out = [];
+      for (const l of lojas) {
+        let total = 0; try { total = await vendasErp.totalLojaMes(l.id, mes, ano); } catch (e) { /* loja sem ERP */ }
+        out.push({ loja_id: l.id, loja: l.nome, total: Number(total) || 0 });
+      }
+      out.sort((a, b) => b.total - a.total);
+      return res.json({ ok: true, papel: 'gerente', mes, ano, lojas: out, total_rede: out.reduce((a, l) => a + l.total, 0) });
+    }
+    // vendedor/caixa: individual (precisa de erp_pessoa_id no cadastro)
+    const g = await vendasErp.vendasGruposVendedor(s.colaborador_id, mes, ano);
+    const grupos = Object.entries(g).filter(([k]) => !['outros', 'total'].includes(k)).map(([k, v]) => ({ grupo: k, valor: Number(v) || 0 })).filter(x => x.valor > 0).sort((a, b) => b.valor - a.valor);
+    return res.json({ ok: true, papel: 'vendedor', mes, ano, total: Number(g.total) || 0, grupos });
+  } catch (e) {
+    return res.json({ ok: false, erro: 'Não foi possível calcular o faturamento agora.' });
+  }
 });
 
 module.exports = router;

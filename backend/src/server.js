@@ -43,6 +43,7 @@ app.use('/api/capacitacao', require('./routes/capacitacao'));
 app.use('/api/caixa', require('./routes/caixa'));
 app.use('/api/vendas', require('./routes/vendas'));
 app.use('/api/metas', require('./routes/metas'));
+app.use('/api/competicoes', require('./routes/competicoes'));
 app.use('/api/painel', require('./routes/painel'));
 app.use('/api/checklist', require('./routes/checklist'));
 app.use('/api/avaliacao-admin', require('./routes/avaliacaoAdmin'));

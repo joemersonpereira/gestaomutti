@@ -145,7 +145,8 @@ router.get('/meu-premio', async (req, res) => {
   const premiacaoValor = r2((foto.premiacao_pct / 100) * base.premiacao_liquido);
   const vitaminasValor = r2(foto.premiacao_vitamina_total);
   const uvValor = r2(base.uv_remuneracao);
-  const total = r2(premiacaoValor + vitaminasValor + uvValor);
+  const gruposValor = foto.perfumista ? r2(foto.perfumista.premiacao_grupos_valor) : 0;
+  const total = r2(premiacaoValor + vitaminasValor + uvValor + gruposValor);
 
   // Indicadores detalhados (realizado ÷ meta → nota) — os que impactam a premiação.
   const indicadores = pesosVendedor(empresa_id).map(c => {
@@ -155,13 +156,148 @@ router.get('/meu-premio', async (req, res) => {
     return { indicador: c.indicador, label: c.label, peso: c.peso, realizado: real, meta: metaC ?? null, nota };
   });
 
+  // ── Escada de vitaminas (R$/un por faixa) + próxima faixa ──────────────────
+  const cfgPrem = require('../lib/premiacaoConfig').getVendedor(empresa_id);
+  const faixasVit = faixasVitaminas(empresa_id);
+  const faixasVitList = (faixasVit.length ? faixasVit : calc.FAIXAS_VITAMINAS.map(f => ({ min: f.min, valor: f.valor })))
+    .slice().sort((a, b) => a.min - b.min);
+  const vitUn = foto.vitaminas_unidades || 0;
+  const ordDesc = faixasVitList.slice().sort((a, b) => b.min - a.min);
+  const faixaAtual = ordDesc.find(f => vitUn >= f.min) || { min: 0, valor: 0 };
+  const proxVit = faixasVitList.find(f => f.min > vitUn) || null;
+  const vitaminas_escada = {
+    unidades: vitUn,
+    faixas: faixasVitList.map(f => ({ min: f.min, valor_un: f.valor, atual: f.min === faixaAtual.min })),
+    atual: { min: faixaAtual.min, valor_un: faixaAtual.valor, total: r2(faixaAtual.valor * vitUn) },
+    proxima: proxVit ? { min: proxVit.min, valor_un: proxVit.valor, falta_un: proxVit.min - vitUn, total_se_bater: r2(proxVit.valor * proxVit.min) } : null,
+  };
+
+  // ── Escada da premiação de vendas (3/4/5% sobre o líquido do plano Premiação) ──
+  const liquido = base.premiacao_liquido || 0;
+  const escada_premiacao = {
+    liquido,
+    atual_pct: foto.premiacao_pct,
+    niveis: [
+      { pct: cfgPrem.parcial, rotulo: `Piso ${cfgPrem.parcial}%`, cond: 'Abaixo da meta de venda — ou bateu a venda mas faltou um indicador' },
+      { pct: cfgPrem.meta, rotulo: `Meta ${cfgPrem.meta}%`, cond: 'Bateu a meta de venda + todos os indicadores' },
+      { pct: cfgPrem.sup, rotulo: `Super ${cfgPrem.sup}%`, cond: 'Bateu a super meta + todos os indicadores' },
+    ].map(n => ({ ...n, valor: r2((n.pct / 100) * liquido), atual: n.pct === foto.premiacao_pct })),
+  };
+  // Próximo nível alcançável e quanto a MAIS ele ganharia (o que está "deixando na mesa").
+  const proxNivel = escada_premiacao.niveis.find(n => n.pct > foto.premiacao_pct) || null;
+  escada_premiacao.proximo = proxNivel
+    ? { ...proxNivel, ganho_extra: r2(proxNivel.valor - premiacaoValor) }
+    : null;
+  // Perfumista: o plano "Premiação" fica TRAVADO no piso (não escala) — sem "próximo nível".
+  if (foto.eh_perfumista) { escada_premiacao.travada = true; escada_premiacao.proximo = null; }
+
+  // ── Perfumista: escada própria sobre as vendas dos GRUPOS dela (1%/1,5%/2%) ─
+  let perfumista = null;
+  if (foto.perfumista) {
+    const p = foto.perfumista;
+    const niveisG = [
+      { pct: p.faixas.piso, rotulo: `Piso ${p.faixas.piso}%`, cond: 'Abaixo da meta dos seus grupos — ou faltou um indicador' },
+      { pct: p.faixas.meta, rotulo: `Meta ${p.faixas.meta}%`, cond: 'Bateu a meta dos seus grupos + indicadores' },
+      { pct: p.faixas.sup, rotulo: `Super ${p.faixas.sup}%`, cond: 'Bateu a super meta dos seus grupos + indicadores' },
+    ].map(n => ({ ...n, valor: r2((n.pct / 100) * p.venda_grupos), atual: n.pct === p.premiacao_grupos_pct }));
+    const proxG = niveisG.find(n => n.pct > p.premiacao_grupos_pct) || null;
+    perfumista = {
+      tem_meta: p.tem_meta,
+      grupos: p.grupos,
+      venda_grupos: r2(p.venda_grupos), meta_grupos: p.meta_grupos, super_grupos: p.super_grupos,
+      falta_grupos: p.falta_grupos, pct_meta_grupos: p.pct_meta_grupos, pct_super_grupos: p.pct_super_grupos,
+      premiacao_grupos_pct: p.premiacao_grupos_pct, premiacao_grupos_valor: gruposValor,
+      premiacao_fixa_pct: p.premiacao_fixa_pct, faixas: p.faixas,
+      escada_grupos: {
+        venda: r2(p.venda_grupos), atual_pct: p.premiacao_grupos_pct, niveis: niveisG,
+        proximo: proxG ? { ...proxG, ganho_extra: r2(proxG.valor - gruposValor) } : null,
+      },
+    };
+  }
+
+  // ── PBM que o vendedor deixou de passar (eleg − via, do ERP) ───────────────
+  const pbmDet = indicadoresErp.pbmDeixouSync(loja_id, mes, ano, userId);
+
   res.json({
     tem: true, mes, ano,
     pct_meta: foto.pct_meta, pct_super: foto.pct_super, nota_indicadores: foto.nota_indicadores,
+    indicadores_trava_ok: foto.indicadores_trava_ok,
     premiacao_pct: foto.premiacao_pct, premiacao_valor: premiacaoValor,
     vitaminas_un: foto.vitaminas_unidades, vitaminas_valor: vitaminasValor,
     uv_valor: uvValor, total_previsto: total, indicadores,
+    vitaminas_escada, escada_premiacao, pbm: pbmDet,
+    eh_perfumista: foto.eh_perfumista, perfumista,
   });
+});
+
+// GET /vendas/meu-pbm?mes=&ano= — itens elegíveis a PBM que o vendedor NÃO passou,
+// com a justificativa já registrada (se houver) e a lista de motivos cadastrados.
+router.get('/meu-pbm', async (req, res) => {
+  const { empresa_id, id: userId } = req.usuario;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const itens = await indicadoresErp.pbmItensNaoPassados(userId, mes, ano);
+  const motivos = db.prepare('SELECT id, rotulo FROM pbm_justificativa_motivo WHERE empresa_id=? AND ativo=1 ORDER BY ordem, id').all(empresa_id);
+  const jrows = db.prepare('SELECT erp_itemvenda_id, motivo_id, texto FROM pbm_justificativa WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=?')
+    .all(empresa_id, userId, mes, ano);
+  const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { motivo_id: j.motivo_id, texto: j.texto }; });
+  const comJust = itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null }));
+  res.json({ mes, ano, itens: comJust, motivos, total_valor: itens.reduce((a, i) => a + i.valor, 0), justificados: jrows.length });
+});
+
+// POST /vendas/pbm-justificar — o vendedor registra/atualiza a justificativa de um item.
+// Body: { mes, ano, itemid, vendaid, embalagemid, produto, valor, motivo_id, texto }
+router.post('/pbm-justificar', (req, res) => {
+  const { empresa_id, id: userId, nome } = req.usuario;
+  const b = req.body || {};
+  if (!b.itemid) return res.status(400).json({ erro: 'itemid obrigatório' });
+  const mes = parseInt(b.mes), ano = parseInt(b.ano);
+  db.prepare(`INSERT INTO pbm_justificativa
+      (empresa_id, colaborador_id, mes, ano, erp_itemvenda_id, erp_venda_id, erp_embalagem_id, produto, valor, motivo_id, texto, criado_por, criado_em)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))
+     ON CONFLICT(empresa_id, erp_itemvenda_id) DO UPDATE SET
+       motivo_id=excluded.motivo_id, texto=excluded.texto, criado_por=excluded.criado_por, criado_em=datetime('now'),
+       mes=excluded.mes, ano=excluded.ano, colaborador_id=excluded.colaborador_id`)
+    .run(empresa_id, userId, mes, ano, String(b.itemid), b.vendaid ? String(b.vendaid) : null,
+      b.embalagemid ? String(b.embalagemid) : null, b.produto || null,
+      b.valor != null ? Number(b.valor) : null, b.motivo_id ? Number(b.motivo_id) : null, b.texto || null, nome || null);
+  res.json({ ok: true });
+});
+
+// GET /vendas/pbm-fora-equipe?loja_id=&mes=&ano= — visão do GERENTE/supervisão:
+// quem está passando itens FORA do PBM (eleg − via) por vendedor, com quantos já se
+// justificaram. Gerente → só a própria loja; supervisão → a loja escolhida (ou todas).
+router.get('/pbm-fora-equipe', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), async (req, res) => {
+  const { empresa_id, funcao_nome, loja_id: userLoja } = req.usuario;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  let lojasAlvo;
+  if (funcao_nome === 'Gerente' || funcao_nome === 'Subgerente') lojasAlvo = [userLoja];
+  else if (req.query.loja_id) lojasAlvo = [req.query.loja_id];
+  else lojasAlvo = db.prepare('SELECT id FROM lojas WHERE empresa_id=? AND ativa=1 ORDER BY nome').all(empresa_id).map(l => l.id);
+
+  const jcount = db.prepare('SELECT colaborador_id, COUNT(*) n FROM pbm_justificativa WHERE empresa_id=? AND mes=? AND ano=? GROUP BY colaborador_id');
+  const jmap = {}; jcount.all(empresa_id, mes, ano).forEach(r => { jmap[r.colaborador_id] = r.n; });
+
+  const linhas = [];
+  for (const lojaId of lojasAlvo) {
+    await indicadoresErp.prewarmIndicadoresVendedores(lojaId, mes, ano);
+    const lojaNome = db.prepare('SELECT nome FROM lojas WHERE id=?').get(lojaId)?.nome;
+    const vendedores = vendedoresDaLoja(empresa_id, lojaId, mes, ano);
+    for (const v of vendedores) {
+      const d = indicadoresErp.pbmDeixouSync(lojaId, mes, ano, v.colaborador_id);
+      if (!d || d.eleg === 0) continue;
+      linhas.push({
+        loja_id: lojaId, loja: lojaNome, colaborador_id: v.colaborador_id, nome: v.nome,
+        eleg: d.eleg, via: d.via, deixou: d.deixou, aderencia: d.aderencia,
+        justificados: jmap[v.colaborador_id] || 0,
+      });
+    }
+  }
+  linhas.sort((a, b) => b.deixou - a.deixou);
+  res.json({ mes, ano, linhas });
 });
 
 // ─── PREMIAÇÃO DA EQUIPE (gestão/supervisão) ─────────────────────────────────

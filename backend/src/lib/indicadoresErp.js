@@ -1,6 +1,6 @@
 // lib/indicadoresErp.js — Indicadores comerciais da LOJA, AO VIVO do ERP.
 // Regras idênticas às validadas no relatório mensal (Planilha Artur):
-//   - vitaminas/kits: unidades de itemvenda em planoremuneracaobonificacaoembalagem
+//   - vitaminas/kits: unidades de itemvenda em planoremuneracaoitem (tipo A = embalagem c/ bonificacao)
 //   - rep gen/sim e ético: participação por classificação (2º nível do caminho)
 //   - nº clientes: count de vendas status 'F'
 //   - ticket: faturamento status F / nº clientes
@@ -9,10 +9,14 @@
 const db = require('../db/connection');
 const { erpQuery, habilitado } = require('../db/erp');
 const { faixaMes } = require('./vendasErp');
+const trivioIdent = require('./trivioIdent'); // índice de identificação vem da Trivio (Joe 2026-12-05)
 
 const PLANO_VIT = 7473609, PLANO_KIT = 7474159;
 const PLANO_PREMIACAO = 7471756, PLANO_UV = 7471976; // Premiação (comissão) e Unidades Vendidas (bonificação)
 const PBM_FIDELIDADE = [3575250, 200000001015]; // PEC MULTIMAIS / PEC ULTRAPOPULAR — fidelidade, NÃO são PBM
+// Aderência de PBM conta só MEDICAMENTO (Joe 2026-12-05): 2º nível da classificação PRINCIPAL do ERP.
+// Exclui higiene/perfumaria/conveniência/suplemento que inflavam o "deixou de passar".
+const MEDICAMENTO_CATS = ['PROPAGADO', 'GENERICO', 'SIMILAR']; // ético=propagado
 const TTL = parseInt(process.env.ERP_CACHE_TTL || '120', 10) * 1000;
 const cache = new Map();
 function getC(k){ const e=cache.get(k); if(e&&e.exp>Date.now()) return e.val; if(e) cache.delete(k); return undefined; }
@@ -29,6 +33,9 @@ async function indicadoresLojaMes(lojaId, mes, ano) {
 
   try {
     const [ini, fim] = faixaMes(mes, ano);
+    // índice de identificação pela TRIVIO (não o CPF do cupom) — pré-aquece o mês
+    await trivioIdent.prewarmIdent(mes, ano);
+    const lojaPessoas = db.prepare('SELECT erp_pessoa_id FROM colaboradores WHERE loja_id=? AND erp_pessoa_id IS NOT NULL AND ativo=1').all(lojaId).map(c => Number(c.erp_pessoa_id));
     // 1) Nº clientes (status F) + faturamento F (para ticket) + CMV
     const base = (await erpQuery(`
       WITH b AS (
@@ -43,7 +50,9 @@ async function indicadoresLojaMes(lojaId, mes, ano) {
              sum(vt) FILTER (WHERE st='F') fat_f
       FROM b`, [ini, fim, uni]))[0] || {};
     const clientes = Number(base.clientes) || 0;
-    const identificacao = clientes ? Math.round((Number(base.identificadas) || 0) / clientes * 1000) / 10 : null;
+    const identErp = clientes ? Math.round((Number(base.identificadas) || 0) / clientes * 1000) / 10 : null;
+    const identTrivio = trivioIdent.identAgregadoSync(lojaPessoas, mes, ano); // Trivio manda; ERP é fallback
+    const identificacao = identTrivio != null ? identTrivio : identErp;
     const cmv = base.cmv != null ? Number(base.cmv) : null;
     const ticket = clientes ? (Number(base.fat_f) || 0) / clientes : 0;
 
@@ -64,7 +73,7 @@ async function indicadoresLojaMes(lojaId, mes, ano) {
 
     // 3) Vitaminas / Kits (unidades)
     const vk = (await erpQuery(`
-      WITH be AS (SELECT planoremuneracaoid, embalagemid FROM planoremuneracaobonificacaoembalagem WHERE planoremuneracaoid IN ($1,$2))
+      WITH be AS (SELECT planoremuneracaoid, embalagemid FROM planoremuneracaoitem WHERE planoremuneracaoid IN ($1,$2) AND embalagemid IS NOT NULL)
       SELECT coalesce(sum(iv.quantidade) FILTER (WHERE be.planoremuneracaoid=$1),0) vit,
              coalesce(sum(iv.quantidade) FILTER (WHERE be.planoremuneracaoid=$2),0) kit
       FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid JOIN be ON be.embalagemid=iv.embalagemid
@@ -111,6 +120,7 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
 
   try {
     const [ini, fim] = faixaMes(mes, ano);
+    await trivioIdent.prewarmIdent(mes, ano); // identificação vem da Trivio (fallback = ERP)
     const pessoas = colabs.map(c => Number(c.erp_pessoa_id));
     const rows = await erpQuery(`
       WITH vs AS (
@@ -126,7 +136,7 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
       vit AS (
         SELECT u.pessoaid, COALESCE(SUM(iv.quantidade),0) un
         FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
-          JOIN planoremuneracaobonificacaoembalagem b ON b.embalagemid=iv.embalagemid AND b.planoremuneracaoid=$5
+          JOIN planoremuneracaoitem b ON b.embalagemid=iv.embalagemid AND b.planoremuneracaoid=$5 AND b.embalagemid IS NOT NULL
         WHERE v.unidadenegocioid=$1 AND v.status='F' AND iv.status='F'
           AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3 AND u.pessoaid = ANY($4::bigint[])
         GROUP BY u.pessoaid
@@ -138,8 +148,11 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
       const id = porPessoa.get(Number(r.pessoaid));
       if (!id) continue;
       const vendas = Number(r.vendas) || 0;
+      // identificação do ERP é só FALLBACK; a oficial (Trivio) é aplicada no READ (indicadorVendedorSync),
+      // keyada pelo pessoaid guardado — assim não congela um valor velho no cache de 120s do indvend.
       out[id] = {
         identificacao: vendas ? Math.round((Number(r.com_cliente) / vendas) * 1000) / 10 : 0,
+        _pessoaid: Number(r.pessoaid),
         vitaminas: Number(r.vitaminas) || 0,
       };
     }
@@ -164,15 +177,23 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
     const semFpElig = temFp ? '' : 'AND pp.pbmid <> 349';
     const semFpVia = temFp ? '' : 'AND iv.pbmid <> 349';
     colabs.forEach(c => { out[c.id] = out[c.id] || {}; }); // garante objeto
+    const medCats = MEDICAMENTO_CATS.map(c => `'${c}'`).join(',');
     const pbmRows = await erpQuery(`
-      WITH elig AS (
+      WITH med AS (
+        SELECT DISTINCT e.id embalagemid FROM embalagem e
+          JOIN classificacaoproduto cp ON cp.produtoid=e.produtoid
+          JOIN classificacao cl ON cl.id=cp.classificacaoid
+        WHERE cl.caminho LIKE 'PRINCIPAL >%' AND split_part(cl.caminho,' > ',2) IN (${medCats})
+      ),
+      elig AS (
         SELECT DISTINCT ip.embalagemid FROM itemprogramapbm ip JOIN programapbm pp ON pp.id=ip.programapbmid
         WHERE ip.status='A' AND pp.status='A' AND pp.pbmid NOT IN (${PBM_FIDELIDADE.join(',')}) ${semFpElig}
+          AND ip.embalagemid IN (SELECT embalagemid FROM med)
       )
       SELECT u.pessoaid,
-        count(*) FILTER (WHERE iv.pbmid IS NOT NULL AND iv.pbmid NOT IN (${PBM_FIDELIDADE.join(',')}) ${semFpVia}) via,
+        count(*) FILTER (WHERE iv.pbmid IS NOT NULL AND iv.pbmid NOT IN (${PBM_FIDELIDADE.join(',')}) ${semFpVia} AND iv.embalagemid IN (SELECT embalagemid FROM med)) via,
         count(*) FILTER (WHERE iv.embalagemid IN (SELECT embalagemid FROM elig)
-                           OR (iv.pbmid IS NOT NULL AND iv.pbmid NOT IN (${PBM_FIDELIDADE.join(',')}) ${semFpVia})) eleg
+                           OR (iv.pbmid IS NOT NULL AND iv.pbmid NOT IN (${PBM_FIDELIDADE.join(',')}) ${semFpVia} AND iv.embalagemid IN (SELECT embalagemid FROM med))) eleg
       FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
         LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
       WHERE v.unidadenegocioid=$1 AND v.status='F' AND iv.status='F'
@@ -181,7 +202,11 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
     for (const r of pbmRows) {
       const id = porPessoa.get(Number(r.pessoaid)); if (!id) continue;
       const eleg = Number(r.eleg) || 0;
-      out[id].pbm = eleg ? Math.round((Number(r.via) / eleg) * 100) : 100; // sem elegíveis → nada a converter
+      const via = Number(r.via) || 0;
+      out[id].pbm = eleg ? Math.round((via / eleg) * 100) : 100; // sem elegíveis → nada a converter
+      out[id].pbm_via = via;
+      out[id].pbm_eleg = eleg;
+      out[id].pbm_deixou = Math.max(0, eleg - via); // elegíveis que NÃO passaram por PBM
     }
 
     return setC(k, out);
@@ -222,11 +247,79 @@ async function cmvVendedoresLojaMes(lojaId, mes, ano) {
 }
 
 // Prewarm + acessor síncrono (mesmo padrão do vendasErp).
-async function prewarmIndicadoresVendedores(lojaId, mes, ano) { await indicadoresVendedoresLojaMes(lojaId, mes, ano); }
+async function prewarmIndicadoresVendedores(lojaId, mes, ano) {
+  await trivioIdent.prewarmIdent(mes, ano); // identificação (Trivio) pronta antes do cache do indvend
+  await indicadoresVendedoresLojaMes(lojaId, mes, ano);
+}
 function indicadorVendedorSync(lojaId, mes, ano, colabId, indicador) {
   const mapa = getC(`indvend:${lojaId}:${mes}:${ano}`);
-  if (mapa && mapa[colabId] && mapa[colabId][indicador] != null) return mapa[colabId][indicador];
-  return undefined; // sem valor do ERP → quem chama usa o manual
+  const d = mapa && mapa[colabId];
+  if (!d) return undefined; // sem valor do ERP → quem chama usa o manual
+  // identificação OFICIAL vem da Trivio (lida ao vivo do cache da Trivio, por pessoaid) — o valor
+  // do ERP no mapa é só fallback quando a Trivio está indisponível. Evita congelar valor velho.
+  if (indicador === 'identificacao') {
+    const t = trivioIdent.identPorPessoaSync(d._pessoaid, mes, ano);
+    if (t != null) return t;
+  }
+  return d[indicador] != null ? d[indicador] : undefined;
+}
+// Detalhe do PBM do vendedor no mês (do cache pré-aquecido): quantos itens elegíveis
+// passaram (via), quantos eram elegíveis (eleg) e quantos NÃO passaram (deixou).
+function pbmDeixouSync(lojaId, mes, ano, colabId) {
+  const mapa = getC(`indvend:${lojaId}:${mes}:${ano}`);
+  const d = mapa && mapa[colabId];
+  if (!d || d.pbm_eleg == null) return null;
+  return { via: d.pbm_via || 0, eleg: d.pbm_eleg || 0, deixou: d.pbm_deixou || 0, aderencia: d.pbm ?? null };
+}
+
+// Itens elegíveis a PBM que o vendedor NÃO passou pelo PBM no mês (eleg − via, item a item).
+// Mesma regra de elegibilidade de indicadoresVendedoresLojaMes: exclui PEC (fidelidade) e,
+// se a loja não tem Farmácia Popular, exclui o 349. Usado p/ o vendedor se justificar no app.
+async function pbmItensNaoPassados(colabId, mes, ano) {
+  const col = db.prepare('SELECT erp_pessoa_id, loja_id FROM colaboradores WHERE id=?').get(colabId);
+  if (!habilitado() || !col || !col.erp_pessoa_id) return [];
+  const loja = db.prepare('SELECT erp_unidadenegocio_id, tem_farmacia_popular FROM lojas WHERE id=?').get(col.loja_id);
+  const uni = loja && loja.erp_unidadenegocio_id;
+  if (!uni) return [];
+  const temFp = !!loja.tem_farmacia_popular;
+  const semFpElig = temFp ? '' : 'AND pp.pbmid <> 349';
+  const naoViaFp = temFp ? '' : 'OR iv.pbmid = 349';
+  try {
+    const [ini, fim] = faixaMes(mes, ano);
+    const medCats = MEDICAMENTO_CATS.map(c => `'${c}'`).join(',');
+    const rows = await erpQuery(`
+      WITH med AS (
+        SELECT DISTINCT e.id embalagemid FROM embalagem e
+          JOIN classificacaoproduto cp ON cp.produtoid=e.produtoid
+          JOIN classificacao cl ON cl.id=cp.classificacaoid
+        WHERE cl.caminho LIKE 'PRINCIPAL >%' AND split_part(cl.caminho,' > ',2) IN (${medCats})
+      ),
+      elig AS (
+        SELECT DISTINCT ip.embalagemid FROM itemprogramapbm ip JOIN programapbm pp ON pp.id=ip.programapbmid
+        WHERE ip.status='A' AND pp.status='A' AND pp.pbmid NOT IN (${PBM_FIDELIDADE.join(',')}) ${semFpElig}
+          AND ip.embalagemid IN (SELECT embalagemid FROM med)
+      )
+      SELECT iv.id itemid, iv.vendaid, iv.embalagemid,
+             pr.descricao produto, to_char(v.datahorafechamento,'YYYY-MM-DD') data,
+             iv.quantidade, iv.valortotal
+      FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
+        LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid
+        JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
+        JOIN embalagem e ON e.id=iv.embalagemid JOIN produto pr ON pr.id=e.produtoid
+      WHERE v.unidadenegocioid=$1 AND v.status='F' AND iv.status='F'
+        AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3 AND u.pessoaid=$4
+        AND iv.embalagemid IN (SELECT embalagemid FROM elig)
+        AND (iv.pbmid IS NULL OR iv.pbmid IN (${PBM_FIDELIDADE.join(',')}) ${naoViaFp})
+      ORDER BY v.datahorafechamento DESC, pr.descricao`, [uni, ini, fim, Number(col.erp_pessoa_id)]);
+    return rows.map(r => ({
+      itemid: String(r.itemid), vendaid: String(r.vendaid), embalagemid: String(r.embalagemid),
+      produto: r.produto, data: r.data,
+      quantidade: Number(r.quantidade) || 0, valor: Number(r.valortotal) || 0,
+    }));
+  } catch (e) {
+    console.error(`[ERP] falha em pbmItensNaoPassados(${colabId}):`, e.message);
+    return [];
+  }
 }
 // Indicadores que vêm do ERP. 'campanha' só é automático quando há cadernos
 // selecionados (senão indicadorVendedorSync devolve undefined → cai no manual).
@@ -275,14 +368,14 @@ async function premiacaoBaseVendedor(colabId, mes, ano) {
         FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
           JOIN embalagem e ON e.id=iv.embalagemid
           JOIN classificacaoproduto cp ON cp.produtoid=e.produtoid
-        WHERE cp.classificacaoid IN (SELECT classificacaoid FROM planoremuneracaocomissaoclassificacao WHERE planoremuneracaoid=$1)
+        WHERE cp.classificacaoid IN (SELECT classificacaoid FROM planoremuneracaoitem WHERE planoremuneracaoid=$1 AND classificacaoid IS NOT NULL)
           AND v.status='F' AND iv.status='F' AND u.pessoaid=$2
           AND v.datahorafechamento >= $3 AND v.datahorafechamento < $4
       ),
       uv AS (
         SELECT COALESCE(SUM(iv.quantidade*pbe.bonificacao),0) rem
         FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
-          JOIN planoremuneracaobonificacaoembalagem pbe ON pbe.embalagemid=iv.embalagemid AND pbe.planoremuneracaoid=$5
+          JOIN planoremuneracaoitem pbe ON pbe.embalagemid=iv.embalagemid AND pbe.planoremuneracaoid=$5 AND pbe.embalagemid IS NOT NULL
         WHERE v.status='F' AND iv.status='F' AND u.pessoaid=$2
           AND v.datahorafechamento >= $3 AND v.datahorafechamento < $4
       )
@@ -319,7 +412,7 @@ async function premiacaoBaseVendedoresLoja(lojaId, mes, ano) {
     const uvq = await erpQuery(`
       SELECT u.pessoaid, COALESCE(SUM(iv.quantidade*pbe.bonificacao),0) rem
       FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid ${seller}
-        JOIN planoremuneracaobonificacaoembalagem pbe ON pbe.embalagemid=iv.embalagemid AND pbe.planoremuneracaoid=$1
+        JOIN planoremuneracaoitem pbe ON pbe.embalagemid=iv.embalagemid AND pbe.planoremuneracaoid=$1 AND pbe.embalagemid IS NOT NULL
       WHERE v.status='F' AND iv.status='F' AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3
         AND u.pessoaid = ANY($4::bigint[])
       GROUP BY u.pessoaid`, [PLANO_UV, ini, fim, pessoas]);
@@ -330,6 +423,6 @@ async function premiacaoBaseVendedoresLoja(lojaId, mes, ano) {
 
 module.exports = {
   indicadoresLojaMes, indicadoresVendedoresLojaMes, cmvVendedoresLojaMes,
-  prewarmIndicadoresVendedores, indicadorVendedorSync, INDICADORES_ERP,
+  prewarmIndicadoresVendedores, indicadorVendedorSync, pbmDeixouSync, pbmItensNaoPassados, INDICADORES_ERP,
   listarCadernosOferta, cadernosSelecionados, premiacaoBaseVendedor, premiacaoBaseVendedoresLoja,
 };

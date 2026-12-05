@@ -90,6 +90,51 @@ function fotoVendedor(empresaId, lojaId, mes, ano, vendedor, somaPesos, metaLoja
   if (vitErp !== undefined && vitErp !== null) vitUnid = vitErp;
   const overridesInd = ratiosIndicadores(empresaId, lojaId, vendedor.colaborador_id, mes, ano);
   const nota = calc.calcNotaIndicadores(avaliacoes, pesos, overridesInd);
+  // Trava da premiação: cada indicador (identificação/vitaminas/PBM/campanhas) precisa
+  // chegar à tolerância da sua meta; senão o vendedor cai para o piso (3%). (Joe 2026-12-05)
+  const indOk = calc.travaIndicadoresOk(overridesInd, (cfgPrem?.tol ?? 90) / 100);
+
+  // ── Perfumista: meta e premiação só sobre os GRUPOS de foco dela (Joe 2026-12-05) ──
+  // Os grupos e a meta vêm da META DELA (metas.modo='perfumista', grupos_sel) — mesma
+  // fonte do acompanhamento em /metas/minhas — NÃO de config nova nem de rateio por peso.
+  // A meta dos grupos é apurada com a MESMA premissa dos indicadores (realizado÷meta, com
+  // tolerância via indOk). Premiação sobre essas vendas = faixa própria (piso 1%/meta
+  // 1,5%/super 2%, cadastrável); e o plano "Premiação" (líquido) fica TRAVADO no piso.
+  let perfumista = null;
+  let premiacaoPctFinal = calc.premiacaoVendas(pctMeta, pctSuper, indOk, cfgPrem);
+  if (vendedor.eh_perfumista) {
+    const cfgPerf = require('./premiacaoConfig').getPerfumista(empresaId);
+    premiacaoPctFinal = cfgPerf.premiacao_fixa; // plano "Premiação" sempre travado no piso p/ a perfumista
+    // meta da perfumista no período (valor em R$). Os GRUPOS vêm da cadeia única:
+    // cadastro da pessoa → seletor PADRÃO da empresa → meta antiga → [perfumaria,vitaminas].
+    const metaP = db.prepare(`SELECT valor_meta, valor_super_meta, grupos_sel FROM metas
+        WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=? AND modo='perfumista'
+        ORDER BY criado_em DESC LIMIT 1`).get(empresaId, vendedor.colaborador_id, mes, ano);
+    const grupos = require('./gruposVenda').resolverGruposPerfumista(empresaId, vendedor.colaborador_id, metaP && metaP.grupos_sel);
+    const mapa = vendasErp.mapaGruposVendedoresLojaMesSync(lojaId, mes, ano);
+    const meuG = (mapa[vendedor.colaborador_id] && mapa[vendedor.colaborador_id].grupos) || {};
+    const vendaGrupos = grupos.reduce((a, g) => a + (Number(meuG[g]) || 0), 0);
+    const metaGrupos = metaP ? (metaP.valor_meta || 0) : 0;
+    const superGrupos = metaP ? (metaP.valor_super_meta || Math.round((metaP.valor_meta || 0) * 1.05)) : 0;
+    const pctMetaGrupos = calc.pct(vendaGrupos, metaGrupos);
+    const pctSuperGrupos = calc.pct(vendaGrupos, superGrupos);
+    const premGruposPct = metaP ? calc.premiacaoPerfumistaGrupos(pctMetaGrupos, pctSuperGrupos, indOk, cfgPerf) : 0;
+    perfumista = {
+      tem_meta: !!metaP,
+      grupos,
+      venda_grupos: vendaGrupos,
+      meta_grupos: metaGrupos,
+      super_grupos: superGrupos,
+      falta_grupos: Math.max(0, metaGrupos - vendaGrupos),
+      pct_meta_grupos: pctMetaGrupos,
+      pct_super_grupos: pctSuperGrupos,
+      premiacao_grupos_pct: premGruposPct,
+      premiacao_grupos_valor: Math.round(vendaGrupos * premGruposPct) / 100,
+      premiacao_fixa_pct: cfgPerf.premiacao_fixa,
+      faixas: { piso: cfgPerf.piso, meta: cfgPerf.meta, sup: cfgPerf.sup },
+      indicadores_trava_ok: indOk,
+    };
+  }
 
   const conquistas = db.prepare(`SELECT COUNT(*) as n FROM certificados WHERE colaborador_id = ?`).get(vendedor.colaborador_id).n;
 
@@ -109,7 +154,10 @@ function fotoVendedor(empresaId, lojaId, mes, ano, vendedor, somaPesos, metaLoja
     indicadores_ok: calc.indicadoresOk(avaliacoes),
     avaliacoes,
     vitaminas_unidades: vitUnid,
-    premiacao_pct: calc.premiacaoVendas(pctMeta, pctSuper, nota, cfgPrem),
+    premiacao_pct: premiacaoPctFinal,
+    indicadores_trava_ok: indOk,
+    eh_perfumista: !!vendedor.eh_perfumista,
+    perfumista,
     premiacao_vitamina_un: calc.premiacaoVitaminas(vitUnid, faixasVit),
     premiacao_vitamina_total: calc.premiacaoVitaminas(vitUnid, faixasVit) * vitUnid,
     conquistas,
@@ -125,7 +173,8 @@ function ocultarValores(foto) {
 // Carrega vendedores de uma loja com seus pesos (da tabela metas, tipo 'auto')
 function vendedoresDaLoja(empresaId, lojaId, mes, ano) {
   return db.prepare(`
-    SELECT c.id as colaborador_id, c.nome, COALESCE(m.peso, 1.0) as peso
+    SELECT c.id as colaborador_id, c.nome, COALESCE(m.peso, 1.0) as peso,
+           COALESCE(c.perfumista, 0) as eh_perfumista
     FROM colaboradores c
     LEFT JOIN metas m ON m.colaborador_id = c.id AND m.mes = ? AND m.ano = ? AND m.loja_id = ?
     WHERE c.empresa_id = ? AND c.loja_id = ? AND c.funcao_id = 'func-vendedor' AND c.ativo = 1

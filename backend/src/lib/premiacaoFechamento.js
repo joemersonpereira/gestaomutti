@@ -207,6 +207,7 @@ function casar(nomeNorm, cols) {
 async function listar(empresaId, { mes, ano }) {
   mes = Number(mes); ano = Number(ano);
   const cfg = getCfg(empresaId);
+  const cfgPerf = require('./premiacaoConfig').getPerfumista(empresaId); // perfil próprio da perfumista
   const pctPadrao = cfg.premiacao_pct_padrao != null ? Number(cfg.premiacao_pct_padrao) : 5;
   const faixasVit = faixasVitaminas(empresaId);
   const cols = colaboradoresNorm(empresaId);
@@ -239,15 +240,19 @@ async function listar(empresaId, { mes, ano }) {
     const uniQtd = b.unidades?.valor || 0;
     const vitQtd = b.vitaminas?.valor || 0;
 
-    // % padrão (5) quando há venda e nada foi escolhido ainda; o operador ajusta as exceções.
-    const premiacaoPct = it && it.premiacao_pct != null ? Number(it.premiacao_pct) : (premiacaoVenda > 0 ? pctPadrao : null);
+    // Perfumista = MARCADOR no cadastro. Perfil de premiação próprio (Joe 2026-12-05):
+    // o plano "Premiação" fica TRAVADO no piso (premiacao_fixa, padrão 3% — NÃO escala p/ 5%)
+    // e a premiação sobre os grupos dela usa a faixa meta (padrão 1,5%). Tudo cadastrável em
+    // premiacao_perfumista; o operador ainda pode ajustar cada linha no fechamento.
+    const ehPerfumista = !!(colab && colab.perfumista);
+    // % padrão quando há venda e nada foi escolhido: perfumista → premiacao_fixa; demais → pctPadrao (5).
+    const premiacaoPct = it && it.premiacao_pct != null ? Number(it.premiacao_pct)
+      : (ehPerfumista ? cfgPerf.premiacao_fixa : (premiacaoVenda > 0 ? pctPadrao : null));
     const premiacaoValor = premiacaoPct != null ? round(premiacaoVenda * premiacaoPct / 100) : 0;
 
-    // Perfumista = MARCADOR no cadastro. % padrão 1,5 (ou 1); ajusta/valida no fim.
-    const ehPerfumista = !!(colab && colab.perfumista);
     const perfPct = (it && it.perfumaria_pct != null) ? Number(it.perfumaria_pct)
       : ((b.perfumaria && b.perfumaria.pct != null) ? Number(b.perfumaria.pct)
-        : (ehPerfumista ? (cfg.perfumaria_pct_padrao != null ? Number(cfg.perfumaria_pct_padrao) : 1.5) : null));
+        : (ehPerfumista ? (cfg.perfumaria_pct_padrao != null ? Number(cfg.perfumaria_pct_padrao) : cfgPerf.meta) : null));
     const perfumariaValor = ehPerfumista && perfPct != null ? round(perfVenda * perfPct / 100) : 0;
 
     const vitUn = valorUnVitamina(vitQtd, faixasVit);

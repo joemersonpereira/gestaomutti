@@ -93,8 +93,8 @@ const MODULOS = [
   { id: 'tarefas', label: '✅ Tarefas', C: Kanban, perfis: '*' },
   { id: 'comunidade', label: '💬 Comunidade', C: Mural, perfis: '*' },
   { id: 'loja-pontos', label: '🏅 Loja de pontos', C: LojaPontos, perfis: '*' },
-  { id: 'metas', label: '🏆 Premiação & Metas', C: Premiacao, perfis: ['Gerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'] },
-  { id: 'minhasmetas', label: '🎯 Minhas Metas', C: MinhasMetas, perfis: '*' },
+  { id: 'metas', label: '🏆 Campanhas', C: Premiacao, perfis: ['Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'] },
+  { id: 'minhasmetas', label: '🎯 Meus Alvos', C: MinhasMetas, perfis: '*' },
   { id: 'meu-setor', label: '🎯 Meu Setor', C: MeuSetor, perfis: ['Gerente', 'Subgerente', 'Supervisor', 'Comercial', 'Comprador Beleza', 'Comprador Bem-estar', 'Marketing', 'RH', 'Controladoria', 'Financeiro', 'Tesouraria', 'Suporte', 'Devolução', 'Ouvidoria', 'Gestor Geral', 'Diretor Geral'] },
   { id: 'indicadores-colab', label: '🎯 Indicadores individuais', C: IndicadoresColaborador, perfis: ['RH', 'Controladoria', 'Gestor Geral', 'Diretor Geral'] },
   { id: 'capacitacao', label: '🎓 Capacitação (T&D)', C: Capacitacao, perfis: '*' },
@@ -178,7 +178,7 @@ const MODULOS = [
 // mas as telas continuam no código: para trazer de volta, basta remover o id desta lista.
 const REMOVIDOS = new Set([
   // Meu dia (camada inteira)
-  'comunidade', 'tarefas', 'minhasmetas', 'meu-setor', 'meurh', 'folgas', 'loja-pontos', 'pedemeia', 'rhia',
+  'comunidade', 'tarefas', 'meu-setor', 'meurh', 'folgas', 'loja-pontos', 'pedemeia', 'rhia',
   // Operacional (inteiro)
   'gerente', 'checklist-gerente', 'checklist', 'satisfacao', 'calendario', 'formulas', 'servicos-farmaceuticos', 'etiquetas', 'faltas', 'mercado', 'patrimonio',
   // Marketing: a tela de campanhas ('marketing') segue fora; o SUITE ('mkt-calendario') voltou ao menu (2026-11-14).
@@ -189,8 +189,8 @@ const REMOVIDOS = new Set([
   'visao360', 'capacitacao', 'documentos-rh', 'ocorrencias', 'beneficios', 'clima', 'desligamentos', 'canal-escuta', 'painel-rh',
   // Gestão
   'relatorios', 'avaliacao-admin', 'ranking',
-  // Supervisão (inteira) + Atendimento Online
-  'supervisor', 'auditoria', 'premiacao-equipe', 'metas', 'entrega',
+  // Supervisão (inteira) + Atendimento Online — 'metas' VOLTOU como menu dedicado (Joe 2026-12-05)
+  'supervisor', 'auditoria', 'premiacao-equipe', 'entrega',
   // Comercial — Trade & Fornecedores (Trade Marketing voltou ao menu 2026-10-16 — pedido do Joe)
   'acordos',
   // Logística / Configurações
@@ -230,10 +230,9 @@ const NAV = [
     { nome: 'Meu dia', itens: ['comunidade', 'tarefas', 'agenda', 'minhasmetas', 'meu-setor', 'meurh', 'folgas', 'loja-pontos', 'pedemeia', 'rhia'] },
   ] },
   { camada: 'Departamentos', grupos: [
-    { nome: 'Operacional', itens: ['gerente', 'checklist-gerente', 'checklist', 'satisfacao', 'calendario', 'formulas', 'servicos-farmaceuticos', 'etiquetas', 'faltas', 'mercado', 'patrimonio'] },
-    { nome: 'Comercial', itens: ['painel-compras', 'precificacao', 'faturamento', 'online', 'acordos', 'trademkt'] },
+    { nome: 'Comercial', itens: ['metas', 'painel-compras', 'precificacao', 'faturamento', 'online', 'acordos', 'trademkt'] },
     { nome: 'Marketing', itens: ['marketing', 'mkt-calendario', 'crm'] },
-    { nome: 'Gente & Gestão', itens: ['cadastros', 'visao360', 'capacitacao', 'indicadores-colab', 'afastamentos', 'ponto', 'ponto-repp', 'ocorrencias', 'documentos-rh', 'beneficios', 'clima', 'desligamentos', 'canal-escuta', 'painel-rh', 'estagio-rh', 'banco-talentos'] },
+    { nome: 'Gente & Gestão', itens: ['cadastros', 'visao360', 'capacitacao', 'indicadores-colab', 'afastamentos', 'ponto', 'ponto-repp', 'escala-trabalho', 'ocorrencias', 'documentos-rh', 'beneficios', 'clima', 'desligamentos', 'canal-escuta', 'painel-rh', 'estagio-rh', 'banco-talentos'] },
     { nome: 'Financeiro', itens: ['validacao-financeira', 'financeiro', 'planejamento', 'contas-receber'], subs: [
       { nome: 'Controladoria', itens: ['controladoria'] },
     ] },
@@ -243,7 +242,7 @@ const NAV = [
     { nome: 'Logística', itens: ['conferentes', 'devolucoes', 'almoxarifado'] },
   ] },
   { camada: 'Gestão', grupos: [
-    { nome: 'Supervisão', itens: ['supervisor', 'metas'] },
+    { nome: 'Supervisão', itens: ['supervisor'] },
     { nome: 'Diretoria', itens: ['diretoria', 'fechamento-setor', 'resultado', 'premiacao-fechamento', 'premiacao-equipe', 'auditoria-contabil', 'eficiencia-loja', 'avaliacao-admin', 'ranking', 'relatorios'] },
     { nome: 'Configurações', itens: ['parametros', 'integracoes', 'email-tarefas'] },
   ] },

@@ -14,7 +14,7 @@ const TK = { get: () => { try { return sessionStorage.getItem('portalcx') || '';
 async function api(path, { method = 'GET', body, token } = {}) {
   const r = await fetch('/api/portal' + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { 'x-portal': token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.erro || 'Erro'), { status: r.status, erro_acesso: j.erro_acesso });
+  if (!r.ok) throw Object.assign(new Error(j.erro || 'Erro'), { status: r.status, erro_acesso: j.erro_acesso, ponto_bloqueado: j.ponto_bloqueado });
   return j;
 }
 
@@ -53,12 +53,17 @@ export default function PortalCaixa() {
 
 function PortalLogado({ token, sessao, setSessao, onExpira, onSair, card, wrap }) {
   const [erro, setErro] = useState('');
-  const trata = e => { if (e.erro_acesso || e.status === 401) onExpira(); else setErro(e.message); };
+  const [bloqueio, setBloqueio] = useState(''); // trava de ponto (HTTP 423)
+  const [recarga, setRecarga] = useState(0);     // força as telas a recarregarem ao "Tentar de novo"
+  const [aba, setAba] = useState('operacao');    // operacao (padrão) | faturamento
+  // 423 = ponto fechado/indisponível → bloqueia o portal inteiro (não é expiração de sessão).
+  const trata = e => { if (e.ponto_bloqueado || e.status === 423) setBloqueio(e.message || 'Você precisa estar com o ponto aberto para acessar.'); else if (e.erro_acesso || e.status === 401) onExpira(); else setErro(e.message); };
   // se recarregou com token salvo mas sem sessao, puxa o resumo (traz nome/papel)
   const [resumo, setResumo] = useState(null);
-  const carregarCaixa = useCallback(() => { api('/meu-resumo', { token }).then(r => { setResumo(r); if (!sessao) setSessao({ papel: r.papel, nome: r.nome, loja_id: r.loja_id }); }).catch(trata); /* eslint-disable-next-line */ }, [token]);
+  const carregarCaixa = useCallback(() => { api('/meu-resumo', { token }).then(r => { setResumo(r); setBloqueio(''); if (!sessao) setSessao({ papel: r.papel, nome: r.nome, loja_id: r.loja_id }); }).catch(trata); /* eslint-disable-next-line */ }, [token, recarga]);
   const papel = sessao?.papel || resumo?.papel;
-  useEffect(() => { if (!sessao || sessao.papel === 'caixa') carregarCaixa(); /* eslint-disable-next-line */ }, [token]);
+  useEffect(() => { if (!sessao || sessao.papel === 'caixa') carregarCaixa(); /* eslint-disable-next-line */ }, [token, recarga]);
+  const tentarDeNovo = () => { setBloqueio(''); setErro(''); setRecarga(x => x + 1); };
 
   const Topo = ({ children }) => (<div style={{ ...card, marginBottom: 12 }}>
     <div style={{ background: `linear-gradient(100deg,${MARCA},#0b6e59)`, color: '#fff', padding: '16px 20px', display: 'flex', alignItems: 'center' }}>
@@ -68,14 +73,94 @@ function PortalLogado({ token, sessao, setSessao, onExpira, onSair, card, wrap }
     <div style={{ padding: 16 }}>{children}</div>
   </div>);
 
+  // Trava de ponto: enquanto não houver batida ABERTA, nada do portal abre (vale p/ caixa e gerente).
+  if (bloqueio) return (
+    <div style={wrap}>
+      <div style={{ ...card }}>
+        <div style={{ background: `linear-gradient(100deg,${MARCA},#0b6e59)`, color: '#fff', padding: '16px 20px', display: 'flex', alignItems: 'center' }}>
+          <div><div style={{ fontSize: 12, opacity: .9 }}>Portal do Colaborador</div><div style={{ fontSize: 18, fontWeight: 800 }}>{sessao?.nome || resumo?.nome || '—'}</div></div>
+          <button onClick={onSair} style={{ marginLeft: 'auto', background: 'rgba(255,255,255,.2)', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 11px', fontSize: 12.5, cursor: 'pointer' }}>sair</button>
+        </div>
+        <div style={{ padding: '26px 20px', textAlign: 'center' }}>
+          <div style={{ fontSize: 44, marginBottom: 6 }}>⏱️</div>
+          <div style={{ fontSize: 17, fontWeight: 800, marginBottom: 6 }}>Ponto fechado</div>
+          <div style={{ fontSize: 13.5, color: '#475569', maxWidth: 360, margin: '0 auto 16px', lineHeight: 1.45 }}>{bloqueio}</div>
+          <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 16 }}>Bata o ponto (entrada) no Tangerino e tente de novo. Se saiu para o almoço, só volta a abrir depois que registrar o retorno.</div>
+          <button onClick={tentarDeNovo} style={{ background: MARCA, color: '#fff', border: 'none', borderRadius: 12, padding: '12px 22px', fontSize: 15, fontWeight: 800, cursor: 'pointer' }}>Tentar de novo</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const AbaBar = () => (
+    <div style={{ ...card, marginBottom: 12, padding: 6, display: 'flex', gap: 6 }}>
+      {[['operacao', papel === 'gerente' ? '🧾 Operação da loja' : '💳 Meu caixa'], ['faturamento', '📈 Faturamento']].map(([k, rot]) => (
+        <button key={k} onClick={() => setAba(k)} style={{ flex: 1, border: 'none', borderRadius: 10, padding: '10px 8px', fontSize: 13.5, fontWeight: 700, cursor: 'pointer', background: aba === k ? '#e6f4ee' : 'transparent', color: aba === k ? MARCA : '#64748b', boxShadow: aba === k ? `inset 0 0 0 1px ${MARCA}33` : 'none' }}>{rot}</button>
+      ))}
+    </div>
+  );
+
   return (
     <div style={wrap}>
       {erro && <div style={{ ...card, padding: 12, color: '#c0392b' }}>⚠️ {erro}</div>}
-      {papel === 'gerente'
-        ? <GerenteView token={token} sessao={sessao} Topo={Topo} trata={trata} card={card} />
-        : <CaixaView resumo={resumo} token={token} Topo={Topo} />}
+      <AbaBar />
+      {aba === 'faturamento'
+        ? <FaturamentoView key={'fat' + recarga} token={token} papel={papel} Topo={Topo} trata={trata} card={card} />
+        : papel === 'gerente'
+          ? <GerenteView key={'ger' + recarga} token={token} sessao={sessao} Topo={Topo} trata={trata} card={card} />
+          : <CaixaView key={'cx' + recarga} resumo={resumo} token={token} Topo={Topo} />}
     </div>
   );
+}
+
+// Aba de FATURAMENTO (Joe 2026-12-05): gerente vê a(s) loja(s) dele; vendedor/caixa vê o individual.
+// Mesmo acesso por CPF do portal; a trava de ponto já vale (o /faturamento passa pelo exigePortal → 423).
+function FaturamentoView({ token, papel, Topo, trata, card }) {
+  const hoje = new Date();
+  const [mes, setMes] = useState(hoje.toISOString().slice(0, 7)); // YYYY-MM
+  const [r, setR] = useState(null); const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    setLoading(true); const [a, m] = mes.split('-');
+    api('/faturamento?mes=' + Number(m) + '&ano=' + Number(a), { token }).then(d => { setR(d); setLoading(false); }).catch(e => { setLoading(false); trata(e); });
+  }, [token, mes]); // eslint-disable-line
+  const lojas = r?.lojas || []; const grupos = r?.grupos || [];
+  return <>
+    <Topo>
+      <label style={{ fontSize: 12.5, fontWeight: 600 }}>Mês <input type="month" value={mes} max={hoje.toISOString().slice(0, 7)} onChange={e => setMes(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
+      <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>{papel === 'gerente' ? 'Faturamento das lojas pelas quais você responde — ao vivo do Alpha 7.' : 'Seu faturamento individual no mês — ao vivo do Alpha 7.'}</div>
+    </Topo>
+    {loading ? <div style={{ ...card, padding: 18, color: '#94a3b8', fontSize: 13 }}>carregando faturamento…</div>
+      : !r || r.ok === false ? <div style={{ ...card, padding: 16, color: '#b45309', background: '#fff7ed', fontSize: 13 }}>⚠️ {(r && r.erro) || 'Faturamento indisponível agora.'}</div>
+      : papel === 'gerente' ? <>
+        <div style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Total da rede ({lojas.length} loja{lojas.length !== 1 ? 's' : ''})</div>
+          <div style={{ fontSize: 26, fontWeight: 800, color: MARCA }}>{brl(r.total_rede)}</div>
+        </div>
+        <div style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🏬 Por loja</div>
+          {!lojas.length ? <div style={{ fontSize: 12.5, color: '#94a3b8' }}>Sem lojas vinculadas ao seu acesso.</div>
+            : <div style={{ display: 'grid', gap: 6 }}>{lojas.map(l => (
+              <div key={l.loja_id} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '10px 12px' }}>
+                <div style={{ flex: 1, fontSize: 13.5, fontWeight: 600 }}>{l.loja}</div>
+                <div style={{ fontSize: 15, fontWeight: 800 }}>{brl(l.total)}</div>
+              </div>))}</div>}
+        </div>
+      </> : <>
+        <div style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Seu faturamento no mês</div>
+          <div style={{ fontSize: 26, fontWeight: 800, color: MARCA }}>{brl(r.total)}</div>
+          {!r.total && <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4 }}>Sem vendas no período, ou seu cadastro ainda não está vinculado ao vendedor do Alpha 7.</div>}
+        </div>
+        {grupos.length > 0 && <div style={{ ...card, padding: 16 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🧴 Por grupo</div>
+          <div style={{ display: 'grid', gap: 6 }}>{grupos.map(g => (
+            <div key={g.grupo} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '9px 12px' }}>
+              <div style={{ flex: 1, fontSize: 13, textTransform: 'capitalize' }}>{g.grupo}</div>
+              <div style={{ fontSize: 14, fontWeight: 800 }}>{brl(g.valor)}</div>
+            </div>))}</div>
+        </div>}
+      </>}
+  </>;
 }
 
 function CaixaView({ resumo: resumo0, token, Topo }) {

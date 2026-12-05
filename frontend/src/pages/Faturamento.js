@@ -19,7 +19,7 @@ const c = {
   tab: { padding: '8px 14px', borderRadius: 9, border: '1px solid #e3e8ea', background: '#f3f7f6', color: '#334', fontSize: 13, fontWeight: 700, cursor: 'pointer' },
   tabOn: { background: 'linear-gradient(95deg,#0E7C5A,#0b6e59)', color: '#fff', borderColor: 'transparent' },
 };
-const ABAS = [['geral', '📊 Visão geral'], ['horario', '⏰ Por horário'], ['vendedores', '🧑‍💼 Vendedores'], ['comparativo', '📈 Comparativo'], ['metas', '🎯 Metas']];
+const ABAS = [['geral', '📊 Visão geral'], ['horario', '⏰ Por horário'], ['vendedores', '🧑‍💼 Vendedores'], ['comparativo', '📈 Comparativo']];
 
 function Stat({ label, valor, sub, cor }) {
   return <div style={{ background: '#f8fafc', border: '1px solid #eef2f0', borderRadius: 10, padding: '8px 12px', minWidth: 120 }}>
@@ -65,6 +65,7 @@ export default function Faturamento({ canal = 'todos' } = {}) {
   const { API, usuario } = useAuth();
   const online = canal === 'entrega';
   const gestao = GESTAO.includes(usuario?.funcao);
+  const gerencia = ['Gerente', 'Subgerente'].includes(usuario?.funcao) || !!usuario?.lideranca;
   const [lojas, setLojas] = useState([]);
   const [loja, setLoja] = useState('');
   const [periodo, setPeriodo] = useState('30'); // 'hoje' | 7|15|30|60|90 | 'custom'
@@ -120,21 +121,25 @@ export default function Faturamento({ canal = 'todos' } = {}) {
       </div>
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
-        {(online ? [...ABAS, ['meu-setor', '🎯 Meu Setor']] : ABAS).map(([k, l]) => <button key={k} onClick={() => setAba(k)} style={{ ...c.tab, ...(aba === k ? c.tabOn : {}) }}>{l}</button>)}
+        {[...ABAS,
+          ...(gestao ? [['equipe', '🎯 Acompanhamento'], ['campanhas', '🏆 Campanhas']] : gerencia ? [['equipe', '🎯 Acompanhamento']] : []),
+          ...(online ? [['meu-setor', '🎯 Meu Setor']] : []),
+        ].map(([k, l]) => <button key={k} onClick={() => setAba(k)} style={{ ...c.tab, ...(aba === k ? c.tabOn : {}) }}>{l}</button>)}
       </div>
 
       {aba === 'meu-setor' && <MeuSetorArea area="online" embutido />}
+      {aba === 'equipe' && <AcompanhaEquipe API={API} usuario={usuario} loja={loja} canal={canal} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} escopo={escopo} gestao={gestao} />}
+      {aba === 'campanhas' && <CampanhasSupervisor API={API} loja={loja} />}
 
-      {carreg && !d && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
-      {d && d.erp === false && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
-      {d && d.erro && <div style={c.card}>⚠️ {d.erro}</div>}
+      {carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
+      {d && d.erp === false && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
+      {d && d.erro && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ {d.erro}</div>}
 
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}
         {aba === 'horario' && <PorHorario API={API} loja={loja} online={online} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} />}
-        {aba === 'vendedores' && <Vendedores API={API} d={d} loja={loja} dias={diasEff} canal={canal} gestao={gestao} />}
+        {aba === 'vendedores' && <><Vendedores API={API} d={d} loja={loja} dias={diasEff} canal={canal} gestao={gestao} /><PbmFora API={API} loja={loja} /></>}
         {aba === 'comparativo' && <Comparativo API={API} loja={loja} canal={canal} />}
-        {aba === 'metas' && <Metas API={API} gestao={gestao} lojas={lojas} d={d} canal={canal} />}
       </>}
       {online && <MinhaAreaLateral area="online" titulo="Minha área" />}
     </div>
@@ -252,10 +257,19 @@ function VisaoGeral({ d, online, API, loja, dias, ini, fim, canal }) {
   const [expInd, setExpInd] = useState(null); // indicador do hero p/ modal de explicação
   const [cestasView, setCestasView] = useState('motivo');
   const [atend, setAtend] = useState(null); const [metaT, setMetaT] = useState({}); const [vendas, setVendas] = useState(null);
+  const [filipeta, setFilipeta] = useState(null); // conversão da filipeta (Trivio), por loja/rede — Joe 2026-12-05
+  useEffect(() => {
+    if (!API) return;
+    API.get('/faturamento/filipeta', { params: { loja: loja || undefined, fim: fim || undefined } })
+      .then(r => setFilipeta(r.data && r.data.erp !== false ? r.data : null)).catch(() => setFilipeta(null));
+  }, [API, loja, fim]);
   // Metas (venda/ticket/cmv/unidades/identificação + tempos) — valem pro Faturamento e pro Online.
   useEffect(() => {
     if (!API) return;
-    API.get('/faturamento/metas', { params: { canal, escopo: loja ? 'loja' : 'rede', alvo: loja || '' } }).then(r => { const its = r.data.itens || []; const comp = new Date().toISOString().slice(0, 7); const f = ind => { const e = its.find(x => x.competencia === comp && x.indicador === ind) || its.find(x => x.competencia === '' && x.indicador === ind); return e ? Number(e.meta) : null; }; setMetaT({ resp: f('tempo_resposta'), at: f('tempo_atendimento'), venda: f('venda'), ticket: f('ticket'), cmv: f('cmv'), unidades: f('unidades'), clientes: f('clientes_identif') }); }).catch(() => {});
+    // No topo só VENDA + SUPER têm meta (faturamento_meta). CMV/ticket/unidades/identificação NÃO são
+    // metas de faturamento — viraram INDICADORES (cadastro em Premiações › Indicadores), por isso aqui
+    // mostram só o valor, sem linha de meta (Joe 2026-12-05). Tempos são do Online.
+    API.get('/faturamento/metas', { params: { canal, escopo: loja ? 'loja' : 'rede', alvo: loja || '' } }).then(r => { const its = r.data.itens || []; const comp = new Date().toISOString().slice(0, 7); const f = ind => { const e = its.find(x => x.competencia === comp && x.indicador === ind) || its.find(x => x.competencia === '' && x.indicador === ind); return e ? Number(e.meta) : null; }; setMetaT({ resp: f('tempo_resposta'), at: f('tempo_atendimento'), venda: f('venda'), venda_super: f('venda_super') }); }).catch(() => {});
   }, [API, loja, canal]);
   useEffect(() => {
     if (!online || !API) return;
@@ -290,18 +304,70 @@ function VisaoGeral({ d, online, API, loja, dias, ini, fim, canal }) {
         </div>
         <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginTop: 12, fontSize: 13 }}>
           {(() => { const clk = ek => ({ onClick: () => setExpInd(ek), style: { cursor: 'pointer' }, title: 'Ver explicação' }); const i = <span style={{ opacity: .6, fontSize: 9, marginLeft: 3 }}>ⓘ</span>; return <>
-          <div {...clk('cmv')}><b style={{ fontSize: 18 }}>{t.cmv != null ? t.cmv + '%' : '—'}</b><div style={{ opacity: .8, fontSize: 11 }}>CMV{i}</div>{mLine(metaT.cmv, t.cmv, v => v + '%', false)}</div>
+          <div {...clk('cmv')}><b style={{ fontSize: 18 }}>{t.cmv != null ? t.cmv + '%' : '—'}</b><div style={{ opacity: .8, fontSize: 11 }}>CMV{i}</div></div>
           <div {...clk('margem')}><b style={{ fontSize: 18 }}>{t.cmv != null ? (Math.round((100 - t.cmv) * 10) / 10) + '%' : '—'}</b><div style={{ opacity: .8, fontSize: 11 }}>margem{i} · {brl0(t.venda - t.custo)}</div></div>
-          <div {...clk('ticket')}><b style={{ fontSize: 18 }}>{brl(t.ticket)}</b><div style={{ opacity: .8, fontSize: 11 }}>ticket médio{i}</div>{mLine(metaT.ticket, t.ticket, brl, true)}</div>
-          <div {...clk('unidades')}><b style={{ fontSize: 18 }}>{num(t.unidades)}</b><div style={{ opacity: .8, fontSize: 11 }}>unidades{i}</div>{mLine(metaT.unidades, t.unidades, num, true)}</div>
+          <div {...clk('ticket')}><b style={{ fontSize: 18 }}>{brl(t.ticket)}</b><div style={{ opacity: .8, fontSize: 11 }}>ticket médio{i}</div></div>
+          <div {...clk('unidades')}><b style={{ fontSize: 18 }}>{num(t.unidades)}</b><div style={{ opacity: .8, fontSize: 11 }}>unidades{i}</div></div>
           <div {...clk('cupons')}><b style={{ fontSize: 18 }}>{num(t.cupons)}</b><div style={{ opacity: .8, fontSize: 11 }}>cupons{i}</div></div>
           <div {...clk('clientes')}><b style={{ fontSize: 18 }}>{num(t.clientes)}</b><div style={{ opacity: .8, fontSize: 11 }}>clientes{i}</div></div>
-          <div {...clk('identificacao')}><b style={{ fontSize: 18 }}>{t.identificacao != null ? t.identificacao + '%' : '—'}</b><div style={{ opacity: .8, fontSize: 11 }}>identificação{i}</div>{mLine(metaT.clientes, t.identificacao, v => v + '%', true)}</div>
+          <div {...clk('identificacao')}><b style={{ fontSize: 18 }}>{t.identificacao != null ? t.identificacao + '%' : '—'}</b><div style={{ opacity: .8, fontSize: 11 }}>identificação{i}</div></div>
           <div {...clk('entrega')}><b style={{ fontSize: 18 }}>{brl0(t.vendaEntrega)}</b><div style={{ opacity: .8, fontSize: 11 }}>🛵 entrega{i} · {num(t.cuponsEntrega)} cupons</div></div>
           </>; })()}
         </div>
       </div>
       {expInd && <ExplicaModal ek={expInd} onClose={() => setExpInd(null)} />}
+
+      {/* 🧾 Filipeta (Trivio) — conversão do encarte por loja/rede; separada do PDV+ (Joe 2026-12-05) */}
+      {filipeta && filipeta.filipeta && (() => {
+        const f = filipeta.filipeta; const mm = String(filipeta.mes).padStart(2, '0');
+        return <div style={c.card}>
+          <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 8 }}>🧾 Filipeta {filipeta.loja ? '' : '(rede)'} <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— conversão do encarte no Trivio · {mm}/{filipeta.ano}</span></div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <Stat label="Taxa de conversão" valor={(f.conversao != null ? f.conversao : 0) + '%'} sub="convertidas ÷ impressas" cor="#0d6b5e" />
+            <Stat label="Impressas" valor={num(f.impressas || 0)} />
+            <Stat label="Convertidas" valor={num(f.convertidas || 0)} cor="#15803d" />
+            <Stat label="Itens vendidos" valor={num(f.itens || 0)} />
+            <Stat label="Total vendido" valor={brl0(f.totalVendido || 0)} cor="#0d6b5e" />
+          </div>
+          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>💡 A filipeta (encarte) é medida por LOJA no Trivio — por isso fica aqui no painel, não no indicador PDV+ do vendedor (que é só a sugestão do visor).</div>
+        </div>;
+      })()}
+
+      {/* 🎯 Meta do mês: quanto falta, quanto vender/dia pra meta e super, + barra visual (Joe 2026-12-05) */}
+      {metaT.venda != null && p && (() => {
+        const metaV = metaT.venda, superV = metaT.venda_super;
+        const vendaMes = p.vendaMes || 0, diasRest = Math.max(1, (p.diasMes || 0) - (p.dia || 0) + 1);
+        const faltaMeta = Math.max(0, metaV - vendaMes);
+        const faltaSuper = superV != null ? Math.max(0, superV - vendaMes) : null;
+        const porDiaMeta = Math.round(faltaMeta / diasRest);
+        const porDiaSuper = faltaSuper != null ? Math.round(faltaSuper / diasRest) : null;
+        const pctMeta = metaV ? Math.round(vendaMes / metaV * 100) : null;
+        const topo = Math.max(superV != null ? superV : metaV, vendaMes, 1);
+        const wVenda = Math.min(100, vendaMes / topo * 100), wMeta = Math.min(100, metaV / topo * 100);
+        const wSuper = superV != null ? Math.min(100, superV / topo * 100) : null;
+        const bateuMeta = vendaMes >= metaV, bateuSuper = superV != null && vendaMes >= superV;
+        return <div style={c.card}>
+          <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>🎯 Meta do mês {loja ? '' : '(rede)'} <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— {p.dia}/{p.diasMes} dias · faltam {diasRest} dia(s) · o quanto ainda precisa vender</span></div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+            <Stat label="Vendido no mês" valor={brl0(vendaMes)} sub={pctMeta != null ? pctMeta + '% da meta' : ''} cor="#0d6b5e" />
+            <Stat label="Meta" valor={brl0(metaV)} cor={bateuMeta ? '#15803d' : '#1f2937'} />
+            {superV != null && <Stat label="Super meta" valor={brl0(superV)} cor={bateuSuper ? '#7c3aed' : '#1f2937'} />}
+            <Stat label="Vender/dia p/ meta" valor={bateuMeta ? '✓ batida' : brl0(porDiaMeta)} sub={bateuMeta ? '' : `nos ${diasRest} dia(s)`} cor={bateuMeta ? '#15803d' : '#B7791F'} />
+            {superV != null && <Stat label="Vender/dia p/ super" valor={bateuSuper ? '✓ batida' : brl0(porDiaSuper)} sub={bateuSuper ? '' : `nos ${diasRest} dia(s)`} cor={bateuSuper ? '#7c3aed' : '#64748b'} />}
+          </div>
+          <div style={{ position: 'relative', background: '#eef2f0', borderRadius: 8, height: 26, marginTop: 6 }}>
+            <div style={{ width: wVenda + '%', height: '100%', background: bateuSuper ? '#7c3aed' : bateuMeta ? '#15803d' : '#0E7C5A', borderRadius: 8 }} />
+            <div style={{ position: 'absolute', left: `calc(${wMeta}% - 1px)`, top: -3, bottom: -3, width: 2, background: '#15803d' }} title="Meta" />
+            {wSuper != null && <div style={{ position: 'absolute', left: `calc(${wSuper}% - 1px)`, top: -3, bottom: -3, width: 2, background: '#7c3aed' }} title="Super meta" />}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: '#94a3b8', marginTop: 5 }}>
+            <span>vendido <b style={{ color: '#0d6b5e' }}>{brl0(vendaMes)}</b></span>
+            <span>projeção {brl0(p.projecaoMes)}</span>
+            <span style={{ color: '#15803d' }}>meta {brl0(metaV)}</span>
+            {superV != null && <span style={{ color: '#7c3aed' }}>super {brl0(superV)}</span>}
+          </div>
+        </div>;
+      })()}
 
       {p.tendencia && <div style={c.card}>
         <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 8 }}>🔮 Tendência do mês <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— no ritmo atual ({p.dia}/{p.diasMes} dias), o mês fecha assim</span></div>
@@ -456,6 +522,48 @@ function VisaoGeral({ d, online, API, loja, dias, ini, fim, canal }) {
   );
 }
 
+// Colaboradores passando itens FORA do PBM (eleg − via) no mês — visão do gerente/supervisão.
+function PbmFora({ API, loja }) {
+  const hoje = new Date();
+  const [d, setD] = useState(null);
+  const [aberto, setAberto] = useState(false);
+  useEffect(() => {
+    API.get('/vendas/pbm-fora-equipe', { params: { loja_id: loja, mes: hoje.getMonth() + 1, ano: hoje.getFullYear() } })
+      .then(r => setD(r.data)).catch(() => setD({ linhas: [] }));
+  }, [API, loja]);
+  if (!d) return null;
+  const linhas = d.linhas || [];
+  const totalDeixou = linhas.reduce((a, l) => a + l.deixou, 0);
+  return (
+    <div style={{ ...c.card, marginTop: 10, borderLeft: '4px solid #B7791F' }}>
+      <div onClick={() => setAberto(a => !a)} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+        <div style={{ fontWeight: 800, fontSize: 14 }}>💊 PBM que deixaram de passar <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— itens elegíveis não passados pelo PBM no mês ({totalDeixou} no total)</span></div>
+        <span style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b' }}>{aberto ? '▾ ocultar' : '▸ ver'}</span>
+      </div>
+      {aberto && (linhas.length === 0
+        ? <div style={{ fontSize: 12.5, color: '#64748b', marginTop: 8 }}>Sem dados de PBM no período (ou ninguém com itens elegíveis).</div>
+        : <div style={{ overflowX: 'auto', marginTop: 10 }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
+            {['Vendedor', 'Loja', 'Deixou de passar', 'Passou/Elegíveis', 'Aderência', 'Justificados'].map((h, i) =>
+              <th key={h} style={{ ...c.th, textAlign: i === 0 || i === 1 ? 'left' : 'right' }}>{h}</th>)}
+          </tr></thead>
+          <tbody>{linhas.map(l => (
+            <tr key={l.colaborador_id} style={{ borderTop: '1px solid #f1f3f5' }}>
+              <td style={{ ...c.td, fontWeight: 600 }}>{l.nome}</td>
+              <td style={{ ...c.td, color: '#64748b' }}>{l.loja}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: l.deixou > 0 ? '#B7791F' : '#64748b' }}>{num(l.deixou)}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{num(l.via)} / {num(l.eleg)}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: l.aderencia >= 80 ? '#15803d' : l.aderencia >= 50 ? '#B7791F' : '#b91c1c' }}>{l.aderencia != null ? l.aderencia + '%' : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{l.justificados > 0 ? `${l.justificados} ✓` : '—'}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>💡 "Deixou de passar" = itens elegíveis a algum PBM (exceto PEC) que saíram sem PBM. O próprio vendedor justifica em Minhas Metas; os justificados aparecem aqui.</div>
+        </div>)}
+    </div>
+  );
+}
+
 function Vendedores({ API, d, loja, dias, canal, gestao }) {
   const [ord, setOrd] = useState('venda');
   const [exp, setExp] = useState(null);
@@ -479,12 +587,7 @@ function Vendedores({ API, d, loja, dias, canal, gestao }) {
     <div style={c.card}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
         <div style={{ fontWeight: 800, fontSize: 14 }}>🧑‍💼 Por vendedor <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>({d.porVendedor.length}) — clique na linha pra ver a premiação e as vendas por grupo</span></div>
-        {gestao && <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center', fontSize: 12, color: '#64748b', background: '#f8fafc', border: '1px solid #e8edf0', borderRadius: 10, padding: '5px 10px' }}>
-          🏆 Faixas (% da venda):
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>abaixo<input type="number" step="0.5" defaultValue={premCfg.base} onBlur={e => { const v = e.target.value; setPremCfg(p => ({ ...p, base: Number(v) })); API.put('/faturamento/premiacao-config', { base: v }).catch(() => {}); }} style={{ width: 48, padding: '3px 5px', border: '1px solid #d9e2e0', borderRadius: 6, textAlign: 'right' }} />%</label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>meta<input type="number" step="0.5" defaultValue={premCfg.meta} onBlur={e => { const v = e.target.value; setPremCfg(p => ({ ...p, meta: Number(v) })); API.put('/faturamento/premiacao-config', { meta: v }).catch(() => {}); }} style={{ width: 48, padding: '3px 5px', border: '1px solid #d9e2e0', borderRadius: 6, textAlign: 'right' }} />%</label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>super<input type="number" step="0.5" defaultValue={premCfg.superMeta} onBlur={e => { const v = e.target.value; setPremCfg(p => ({ ...p, superMeta: Number(v) })); API.put('/faturamento/premiacao-config', { superMeta: v }).catch(() => {}); }} style={{ width: 48, padding: '3px 5px', border: '1px solid #d9e2e0', borderRadius: 6, textAlign: 'right' }} />%</label>
-        </span>}
+        {/* As faixas de % (abaixo/meta/super) são cadastradas em Cadastros › Premiação sobre vendas — fonte única. */}
       </div>
       <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
@@ -689,293 +792,173 @@ function Comparativo({ API, loja, canal }) {
   );
 }
 
-const MES_LBL = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
-const ymLabel = ym => { const [a, m] = ym.split('-'); return MES_LBL[Number(m) - 1] + '/' + a.slice(2); };
-function mesesFrente(n) { const out = []; const d = new Date(); d.setDate(1); for (let i = 0; i < n; i++) { out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); d.setMonth(d.getMonth() + 1); } return out; }
-
-// Visão quando o escopo é Por loja / Por vendedor e ainda não escolheu um alvo.
-//  • Por LOJA: tabela informativa (venda/CMV/…) — clicar na linha abre o cadastro daquela loja.
-//  • Por VENDEDOR: GRADE EDITÁVEL — cada vendedor já vem com a meta (+super) SUGERIDA pela média
-//    mensal dele; edite só quem quiser e "Salvar metas de todos" grava pra todos de uma vez (N meses).
-function OverviewMetas(props) {
-  if (props.escopo === 'vendedor') return <GradeVendedores {...props} />;
-  const { d, lojas, onPick } = props;
-  const base = d.porLoja || [];
-  const total = base.reduce((a, r) => a + (r.venda || 0), 0);
-  return (
-    <div style={c.card}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-        <div style={{ fontWeight: 700, fontSize: 13.5 }}>🏪 Visão por loja <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>— clique numa linha para cadastrar a meta</span></div>
-        <div style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b' }}>no período selecionado</div>
-      </div>
-      {base.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13 }}>Sem movimento no período. Troque a loja/período acima.</div> :
-        <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-          <thead><tr style={{ textAlign: 'left', color: '#64748b', background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
-            {['Loja', 'Venda', 'CMV', 'Unid.', 'Clientes', 'Ticket', ''].map((h, i) => <th key={i} style={{ padding: '8px 10px', textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}
-          </tr></thead>
-          <tbody>{base.map((r, i) => {
-            const id = lojas.find(l => Number(l.erp_unidadenegocio_id) === Number(r.uni))?.id || '';
-            return <tr key={i} onClick={() => id && onPick(id)} style={{ borderTop: '1px solid #f1f3f5', cursor: id ? 'pointer' : 'default' }}
-              onMouseEnter={e => { e.currentTarget.style.background = '#f0f7f4'; }} onMouseLeave={e => { e.currentTarget.style.background = ''; }}>
-              <td style={{ padding: '8px 10px', fontWeight: 600 }}>{r.loja}</td>
-              <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{brl0(r.venda)}</td>
-              <td style={{ padding: '8px 10px', textAlign: 'right', color: r.cmv > 65 ? '#C0392B' : '#15803d' }}>{r.cmv != null ? r.cmv + '%' : '—'}</td>
-              <td style={{ padding: '8px 10px', textAlign: 'right' }}>{num(r.unidades)}</td>
-              <td style={{ padding: '8px 10px', textAlign: 'right' }}>{num(r.clientes)}</td>
-              <td style={{ padding: '8px 10px', textAlign: 'right' }}>{brl(r.ticket)}</td>
-              <td style={{ padding: '8px 10px', textAlign: 'right', color: '#0d6b5e', fontWeight: 700 }}>{id ? 'definir →' : ''}</td>
-            </tr>;
-          })}</tbody>
-          <tfoot><tr style={{ borderTop: '2px solid #eef1f4', fontWeight: 700 }}>
-            <td style={{ padding: '8px 10px' }}>Total ({base.length})</td>
-            <td style={{ padding: '8px 10px', textAlign: 'right' }}>{brl0(total)}</td><td colSpan={4}></td><td></td>
-          </tr></tfoot>
-        </table></div>}
-    </div>
-  );
-}
-
-// Grade editável de metas por vendedor. Dois jeitos de preencher:
-//  (A) SUGESTÃO individual: cada vendedor já vem pela média mensal dele × ajuste.
-//  (B) RATEIO da meta da loja: informe a meta da loja, marque quem compõe a loja e distribua entre os
-//      selecionados pela REPRESENTATIVIDADE de venda de cada um (soma = meta da loja).
-// Edite as células que quiser e "Salvar" grava TODOS os selecionados de uma vez, pros próximos N meses.
-function GradeVendedores({ d, onPick, API, canal, gestao, histN, futMeses, futN, ajusteMeta, setAjusteMeta, ajusteSuper, setAjusteSuper, onFlash, onSaved }) {
-  const vends = (d.porVendedor || []).filter(v => v.usuarioId);
-  const [medias, setMedias] = useState({}); // uid -> {media, ultimo}
-  const [edit, setEdit] = useState({});     // uid -> {meta?, super?} (só o que o usuário alterou)
-  const [sel, setSel] = useState(null);     // Set de uid selecionados; null = todos
-  const [metaLoja, setMetaLoja] = useState(''); const [superLoja, setSuperLoja] = useState('');
-  const [salvando, setSalvando] = useState(false);
-  useEffect(() => {
-    setEdit({}); setSel(null); setMetaLoja(''); setSuperLoja('');
-    API.get('/faturamento/metas-sugestao-vendedores', { params: { loja: d.lojaId || '', meses: histN, canal } })
-      .then(r => setMedias(r.data.base || {})).catch(() => setMedias({}));
-  }, [API, d.lojaId, histN, canal]);
-  const isSel = uid => sel === null ? true : sel.has(uid);
-  const toggle = uid => setSel(s => { const b = s === null ? new Set(vends.map(x => String(x.usuarioId))) : new Set(s); b.has(uid) ? b.delete(uid) : b.add(uid); return b; });
-  const todosSel = sel === null || sel.size === vends.length;
-  const toggleTodos = () => setSel(todosSel ? new Set() : null);
-  const aj = (v, pct) => v == null ? null : Math.round(v * (1 + (Number(pct) || 0) / 100));
-  const valMeta = uid => edit[uid]?.meta != null ? edit[uid].meta : (aj(medias[uid]?.media, ajusteMeta) ?? '');
-  const valSuper = uid => edit[uid]?.super != null ? edit[uid].super : (aj(medias[uid]?.media, ajusteSuper) ?? '');
-  const setCell = (uid, campo, v) => setEdit(e => ({ ...e, [uid]: { ...e[uid], [campo]: v === '' ? null : Number(v) } }));
-  const selVends = vends.filter(v => isSel(String(v.usuarioId)));
-  // (B) rateio da meta da loja entre os selecionados pela representatividade (média mensal; senão venda do período)
-  const ratear = () => {
-    const ml = Number(metaLoja) || 0, sl = Number(superLoja) || 0;
-    if (!ml && !sl) return onFlash('Informe a meta da loja a distribuir.');
-    if (!selVends.length) return onFlash('Marque ao menos um vendedor para compor a loja.');
-    const basis = v => { const uid = String(v.usuarioId); return medias[uid]?.media != null ? medias[uid].media : (v.venda || 0); };
-    const soma = selVends.reduce((a, v) => a + basis(v), 0);
-    if (!soma) return onFlash('Sem base de venda para ratear (histórico/venda zerados).');
-    const ne = { ...edit };
-    selVends.forEach(v => { const uid = String(v.usuarioId); const sh = basis(v) / soma; ne[uid] = { meta: ml ? Math.round(ml * sh) : null, super: sl ? Math.round(sl * sh) : null }; });
-    setEdit(ne);
-    onFlash(`✅ Meta da loja distribuída entre ${selVends.length} vendedores por representatividade. Revise e salve.`, 5000);
-  };
-  const salvarTodos = () => {
-    const vendedores = selVends.map(v => { const uid = String(v.usuarioId); return { uid, meta: valMeta(uid), super: valSuper(uid) }; })
-      .filter(x => (x.meta !== '' && x.meta != null) || (x.super !== '' && x.super != null));
-    if (!vendedores.length) return onFlash('Sem metas para salvar — verifique a sugestão/seleção.');
-    if (!window.confirm(`Salvar as metas de ${vendedores.length} vendedores para os próximos ${futN} meses?\n\nVenda e Super vêm da grade (editáveis). Ticket, CMV, Unidades, Clientes%, Vitaminas e Entrega vêm da MÉDIA de cada vendedor; os Tempos, da média do atendimento online. (sobrescreve as metas deles)`)) return;
-    setSalvando(true); onFlash('⏳ gerando e salvando a grade completa…', 15000);
-    API.put('/faturamento/metas-gerar-completo-vendedores', { futMeses, vendedores, loja: d.lojaId || '', meses: histN, canal })
-      .then(r => { setSalvando(false); onFlash(`✅ ${r.data.metas} metas salvas para ${r.data.vendedores} vendedores (${futN} meses) — venda, ticket, CMV, unidades, clientes, vitaminas, entrega e tempos. Clique em "detalhes" para conferir.`, 7000); onSaved && onSaved(); })
-      .catch(() => { setSalvando(false); onFlash('⚠️ erro ao salvar.'); });
-  };
-  const inp = { width: 104, textAlign: 'right', padding: '5px 7px', border: '1px solid #d9e2e0', borderRadius: 7, fontSize: 12.5 };
-  const somaMeta = selVends.reduce((a, v) => a + (Number(valMeta(String(v.usuarioId))) || 0), 0);
-  return (
-    <div style={c.card}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-        <div style={{ fontWeight: 700, fontSize: 13.5 }}>🧑‍💼 Metas por vendedor <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>— já sugeridas; edite quem quiser e salve todos</span></div>
-        {gestao && <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#64748b' }}>meta
-            <input type="number" step="1" value={ajusteMeta} onChange={e => setAjusteMeta(e.target.value)} style={{ ...inp, width: 52 }} />%</span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#64748b' }}>super
-            <input type="number" step="1" value={ajusteSuper} onChange={e => setAjusteSuper(e.target.value)} style={{ ...inp, width: 52 }} />%</span>
-          <button onClick={salvarTodos} disabled={salvando} style={{ ...c.inp, cursor: 'pointer', background: '#0d6b5e', color: '#fff', border: 'none', fontWeight: 700 }}>💾 Salvar ({selVends.length}) · {futN}m</button>
-        </span>}
-      </div>
-      {gestao && <div style={{ background: '#f0f7f4', border: '1px solid #cdeadd', borderRadius: 10, padding: '9px 12px', marginBottom: 8, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
-        <b>Distribuir a meta da loja</b> entre os <b>{selVends.length}</b> marcados:
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>meta R$<input type="number" value={metaLoja} onChange={e => setMetaLoja(e.target.value)} placeholder="0" style={{ ...inp, width: 110 }} /></span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>super R$<input type="number" value={superLoja} onChange={e => setSuperLoja(e.target.value)} placeholder="0" style={{ ...inp, width: 110 }} /></span>
-        <button onClick={ratear} style={{ ...c.inp, cursor: 'pointer', color: '#0d6b5e', borderColor: '#0d6b5e', fontWeight: 700 }}>📊 Ratear por representatividade</button>
-        <span style={{ color: '#64748b', fontSize: 11.5 }}>divide pela participação de venda de cada um (soma das metas atuais: <b>{brl0(somaMeta)}</b>)</span>
-      </div>}
-      <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 8 }}>A meta já vem pela <b>média mensal</b> de cada vendedor (últimos {histN} meses) × ajuste — ou use o <b>rateio da meta da loja</b> acima. Marque quem compõe a loja, edite as células que quiser e salve. Grava os próximos {futN} meses.</div>
-      {vends.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13 }}>Sem movimento no período. Troque a loja/período acima.</div> :
-        <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-          <thead><tr style={{ textAlign: 'left', color: '#64748b', background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
-            <th style={{ padding: '8px 10px' }}><input type="checkbox" checked={todosSel} onChange={toggleTodos} title="marcar todos" /></th>
-            {['Vendedor', 'Venda (per.)', 'Média/mês', 'Meta/mês', 'Super/mês', ''].map((h, i) => <th key={i} style={{ padding: '8px 10px', textAlign: i === 0 ? 'left' : 'right' }}>{h}</th>)}
-          </tr></thead>
-          <tbody>{vends.map(v => {
-            const uid = String(v.usuarioId);
-            const semBase = medias[uid]?.media == null;
-            const on = isSel(uid);
-            return <tr key={uid} style={{ borderTop: '1px solid #f1f3f5', opacity: on ? 1 : 0.45 }}>
-              <td style={{ padding: '7px 10px' }}><input type="checkbox" checked={on} onChange={() => toggle(uid)} /></td>
-              <td style={{ padding: '7px 10px', fontWeight: 600 }}>{v.nome}</td>
-              <td style={{ padding: '7px 10px', textAlign: 'right', color: '#64748b' }}>{brl0(v.venda)}</td>
-              <td style={{ padding: '7px 10px', textAlign: 'right', color: semBase ? '#cbd5e1' : '#64748b' }}>{semBase ? '—' : brl0(medias[uid].media)}</td>
-              <td style={{ padding: '7px 10px', textAlign: 'right' }}><input type="number" value={valMeta(uid)} onChange={e => setCell(uid, 'meta', e.target.value)} style={inp} /></td>
-              <td style={{ padding: '7px 10px', textAlign: 'right' }}><input type="number" value={valSuper(uid)} onChange={e => setCell(uid, 'super', e.target.value)} style={inp} /></td>
-              <td style={{ padding: '7px 10px', textAlign: 'right' }}><button onClick={() => onPick(uid)} style={{ background: 'none', border: 'none', color: '#0d6b5e', fontWeight: 700, cursor: 'pointer', fontSize: 12 }}>detalhes →</button></td>
-            </tr>;
-          })}</tbody>
-          <tfoot><tr style={{ borderTop: '2px solid #eef1f4', fontWeight: 700 }}>
-            <td></td><td style={{ padding: '8px 10px' }}>Selecionados ({selVends.length})</td><td colSpan={2}></td>
-            <td style={{ padding: '8px 10px', textAlign: 'right' }}>{brl0(somaMeta)}</td><td colSpan={2}></td>
-          </tr></tfoot>
-        </table></div>}
-    </div>
-  );
-}
-function Metas({ API, gestao, lojas, d, canal = 'todos' }) {
-  const [escopo, setEscopo] = useState('rede');
-  const [alvo, setAlvo] = useState('');
-  const [futN, setFutN] = useState(6);
-  const [histN, setHistN] = useState(6);
-  const [ajusteMeta, setAjusteMeta] = useState(0);
-  const [ajusteSuper, setAjusteSuper] = useState(10);
-  const [cat, setCat] = useState([]); const [itens, setItens] = useState([]); const [hist, setHist] = useState([]);
-  const [msg, setMsg] = useState('');
-  const vendedores = (d.porVendedor || []).filter(v => v.usuarioId);
-  const futMeses = mesesFrente(futN);
-  const flash = (t, ms = 3500) => { setMsg(t); setTimeout(() => setMsg(''), ms); };
+// ── 🎯 Acompanhamento da equipe (supervisor E gerente) — cada colaborador × meta/super + indicadores ──
+// Leitura (NÃO é o cadastro de metas, que fica em Premiações › Metas da equipe). Gestão escolhe
+// rede/loja; gerente/subgerente fica travado na própria loja (o backend força a loja).
+function AcompanhaEquipe({ API, usuario, loja, canal, ini, fim, escopo, gestao }) {
+  const lojaEff = gestao ? loja : (usuario?.loja_id || loja);
+  const [d, setD] = useState(null);
+  const [ind, setInd] = useState(null); // indicadores reais da premiação (/vendas/indicador-realizado)
+  const [carreg, setCarreg] = useState(false);
+  // mês/ano da competência do período (indicador-realizado é mensal)
+  const compMA = (() => { const s = (fim && /^\d{4}-\d{2}/.test(fim)) ? fim : new Date().toISOString(); return { mes: Number(s.slice(5, 7)), ano: Number(s.slice(0, 4)) }; })();
   const carregar = useCallback(() => {
-    const esc = { ...(escopo === 'loja' ? { loja: alvo } : escopo === 'vendedor' ? { vendedor: alvo } : {}) };
-    API.get('/faturamento/metas', { params: { canal, escopo, alvo } }).then(r => { setCat(r.data.catalogo || []); setItens(r.data.itens || []); }).catch(() => {});
-    API.get('/faturamento/historico', { params: { meses: histN, canal, ...esc } }).then(r => setHist(r.data.meses || [])).catch(() => setHist([]));
-  }, [API, escopo, alvo, histN, canal]);
+    setCarreg(true);
+    API.get('/faturamento/metas-equipe', { params: { loja: lojaEff || undefined, canal, ini: ini || undefined, fim: fim || undefined } })
+      .then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false));
+    // indicadores reais só fazem sentido por LOJA (realizado × meta cadastrada por colaborador)
+    if (lojaEff) API.get('/vendas/indicador-realizado', { params: { loja_id: lojaEff, mes: compMA.mes, ano: compMA.ano } }).then(r => setInd(r.data)).catch(() => setInd(null));
+    else setInd(null);
+  }, [API, lojaEff, canal, ini, fim, compMA.mes, compMA.ano]);
   useEffect(() => { carregar(); }, [carregar]);
-  const metaSalva = (comp, ind) => { const r = itens.find(x => x.competencia === comp && x.indicador === ind); return r ? r.meta : null; };
-  const salvar = (comp, indicador, meta) => API.put('/faturamento/metas', { canal, escopo, alvo, competencia: comp, indicador, meta }).then(carregar).catch(() => {});
-  // super meta usa o histórico de 'venda' como base
-  const histKey = ind => ind === 'venda_super' ? 'venda' : ind;
-  const histMedia = ind => { const k = histKey(ind); const vals = hist.map(h => h[k]).filter(v => v != null && Number.isFinite(Number(v))); return vals.length ? Math.round(vals.reduce((a, b) => a + Number(b), 0) / vals.length * 100) / 100 : null; };
-  const ultimoReal = ind => { const h = hist[hist.length - 1]; return h ? h[histKey(ind)] : null; };
-  const comAjuste = (v, ind) => { if (v == null) return null; const a = ind === 'venda_super' ? Number(ajusteSuper) : Number(ajusteMeta); return Math.round(v * (1 + (a || 0) / 100) * 100) / 100; };
-  // crescimento histórico da VENDA no período (p/ avisar se o ajuste ficou acima da tendência real)
-  const crescimento = (() => { const s = hist.map(h => h.venda).filter(v => v > 0); return s.length >= 2 && s[0] ? Math.round((s[s.length - 1] - s[0]) / s[0] * 1000) / 10 : null; })();
-  const metaAcimaTend = crescimento != null && Number(ajusteMeta) > crescimento + 15;
-  const unidadeDe = ind => cat.find(x => x.chave === ind)?.unidade;
-  const fmt = (ind, v) => v == null ? '—' : (unidadeDe(ind) === 'R$' ? brl0(v) : (unidadeDe(ind) === '%' ? v + '%' : num(v)));
-  const lote = (fn, aviso) => {
-    const its = []; cat.forEach(ind => futMeses.forEach(comp => { const v = fn(ind.chave, comp); if (v != null) its.push({ canal, escopo, alvo, competencia: comp, indicador: ind.chave, meta: v }); }));
-    if (!its.length) return flash('Sem base pra preencher.');
-    API.put('/faturamento/metas-lote', { itens: its }).then(() => { carregar(); flash(aviso); }).catch(() => flash('⚠️ erro'));
+  if (carreg && !d) return <div style={c.card}>⏳ Carregando metas da equipe…</div>;
+  if (!d) return <div style={c.card}>⚠️ Não foi possível carregar as metas da equipe.</div>;
+  if (d.erp === false) return <div style={c.card}>⚠️ ERP indisponível no momento.</div>;
+  const vs = d.vendedores || [];
+  const comMeta = vs.filter(v => v.metaVenda != null);
+  const bSuper = vs.filter(v => v.bateuSuper).length;
+  const bMeta = vs.filter(v => v.bateuMeta && !v.bateuSuper).length;
+  const abaixo = comMeta.length - bSuper - bMeta;
+  const semMeta = vs.length - comMeta.length;
+  const premioTot = vs.reduce((a, v) => a + (v.premio || 0), 0);
+  const faixaBadge = f => { const m = { abaixo: ['Abaixo', '#B7791F', '#fdf4e7'], meta: ['Bateu meta', '#15803d', '#eafaf1'], super: ['🏆 Super', '#7c3aed', '#f3edfd'] }[f] || ['—', '#94a3b8', '#f1f5f9']; return <span style={{ background: m[2], color: m[1], borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{m[0]}</span>; };
+  // ── INDICADORES REAIS da premiação (identificação/vitaminas/PBM/campanhas/PDV+) ──
+  const indCols = (ind && Array.isArray(ind.indicadores)) ? ind.indicadores : [];
+  const indByColab = {}; // colaborador_id → valores{indicador:{realizado,nota}}
+  (ind && ind.colaboradores || []).forEach(cb => { indByColab[cb.colaborador_id] = cb.valores || {}; });
+  const fmtIndReal = (col, v) => { if (v == null || v === '') return '—'; const perc = !col.unidade || /perc|%/i.test(col.unidade); return perc ? (Math.round(v * 10) / 10) + '%' : num(v); };
+  // célula de um indicador real p/ um vendedor (casando por colaboradorId). Todos "maior melhor".
+  const indRealTd = (col, colabId) => {
+    const val = colabId != null && indByColab[colabId] ? indByColab[colabId][col.indicador] : null;
+    if (!val || val.realizado == null) return <td key={col.indicador} style={{ ...c.td, textAlign: 'right', color: '#cbd5e1' }}>—</td>;
+    const meta = col.meta_colaborador != null && col.meta_colaborador !== '' ? Number(col.meta_colaborador) : null;
+    const ok = meta == null ? null : Number(val.realizado) >= meta;
+    const cor = ok == null ? '#334' : ok ? '#15803d' : '#C0392B';
+    return <td key={col.indicador} style={{ ...c.td, textAlign: 'right' }}>
+      <div style={{ fontWeight: 700, color: cor }}>{fmtIndReal(col, val.realizado)}{ok != null ? (ok ? ' ✓' : ' ▲') : ''}</div>
+      {meta != null && <div style={{ fontSize: 9.5, color: '#94a3b8' }}>meta ≥ {fmtIndReal(col, meta)}</div>}
+    </td>;
   };
-  const aj = `(meta ${ajusteMeta > 0 ? '+' : ''}${ajusteMeta}% · super ${ajusteSuper > 0 ? '+' : ''}${ajusteSuper}%)`;
-  const preencherMedia = () => lote((ind, comp) => comAjuste(histMedia(ind), ind), `✅ ${futN} meses pela média ${aj} — ajuste à vontade.`);
-  const preencherUltimo = () => lote((ind, comp) => comAjuste(ultimoReal(ind), ind), `✅ ${futN} meses pelo último mês ${aj}.`);
-  const replicarPrimeiro = () => { const base = {}; cat.forEach(ind => { base[ind.chave] = metaSalva(futMeses[0], ind.chave); }); lote((ind, comp) => comp === futMeses[0] ? null : base[ind], `✅ ${ymLabel(futMeses[0])} replicado para os demais meses.`); };
-  // #6 rateio rede→loja: distribui a meta da rede entre as lojas pela participação histórica de venda de cada uma.
-  const VOL_RATEIO = new Set(['venda', 'venda_super', 'unidades', 'vitaminas', 'entrega']); // divide por share; ratios (ticket/cmv/identif) copiam
-  const distribuirLojas = () => {
-    const pl = d.porLoja || []; const total = pl.reduce((a, l) => a + (l.venda || 0), 0);
-    if (!total) return flash('Sem base de venda por loja — carregue o faturamento primeiro.');
-    const its = [];
-    pl.forEach(l => {
-      const lojaApp = lojas.find(x => Number(x.erp_unidadenegocio_id) === Number(l.uni)); if (!lojaApp) return;
-      const share = l.venda / total;
-      cat.forEach(ind => futMeses.forEach(comp => {
-        const rede = metaSalva(comp, ind.chave); if (rede == null) return;
-        const v = VOL_RATEIO.has(ind.chave) ? Math.round(rede * share * 100) / 100 : rede;
-        its.push({ canal, escopo: 'loja', alvo: lojaApp.id, competencia: comp, indicador: ind.chave, meta: v });
-      }));
-    });
-    if (!its.length) return flash('Defina as metas da REDE primeiro (preencha abaixo).');
-    API.put('/faturamento/metas-lote', { itens: its }).then(() => flash(`✅ Metas distribuídas para ${pl.length} lojas pela participação de cada uma (volumes rateados, taxas copiadas). Veja em "🏪 Por loja".`, 5000)).catch(() => flash('⚠️ erro'));
-  };
-  // gera a meta de venda (+super) de TODOS os vendedores de uma vez, pela média/último de cada um.
-  const gerarTodosVendedores = () => {
-    if (!window.confirm('Gerar a meta de VENDA (+super) de TODOS os vendedores pela média do histórico de cada um, nos próximos ' + futN + ' meses? (sobrescreve as metas de venda deles)')) return;
-    flash('⏳ gerando para todos os vendedores…', 12000);
-    API.put('/faturamento/metas-gerar-vendedores', { base: 'media', meses: histN, futMeses, ajusteMeta, ajusteSuper, canal, loja: '' })
-      .then(r => flash(`✅ Metas de venda geradas para ${r.data.vendedores} vendedores (${r.data.metas} metas). Selecione um vendedor pra conferir.`, 6000))
-      .catch(() => flash('⚠️ erro ao gerar.'));
-  };
-  // #7 rateio loja→vendedores: pega a meta (+super) de VENDA da loja em cada mês e divide entre os
-  // vendedores da loja pela participação histórica de cada um (soma = total da loja). Editável depois.
-  const distribuirVendedores = () => {
-    const competencias = futMeses.map(comp => ({ competencia: comp, meta: metaSalva(comp, 'venda'), metaSuper: metaSalva(comp, 'venda_super') }))
-      .filter(x => x.meta != null || x.metaSuper != null);
-    if (!competencias.length) return flash('Defina a meta de VENDA desta loja primeiro (preencha abaixo).');
-    if (!window.confirm(`Dividir a meta de VENDA (+super) desta loja entre os vendedores dela, pela participação histórica de cada um, em ${competencias.length} mês(es)? (sobrescreve as metas de venda desses vendedores)`)) return;
-    flash('⏳ distribuindo para os vendedores da loja…', 12000);
-    API.put('/faturamento/metas-distribuir-vendedores', { loja: alvo, competencias, meses: histN, canal })
-      .then(r => flash(`✅ Meta da loja dividida entre ${r.data.vendedores} vendedores (${r.data.metas} metas) pela participação de cada um. Veja em "🧑‍💼 Por vendedor".`, 6000))
-      .catch(e => flash('⚠️ ' + (e.response?.data?.erro || 'erro ao distribuir.')));
-  };
-  const escBtn = (v, l) => <button key={v} onClick={() => { setEscopo(v); setAlvo(''); }} style={{ ...c.tab, ...(escopo === v ? c.tabOn : {}), padding: '6px 12px', fontSize: 12.5 }}>{l}</button>;
-  const alvoNome = escopo === 'rede' ? 'Rede (todas as lojas)' : escopo === 'loja' ? (lojas.find(l => l.id === alvo)?.nome || '—') : (vendedores.find(v => String(v.usuarioId) === String(alvo))?.nome || '—');
-
   return (
     <div>
-      <div style={{ ...c.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <div style={{ fontWeight: 800, fontSize: 15, marginRight: 'auto' }}>🎯 Metas de faturamento</div>
-        <div style={{ display: 'flex', gap: 6 }}>{escBtn('rede', '🌐 Rede')}{escBtn('loja', '🏪 Por loja')}{escBtn('vendedor', '🧑‍💼 Por vendedor')}</div>
-        {escopo === 'loja' && <label style={c.fld}>Loja<select value={alvo} onChange={e => setAlvo(e.target.value)} style={c.inp}><option value="">— escolha —</option>{lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}</select></label>}
-        {escopo === 'vendedor' && <label style={c.fld}>Vendedor<select value={alvo} onChange={e => setAlvo(e.target.value)} style={{ ...c.inp, maxWidth: 220 }}><option value="">— escolha —</option>{vendedores.map(v => <option key={v.usuarioId} value={v.usuarioId}>{v.nome}</option>)}</select></label>}
-        <label style={c.fld}>Meses à frente<select value={futN} onChange={e => setFutN(Number(e.target.value))} style={c.inp}>{[3, 6, 12].map(n => <option key={n} value={n}>{n} meses</option>)}</select></label>
-        {escopo === 'vendedor' && gestao && <button onClick={gerarTodosVendedores} style={{ ...c.inp, cursor: 'pointer', background: '#0d6b5e', color: '#fff', border: 'none', fontWeight: 700, alignSelf: 'flex-end' }}>🧑‍💼 Gerar p/ TODOS os vendedores</button>}
-      </div>
-
-      {escopo !== 'rede' && !alvo ? <OverviewMetas escopo={escopo} d={d} lojas={lojas} onPick={setAlvo} API={API} canal={canal} gestao={gestao}
-        histN={histN} futMeses={futMeses} futN={futN} ajusteMeta={ajusteMeta} setAjusteMeta={setAjusteMeta} ajusteSuper={ajusteSuper} setAjusteSuper={setAjusteSuper} onFlash={flash} onSaved={carregar} /> : <>
-        <div style={{ ...c.card, background: '#f0f7f4', border: '1px solid #cdeadd', fontSize: 12.5, color: '#334', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          {escopo !== 'rede' && <button onClick={() => setAlvo('')} style={{ ...c.inp, cursor: 'pointer', fontWeight: 700, color: '#0d6b5e', borderColor: '#0d6b5e', padding: '5px 10px' }}>← Voltar p/ {escopo === 'loja' ? 'as lojas' : 'os vendedores'}</button>}
-          <span>Metas de <b>{alvoNome}</b>. Preencha vários meses à frente; use o histórico abaixo como base. <span style={{ color: '#94a3b8' }}>Salva ao sair do campo; o botão confirma.</span></span>
-          {gestao && <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button onClick={() => { try { document.activeElement && document.activeElement.blur && document.activeElement.blur(); } catch (e) {} setTimeout(() => flash('✓ Metas salvas'), 120); }} style={{ ...c.inp, cursor: 'pointer', background: '#0d6b5e', color: '#fff', border: 'none', fontWeight: 700 }}>💾 Salvar</button>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#64748b' }}>meta
-              <input type="number" step="1" value={ajusteMeta} onChange={e => setAjusteMeta(e.target.value)} style={{ ...c.inp, width: 56, textAlign: 'right', padding: '5px 7px' }} />%</span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#64748b' }}>super
-              <input type="number" step="1" value={ajusteSuper} onChange={e => setAjusteSuper(e.target.value)} style={{ ...c.inp, width: 56, textAlign: 'right', padding: '5px 7px' }} />%</span>
-            <button onClick={preencherMedia} style={{ ...c.inp, cursor: 'pointer', color: '#0d6b5e', borderColor: '#0d6b5e', fontWeight: 700 }}>📊 Média do histórico</button>
-            <button onClick={preencherUltimo} style={{ ...c.inp, cursor: 'pointer', color: '#0d6b5e', borderColor: '#0d6b5e', fontWeight: 700 }}>↩️ Último mês</button>
-            <button onClick={replicarPrimeiro} style={{ ...c.inp, cursor: 'pointer', color: '#0d6b5e', borderColor: '#0d6b5e', fontWeight: 700 }}>📋 Replicar {ymLabel(futMeses[0])} →</button>
-            {escopo === 'rede' && <button onClick={distribuirLojas} style={{ ...c.inp, cursor: 'pointer', background: '#0d6b5e', color: '#fff', border: 'none', fontWeight: 700 }}>🏪 Distribuir p/ as lojas</button>}
-            {escopo === 'loja' && <button onClick={distribuirVendedores} style={{ ...c.inp, cursor: 'pointer', background: '#0d6b5e', color: '#fff', border: 'none', fontWeight: 700 }}>🧑‍💼 Distribuir p/ os vendedores</button>}
-          </span>}
-          {msg && <span style={{ fontSize: 12, fontWeight: 600, color: msg.startsWith('⚠️') || msg.startsWith('Sem') ? '#b45309' : '#15803d' }}>{msg}</span>}
+      <div style={c.card}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>🎯 Metas da equipe <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— cada colaborador × meta, super meta e indicadores (competência {d.competencia})</span></div>
+          <span style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b' }}>{d.travadoNaLoja ? '🏪 ' + (d.loja_nome || 'sua loja') : escopo}</span>
         </div>
-        {crescimento != null && <div style={{ ...c.card, padding: '8px 14px', background: metaAcimaTend ? '#fef3e2' : '#f8fafc', border: '1px solid ' + (metaAcimaTend ? '#f0c27a' : '#eef2f0'), fontSize: 12, color: metaAcimaTend ? '#8a5a00' : '#64748b' }}>
-          📊 Crescimento da venda no histórico ({histN} meses): <b>{crescimento > 0 ? '+' : ''}{crescimento}%</b>. {metaAcimaTend ? <b>⚠️ O ajuste de meta (+{ajusteMeta}%) está bem acima dessa tendência — a meta pode ficar inatingível.</b> : 'O ajuste de meta está coerente com a tendência.'}</div>}
-
-        {hist.length > 0 && <div style={c.card}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
-            <div style={{ fontWeight: 700, fontSize: 13 }}>📈 Histórico realizado <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>(base pra calibrar)</span></div>
-            <label style={{ ...c.fld, marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 5 }}>período
-              <select value={histN} onChange={e => setHistN(Number(e.target.value))} style={{ ...c.inp, padding: '5px 7px' }}>{[3, 6, 12].map(n => <option key={n} value={n}>últimos {n} meses</option>)}</select></label>
-          </div>
-          <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-            <thead><tr style={{ background: '#f8fafc' }}><th style={{ ...c.th }}>Indicador</th>{hist.map(h => <th key={h.mes} style={{ ...c.th, textAlign: 'right' }}>{ymLabel(h.mes)}</th>)}<th style={{ ...c.th, textAlign: 'right', color: '#0d6b5e' }}>média</th></tr></thead>
-            <tbody>{cat.map(ind => <tr key={ind.chave} style={{ borderTop: '1px solid #f1f3f5' }}>
-              <td style={{ ...c.td, fontWeight: 600 }}>{ind.nome}</td>
-              {hist.map(h => <td key={h.mes} style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{fmt(ind.chave, h[ind.chave])}</td>)}
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: '#0d6b5e' }}>{fmt(ind.chave, histMedia(ind.chave))}</td>
-            </tr>)}</tbody>
-          </table></div>
-        </div>}
-
-        {gestao ? <div style={c.card}>
-          <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>🎯 Metas (próximos {futN} meses) <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 400 }}>— digite e saia do campo pra salvar</span></div>
-          <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-            <thead><tr style={{ background: '#f8fafc' }}><th style={{ ...c.th }}>Indicador</th>{futMeses.map(m => <th key={m} style={{ ...c.th, textAlign: 'right' }}>{ymLabel(m)}</th>)}</tr></thead>
-            <tbody>{cat.map(ind => <tr key={ind.chave} style={{ borderTop: '1px solid #f1f3f5' }}>
-              <td style={{ ...c.td, fontWeight: 600 }}>{ind.nome} <span style={{ fontSize: 10, color: '#cbd5e1' }}>{ind.direcao === 'menor' ? '≤' : '≥'}</span></td>
-              {futMeses.map(m => { const v = metaSalva(m, ind.chave); return <td key={m} style={{ ...c.td, textAlign: 'right' }}>
-                <input type="number" step="0.01" defaultValue={v ?? ''} key={m + (v ?? 'x')} placeholder="—" onBlur={e => salvar(m, ind.chave, e.target.value)} style={{ ...c.inp, width: 84, textAlign: 'right', background: v != null ? '#f6fcf9' : '#fff', borderColor: v != null ? '#cdeadd' : '#e3e8ea' }} />
-              </td>; })}
-            </tr>)}</tbody>
-          </table></div>
-        </div> : <div style={c.card}>🎯 As metas são cadastradas pela gestão.</div>}
-      </>}
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
+          <Stat label="🏆 Bateram a SUPER" valor={num(bSuper)} cor="#7c3aed" />
+          <Stat label="✓ Bateram a meta" valor={num(bMeta)} cor="#15803d" />
+          <Stat label="▲ Abaixo da meta" valor={num(abaixo)} cor="#B7791F" />
+          <Stat label="Sem meta definida" valor={num(semMeta)} sub={semMeta ? 'definir em 🎯 Metas' : ''} />
+          <Stat label="Prêmio estimado (soma)" valor={brl0(premioTot)} cor="#0d6b5e" />
+        </div>
+      </div>
+      <div style={c.card}>
+        {vs.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendedores com venda no período.</div> :
+        <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
+            {['Vendedor', 'Venda', 'Meta', 'Super', '% meta', 'Faixa', 'Base prêmio', '🏆 Prêmio'].map((h, i) => <th key={h} style={{ ...c.th, textAlign: i ? 'right' : 'left' }}>{h}</th>)}
+            {indCols.map(col => <th key={col.indicador} style={{ ...c.th, textAlign: 'right' }} title={col.auto_fonte ? 'fonte: ' + col.auto_fonte : ''}>{col.label}</th>)}
+          </tr></thead>
+          <tbody>{vs.map(v => (
+            <tr key={v.usuarioId} style={{ borderTop: '1px solid #f1f3f5', background: v.bateuSuper ? '#faf7ff' : v.bateuMeta ? '#f3faf6' : '#fff' }}>
+              <td style={{ ...c.td, fontWeight: 600 }}>{v.nome}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{brl0(v.venda)}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaVenda != null ? brl0(v.metaVenda) : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaSuper != null ? brl0(v.metaSuper) : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: v.bateuSuper ? '#7c3aed' : v.bateuMeta ? '#15803d' : v.pctMeta != null ? '#B7791F' : '#cbd5e1' }}>{v.pctMeta != null ? v.pctMeta + '%' : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right' }}>{v.metaVenda != null ? faixaBadge(v.faixa) : <span style={{ fontSize: 11, color: '#cbd5e1' }}>sem meta</span>}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }} title="Venda dos itens do plano de remuneração 'Premiação'">{v.premiacaoBase ? brl0(v.premiacaoBase) : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: '#0d6b5e' }}>{brl0(v.premio)}<div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.faixaPct}% da base</div></td>
+              {indCols.map(col => indRealTd(col, v.colaboradorId))}
+            </tr>))}</tbody>
+        </table></div>}
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>💡 O prêmio é a faixa % aplicada sobre a <b>Base prêmio</b> (venda dos itens do plano de remuneração <b>“Premiação”</b> no ERP) — <b>não</b> sobre a venda total. A meta/super só define a FAIXA: abaixo {d.faixas.base}% · bateu a meta {d.faixas.meta}% · bateu a super {d.faixas.super}% (Cadastros › Premiação). ✓ = indicador na meta · ▲ = fora. Venda/meta/super vêm da aba <b>🎯 Metas</b>; indicadores (identificação, vitaminas, PBM, campanhas, PDV+) de <b>Premiações › Indicadores</b>.{!lojaEff && indCols.length === 0 ? ' Selecione uma loja para ver os indicadores por colaborador.' : ''}</div>
+      </div>
+      {(d.caixas || []).length > 0 && <div style={c.card}>
+        <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 4 }}>🧾 Caixas — premiação por kits <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— unidades de kit no mês × faixa{d.kitCfg ? <> (≥ {num(d.kitCfg.min)} un = {brl0(d.kitCfg.alto)} · abaixo = {brl0(d.kitCfg.baixo)})</> : ''}</span></div>
+        <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>{['Caixa', 'Kits (un)', 'Faixa', '🏆 Prêmio', 'Falta p/ faixa cheia'].map((h, i) => <th key={h} style={{ ...c.th, textAlign: i ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
+          <tbody>{d.caixas.map(cx => { const faltam = Math.max(0, ((d.kitCfg && d.kitCfg.min) || 0) - cx.kits_qtd); return (
+            <tr key={cx.colaborador_id} style={{ borderTop: '1px solid #f1f3f5', background: cx.faixa === 'alto' ? '#f3faf6' : '#fff' }}>
+              <td style={{ ...c.td, fontWeight: 600 }}>{cx.nome}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{num(cx.kits_qtd)}</td>
+              <td style={{ ...c.td, textAlign: 'right' }}>{cx.faixa == null ? <span style={{ fontSize: 11, color: '#cbd5e1' }}>sem kits</span> : <span style={{ background: cx.faixa === 'alto' ? '#eafaf1' : '#fdf4e7', color: cx.faixa === 'alto' ? '#15803d' : '#B7791F', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 800 }}>{cx.faixa === 'alto' ? '≥ ' + num((d.kitCfg && d.kitCfg.min)) + ' un' : 'abaixo'}</span>}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: '#0d6b5e' }}>{brl0(cx.premio)}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: cx.faixa === 'alto' ? '#15803d' : faltam > 0 ? '#B7791F' : '#64748b' }}>{cx.faixa === 'alto' ? '✓ faixa cheia' : faltam > 0 ? num(faltam) + ' un' : '—'}</td>
+            </tr>); })}</tbody>
+        </table></div>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>💡 Mesma regra do fechamento (Pagamento): kits do mês × faixa. As faixas/valores são cadastráveis no fechamento; o valor aqui é estimativa ao vivo do ERP.</div>
+      </div>}
     </div>
   );
 }
+
+// ── 🏆 Campanhas (supervisor): como cada LOJA está na campanha + pódio por loja ──
+function CampanhasSupervisor({ API }) {
+  const [comps, setComps] = useState(null);
+  const [sel, setSel] = useState('');
+  const [rank, setRank] = useState(null);
+  const [carreg, setCarreg] = useState(false);
+  const [expLoja, setExpLoja] = useState(null);
+  useEffect(() => { API.get('/competicoes', { params: { status: 'ativa' } }).then(r => { const cs = r.data.competicoes || []; setComps(cs); setSel(s => s || (cs[0] ? cs[0].id : '')); }).catch(() => setComps([])); }, [API]);
+  useEffect(() => { if (!sel) { setRank(null); return; } setCarreg(true); setExpLoja(null); API.get(`/competicoes/${sel}/ranking`).then(r => setRank(r.data)).catch(() => setRank(null)).finally(() => setCarreg(false)); }, [API, sel]);
+  if (comps === null) return <div style={c.card}>⏳ Carregando campanhas…</div>;
+  if (!comps.length) return <div style={c.card}>Nenhuma campanha ativa no momento. Crie em <b>🏆 Premiações › Gamificação</b>.</div>;
+  const compSel = comps.find(x => x.id === sel);
+  const medida = (rank && rank.competicao && rank.competicao.medida) || (compSel && compSel.medida) || 'unidades';
+  const val = it => medida === 'valor' ? it.rs : it.un;
+  const fmtVal = v => medida === 'valor' ? brl0(v) : num(v) + ' un';
+  const podios = (rank && rank.vendedor_loja) || []; // pódio por loja
+  const podioDe = lojaId => { const p = podios.find(x => x.loja_id === lojaId); return (p && p.itens) || []; };
+  // ranking de lojas: usa `gerente` (ranking de lojas) se houver; senão deriva somando o pódio por loja.
+  const lojas = (() => {
+    if (rank && rank.gerente && rank.gerente.length) return rank.gerente;
+    return podios.map(p => ({ loja_id: p.loja_id, loja_nome: p.loja_nome,
+      un: p.itens.reduce((a, x) => a + (x.un || 0), 0), rs: p.itens.reduce((a, x) => a + (x.rs || 0), 0),
+      premio: p.itens.reduce((a, x) => a + (x.premio || 0), 0) })).sort((a, b) => val(b) - val(a));
+  })();
+  const maxV = Math.max(1, ...lojas.map(val));
+  const medal = ['🥇', '🥈', '🥉'];
+  const dBR = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
+  return (
+    <div>
+      <div style={{ ...c.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ fontWeight: 800, fontSize: 14 }}>🏆 Campanhas ativas</div>
+        <select value={sel} onChange={e => setSel(e.target.value)} style={{ ...c.inp, minWidth: 240 }}>
+          {comps.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
+        </select>
+        {compSel && <span style={{ fontSize: 12, color: '#64748b' }}>{compSel.vinculo_label || 'livre'} · {dBR(compSel.periodo_ini)}–{dBR(compSel.periodo_fim)} · por {medida === 'valor' ? 'R$' : 'unidade'}</span>}
+      </div>
+      {carreg && !rank && <div style={c.card}>⏳ Apurando no ERP…</div>}
+      {rank && rank.erro && <div style={c.card}>⚠️ {rank.erro}</div>}
+      {rank && !rank.erro && <div style={c.card}>
+        <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>🏪 Como cada loja está <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— clique numa loja pra ver o pódio dos vendedores</span></div>
+        {lojas.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendas nesta campanha ainda.</div> :
+          lojas.map((l, i) => { const w = val(l) / maxV * 100; const aberto = expLoja === l.loja_id; const pod = podioDe(l.loja_id); return (
+          <div key={l.loja_id || i} style={{ marginBottom: 6 }}>
+            <div onClick={() => pod.length && setExpLoja(aberto ? null : l.loja_id)} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: pod.length ? 'pointer' : 'default' }} title={l.loja_nome || ''}>
+              <span style={{ width: 22, fontSize: 12, color: '#94a3b8', textAlign: 'right' }}>{i + 1}º</span>
+              <span style={{ width: 200, fontSize: 12.5, color: '#334', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{pod.length ? (aberto ? '▾ ' : '▸ ') : ''}{l.loja_nome || l.nome}</span>
+              <div style={{ flex: 1, background: '#f1f5f9', borderRadius: 6, height: 22, position: 'relative', minWidth: 140 }}>
+                <div style={{ width: Math.max(w, 1) + '%', height: '100%', background: i === 0 ? '#0E7C5A' : '#7FB7A3', borderRadius: 6 }} />
+                <span style={{ position: 'absolute', left: 8, top: 3, fontSize: 11.5, fontWeight: 700, color: w > 30 ? '#fff' : '#333' }}>{fmtVal(val(l))}{l.premio ? ' · 🏆 ' + brl0(l.premio) : ''}</span>
+              </div>
+            </div>
+            {aberto && pod.length > 0 && <div style={{ margin: '4px 0 8px 230px', background: '#f8fafc', border: '1px solid #eef1f4', borderRadius: 10, padding: '8px 12px' }}>
+              {pod.slice(0, 5).map((v, j) => <div key={v.colaborador_id || j} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '2px 0' }}>
+                <span style={{ width: 24 }}>{medal[j] || (j + 1) + 'º'}</span>
+                <span style={{ flex: 1, fontWeight: 600 }}>{v.nome}{!v.qualificou && <span style={{ fontSize: 10.5, color: '#B7791F', fontWeight: 400 }}> · não atingiu o mínimo</span>}</span>
+                <span style={{ color: '#64748b' }}>{fmtVal(val(v))}</span>
+                {v.premio ? <span style={{ color: '#0d6b5e', fontWeight: 700, minWidth: 70, textAlign: 'right' }}>🏆 {brl0(v.premio)}</span> : <span style={{ minWidth: 70 }} />}
+              </div>)}
+            </div>}
+          </div>); })}
+      </div>}
+    </div>
+  );
+}
+
+const MES_LBL = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const ymLabel = ym => { const [a, m] = ym.split('-'); return MES_LBL[Number(m) - 1] + '/' + a.slice(2); };

@@ -8,7 +8,7 @@ const fatMetas = require('../lib/faturamentoMetas');
 const { lojasEmpresa, unisEmpresa } = require('../lib/escopoCompras');
 const { erpQuery, habilitado } = require('../db/erp');
 const db = require('../db/connection');
-const { cacheMiddleware: _ccMw, invalidarMiddleware: _ccInv } = require('../lib/erpCache');
+const { cacheMiddleware: _ccMw, invalidarMiddleware: _ccInv, ler: cacheLer, gravar: cacheGravar } = require('../lib/erpCache');
 const fatCache = _ccMw('fat');
 const fatInval = _ccInv('fat:');
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Financeiro'];
@@ -164,6 +164,19 @@ router.get('/vendedor-grupos', fatCache, async (req, res) => {
 
 // Metas por CANAL (todos/entrega), ESCOPO (rede/loja/vendedor), COMPETÊNCIA (mês) e indicador.
 router.get('/metas', (req, res) => res.json({ itens: fatMetas.listar(req.usuario.empresa_id, { canal: req.query.canal, escopo: req.query.escopo, alvo: req.query.alvo || '' }), catalogo: fatMetas.catalogo(req.query.canal) }));
+// Crescimento do MERCADO (setor) — benchmark ao lançar metas (cadastrável; seed IQVIA/Abafarma).
+router.get('/mercado-crescimento', (req, res) => {
+  const r = db.prepare('SELECT pct, fonte, referencia, atualizado_em FROM mercado_crescimento WHERE empresa_id=?').get(req.usuario.empresa_id);
+  res.json(r || { pct: null, fonte: null, referencia: null });
+});
+router.put('/mercado-crescimento', exigePerfil(...GESTAO), (req, res) => {
+  const { pct, fonte, referencia } = req.body || {};
+  db.prepare(`INSERT INTO mercado_crescimento (empresa_id, pct, fonte, referencia, atualizado_por, atualizado_em)
+    VALUES (?,?,?,?,?, datetime('now'))
+    ON CONFLICT(empresa_id) DO UPDATE SET pct=excluded.pct, fonte=excluded.fonte, referencia=excluded.referencia, atualizado_por=excluded.atualizado_por, atualizado_em=excluded.atualizado_em`)
+    .run(req.usuario.empresa_id, (pct === '' || pct == null) ? null : Number(pct), fonte || null, referencia || null, req.usuario?.nome || null);
+  res.json({ ok: true });
+});
 router.put('/metas', exigePerfil(...GESTAO), fatInval, (req, res) => { try { res.json(fatMetas.setMeta(req.usuario.empresa_id, req.body, req.usuario)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 router.put('/metas-lote', exigePerfil(...GESTAO), fatInval, (req, res) => { try { res.json(fatMetas.setLote(req.usuario.empresa_id, req.body.itens, req.usuario)); } catch (e) { res.status(400).json({ erro: e.message }); } });
 // Gera a meta de venda (+super) de TODOS os vendedores de uma vez, pela média/último da venda de cada um.
@@ -252,5 +265,120 @@ router.put('/metas-distribuir-vendedores', exigePerfil(...GESTAO), fatInval, asy
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
 router.delete('/metas', exigePerfil(...GESTAO), fatInval, (req, res) => res.json(fatMetas.remover(req.usuario.empresa_id, { canal: req.query.canal, escopo: req.query.escopo, alvo: req.query.alvo || '', competencia: req.query.competencia || '', indicador: req.query.indicador })));
+
+// ── Acompanhamento consolidado da EQUIPE (supervisor E gerente) ───────────────
+// Cada vendedor: realizado (venda/cmv/ticket/unidades/identificação, ao vivo do ERP) × meta e SUPER meta
+// de venda + indicadores com meta, já classificando a FAIXA de premiação (abaixo/meta/super) e o prêmio.
+// Gestão (Supervisor/Diretoria/…) escolhe rede ou loja; GERENTE/Subgerente fica TRAVADO na própria loja.
+// Fonte única: faturamento() (realizado) + faturamento_meta (metas) + premiacao-config (faixas %).
+// Cache manual keyado pela LOJA EFETIVA (não vaza dados entre gerentes de lojas diferentes).
+// v2.0 (Postgres): 1 query de realizado por vendedor + 1 query nas metas (faturamento_meta) por
+//   competência, resolvendo meta efetiva (competência específica → padrão comp='') em memória.
+const GERENCIA = ['Gerente', 'Subgerente'];
+router.get('/metas-equipe', async (req, res) => {
+  try {
+    const u = req.usuario;
+    const ehGestao = GESTAO.includes(u.funcao_nome);
+    const ehGerencia = GERENCIA.includes(u.funcao_nome) || !!u.lideranca;
+    if (!ehGestao && !ehGerencia) return res.status(403).json({ erro: 'Sem permissão para esta ação.' });
+    const emp = u.empresa_id;
+    const canal = req.query.canal === 'entrega' ? 'entrega' : 'todos';
+    // gerência só enxerga a própria loja (ignora o seletor); gestão escolhe rede/loja
+    const lojaEff = ehGestao ? (req.query.loja || '') : (u.loja_id || '');
+    // cache manual pela loja EFETIVA (o middleware fatCache keya pela querystring e vazaria entre gerentes)
+    const qCache = { b: 'equipe', loja: lojaEff, canal, dias: req.query.dias || '', ini: req.query.ini || '', fim: req.query.fim || '', forcar: req.query.forcar };
+    const hit = cacheLer('fat', emp, qCache);
+    if (hit) return res.json(hit.payload);
+    const fat = await faturamento(emp, { lojaId: lojaEff, dias: req.query.dias, ini: req.query.ini || '', fim: req.query.fim || '', canal: req.query.canal });
+    if (fat.erp === false) return res.json({ erp: false, vendedores: [] });
+    const comp = (req.query.fim && /^\d{4}-\d{2}/.test(req.query.fim)) ? String(req.query.fim).slice(0, 7) : new Date().toISOString().slice(0, 7);
+    // metas de TODOS os vendedores de uma vez (competência pedida + padrão), resolvendo a efetiva em memória
+    const rows = db.prepare(`SELECT alvo, competencia, indicador, meta FROM faturamento_meta
+        WHERE empresa_id=? AND canal=? AND escopo='vendedor' AND competencia IN (?, '')`).all(emp, canal, comp);
+    const metaMap = {}; // alvo → indicador → {comp, def}
+    for (const r of rows) { (metaMap[r.alvo] = metaMap[r.alvo] || {})[r.indicador] = metaMap[r.alvo][r.indicador] || {}; if (r.competencia === comp) metaMap[r.alvo][r.indicador].comp = r.meta; else metaMap[r.alvo][r.indicador].def = r.meta; }
+    const metaDe = (alvo, ind) => { const m = metaMap[alvo] && metaMap[alvo][ind]; if (!m) return null; return m.comp != null ? m.comp : (m.def != null ? m.def : null); };
+    const base = Number(cfgGet(emp, 'fat_premio_base', 3)), metaP = Number(cfgGet(emp, 'fat_premio_meta', 4)), superP = Number(cfgGet(emp, 'fat_premio_super', 5));
+    // mapa pessoa(ERP) → colaborador(app), p/ o frontend casar com os INDICADORES reais
+    // (/vendas/indicador-realizado é keyado por colaborador). Escopo loja quando houver.
+    const colMap = {}; // pessoaId → colaborador id
+    const qCol = `SELECT id, erp_pessoa_id FROM colaboradores WHERE empresa_id=? AND erp_pessoa_id IS NOT NULL AND ativo=1${lojaEff ? ' AND loja_id=?' : ''}`;
+    (lojaEff ? db.prepare(qCol).all(emp, lojaEff) : db.prepare(qCol).all(emp)).forEach(c => { colMap[Number(c.erp_pessoa_id)] = c.id; });
+    // ── BASE da premiação (ERP) — Joe 2026-12-05: o prêmio NÃO é % sobre a venda total;
+    // é a faixa % (3/4/5) aplicada sobre a VENDA DOS ITENS DO PLANO "premiação" (basesErp.premiacao_venda).
+    // A meta/super (ex. 50k) só decide a FAIXA; o % incide sobre o plano, não sobre a venda.
+    const mes = Number(comp.slice(5, 7)), ano = Number(comp.slice(0, 4));
+    const prem = require('../lib/premiacaoFechamento');
+    let bases = null; try { bases = await prem.basesErp(emp, mes, ano); } catch (e) { bases = null; }
+    const vendedores = (fat.porVendedor || []).filter(v => v.usuarioId).map(v => {
+      const alvo = String(v.usuarioId);
+      const colaboradorId = (v.pessoaId != null ? colMap[v.pessoaId] : null) || null;
+      const metaVenda = metaDe(alvo, 'venda'), metaSuper = metaDe(alvo, 'venda_super');
+      const bateuMeta = metaVenda != null && v.venda >= metaVenda;
+      const bateuSuper = metaSuper != null && v.venda >= metaSuper;
+      const faixa = bateuSuper ? 'super' : bateuMeta ? 'meta' : 'abaixo';
+      const faixaPct = bateuSuper ? superP : bateuMeta ? metaP : base;
+      const premiacaoBase = (bases && colaboradorId && bases.get(colaboradorId)) ? Number(bases.get(colaboradorId).premiacao_venda) || 0 : 0;
+      return { usuarioId: v.usuarioId, colaboradorId,
+        nome: v.nome, venda: v.venda, cmv: v.cmv, ticket: v.ticket, unidades: v.unidades,
+        cupons: v.cupons, clientes: v.clientes, identificacao: v.identificacao,
+        metaVenda: metaVenda != null ? Number(metaVenda) : null, metaSuper: metaSuper != null ? Number(metaSuper) : null,
+        pctMeta: metaVenda ? Math.round(v.venda / metaVenda * 100) : null,
+        faixa, faixaPct, premiacaoBase, premio: Math.round(premiacaoBase * (faixaPct || 0) / 100), bateuMeta, bateuSuper };
+    }).sort((a, b) => b.venda - a.venda);
+    // ── Caixas (premiação por KITS, por FAIXA de unidades) — Joe 2026-12-05 ──
+    // Mesma regra do Fechamento (Pagamento): kits_qtd ao vivo do ERP (basesErp) + faixa cadastrável
+    // (>= kit_min → kit_alto; senão kit_baixo). Mensal por natureza (usa a competência do período).
+    let caixas = [], kitCfg = null;
+    try {
+      const qCx = `SELECT id, nome, loja_id FROM colaboradores WHERE empresa_id=? AND premiacao_caixa=1 AND ativo=1${lojaEff ? ' AND loja_id=?' : ''} ORDER BY nome`;
+      const caixasRows = lojaEff ? db.prepare(qCx).all(emp, lojaEff) : db.prepare(qCx).all(emp);
+      if (caixasRows.length && bases) {
+        const cfg = prem.getCfg(emp);
+        kitCfg = { min: cfg.kit_min, alto: cfg.kit_alto, baixo: cfg.kit_baixo };
+        caixas = caixasRows.map(cx => {
+          const b = bases.get(cx.id) || {};
+          const kits = Number(b.kits_qtd) || 0;
+          return { colaborador_id: cx.id, nome: cx.nome, loja_id: cx.loja_id, kits_qtd: kits,
+            faixa: kits <= 0 ? null : (kits >= cfg.kit_min ? 'alto' : 'baixo'),
+            premio: kits <= 0 ? 0 : (kits >= cfg.kit_min ? cfg.kit_alto : cfg.kit_baixo) };
+        }).sort((a, b) => b.kits_qtd - a.kits_qtd);
+      }
+    } catch (e) { /* ERP/base de kits indisponível: segue sem caixas */ }
+    const payload = { erp: true, competencia: comp, faixas: { base, meta: metaP, super: superP },
+      loja: lojaEff, loja_nome: lojaEff ? (u.loja_id === lojaEff ? u.loja_nome : null) : null,
+      travadoNaLoja: !ehGestao, vendedores, caixas, kitCfg };
+    try { cacheGravar('fat', emp, qCache, payload); } catch (e) { /* cache falhou: responde normal */ }
+    res.json(payload);
+  } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
+// ── Filipeta (encarte) do Trivio no painel de Faturamento — Joe 2026-12-05 ──
+// Fica no topo pro gerente (por loja). É a conversão da FILIPETA, separada do PDV+ (que é só sugestão).
+// Mensal (Trivio só quebra por loja). loja vazia + gestão = rede (soma de todas as lojas).
+router.get('/filipeta', async (req, res) => {
+  try {
+    const u = req.usuario;
+    const ehGestao = GESTAO.includes(u.funcao_nome);
+    const now = new Date();
+    // mês/ano: do fim do período quando vier 'YYYY-MM…', senão mês atual
+    const fim = req.query.fim;
+    const mes = (fim && /^\d{4}-\d{2}/.test(fim)) ? Number(fim.slice(5, 7)) : (parseInt(req.query.mes) || now.getMonth() + 1);
+    const ano = (fim && /^\d{4}-\d{2}/.test(fim)) ? Number(fim.slice(0, 4)) : (parseInt(req.query.ano) || now.getFullYear());
+    const loja = ehGestao ? (req.query.loja || '') : (u.loja_id || ''); // gerente travado na própria loja
+    const tp = require('../lib/trivioPdv');
+    if (!tp.temCredenciais()) return res.json({ erp: false });
+    await tp.prewarmFilipeta(mes, ano);
+    if (loja) {
+      const f = tp.filipetaLojaSync(loja, mes, ano);
+      return res.json({ erp: true, mes, ano, loja, filipeta: f || null });
+    }
+    // rede: soma de todas as lojas
+    const crm = require('../lib/trivioCrm');
+    const all = await crm.filipetas({ mes, ano });
+    if (all.erp === false) return res.json({ erp: false });
+    return res.json({ erp: true, mes, ano, loja: '', filipeta: all.total || null, lojas: all.lojas || [] });
+  } catch (e) { res.json({ erp: false, erro: e.message }); }
+});
 
 module.exports = router;

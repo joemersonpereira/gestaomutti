@@ -110,11 +110,15 @@ ERP visto da VPS e da máquina de desenvolvimento:
 - Da VPS conecta como `leitura_inteligente` (firewall do A7 já libera o IP 170.205.37.202).
   Da máquina de desenvolvimento o `leitura_inteligente` aparece indisponível e o `erp.js`
   cai para o usuário reserva (`ERP_USER2`, `leitura_cmc`).
-- **Defeito conhecido, não corrigido:** `backend/src/lib/indicadoresErp.js` consulta
-  `planoremuneracaobonificacaoembalagem`, que **não existe** no ERP (`multimais_esc_20260113`,
-  conferido em `pg_class`). `indicadoresLojaMes` e `indicadoresVendedoresLojaMes` falham em
-  todas as lojas. Indício: a bonificação foi para `planoremuneracaoitem` (índices
-  `cuidx_planoremuneracaoitem_*_bonificacao`).
+- **Defeito das tabelas de remuneração — CORRIGIDO 2026-12-05.** O ERP não tem mais
+  `planoremuneracaobonificacaoembalagem` nem `planoremuneracaocomissaoclassificacao`; os dois
+  viraram linhas de **`planoremuneracaoitem`** (coluna `tipo`: `A`=embalagem com `bonificacao`;
+  `D`=classificacao com `comissao`). Antes do fix, `indicadoresLojaMes`, `indicadoresVendedoresLojaMes`
+  e `premiacaoBaseVendedor/…Loja` caíam no catch e devolviam **zero/vazio** → a premiação do
+  vendedor e os indicadores (vitaminas/PBM/identificação) apareciam zerados no app. `indicadoresErp.js`
+  foi ajustado: bonificação por embalagem → `planoremuneracaoitem … AND embalagemid IS NOT NULL`;
+  classificações do plano → `planoremuneracaoitem … AND classificacaoid IS NOT NULL`. Validado com
+  dados reais (Rio Real nov/2026). **v2.0:** usar `planoremuneracaoitem` do início.
 
 ## Agentes deste projeto
 

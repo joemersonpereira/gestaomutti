@@ -163,11 +163,16 @@ async function vendedoresRealizadosLoja(lojaId, mes, ano) {
 // cache) e os helpers de cálculo usam os acessores *Sync (leem o cache; se vazio,
 // caem para a tabela local). Assim a leitura fica "ao vivo" sem espalhar async.
 async function prewarmLoja(lojaId, mes, ano) {
-  await Promise.all([
+  const tasks = [
     totalLojaMes(lojaId, mes, ano),
     mapaVendedoresLojaMes(lojaId, mes, ano),
     vendedoresRealizadosLoja(lojaId, mes, ano),
-  ]);
+  ];
+  // Matriz vendedor×grupo (consulta mais cara) só quando a loja tem perfumista.
+  let temPerf = false;
+  try { temPerf = !!db.prepare('SELECT 1 FROM colaboradores WHERE loja_id=? AND perfumista=1 AND ativo=1 LIMIT 1').get(lojaId); } catch { temPerf = false; }
+  if (temPerf) tasks.push(mapaGruposVendedoresLojaMes(lojaId, mes, ano));
+  await Promise.all(tasks);
 }
 function vendedoresRealizadosLojaSync(lojaId, mes, ano) {
   const v = getCache(`realizados:${lojaId}:${mes}:${ano}`);
@@ -329,7 +334,8 @@ async function mediaGruposLoja(lojaId, mesAte, anoAte, nMeses = 3) {
   const zero = { generico: 0, similar: 0, perfumaria: 0, varejo: 0, conveniencia: 0, propagado: 0, vitaminas: 0 };
   const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(lojaId);
   const uni = loja && loja.erp_unidadenegocio_id;
-  if (!habilitado() || !uni) return { ...zero };
+  // vitaminas_un = média de UNIDADES/mês (a premiação de vitaminas é por unidade, não por R$).
+  if (!habilitado() || !uni) return { ...zero, vitaminas_un: 0 };
 
   const fim = faixaMes(mesAte, anoAte)[0];
   let mi = mesAte - nMeses, ai = anoAte;
@@ -340,7 +346,8 @@ async function mediaGruposLoja(lojaId, mesAte, anoAte, nMeses = 3) {
       `SELECT split_part(cl.caminho,' > ',2) cat,
               extract(year from v.datahorafechamento)::int ano,
               extract(month from v.datahorafechamento)::int mes,
-              SUM(iv.valortotal) total
+              SUM(iv.valortotal) total,
+              SUM(iv.quantidade) qtd
        FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
          JOIN embalagem e ON e.id=iv.embalagemid
          JOIN classificacaoproduto cp ON cp.produtoid=e.produtoid
@@ -350,22 +357,25 @@ async function mediaGruposLoja(lojaId, mesAte, anoAte, nMeses = 3) {
        GROUP BY 1,2,3`,
       [uni, ini, fim]
     );
-    // soma por grupo e conta meses distintos com dados p/ tirar a média
+    // soma por grupo (R$) + unidades de vitaminas; conta meses distintos com dados p/ tirar a média
     const soma = { ...zero };
+    let somaUnVit = 0;
     const mesesSet = new Set();
     for (const r of rows) {
       const g = CLASSIF_GRUPO[r.cat];
       if (!g) continue;
       soma[g] += Number(r.total) || 0;
+      if (g === 'vitaminas') somaUnVit += Number(r.qtd) || 0;
       mesesSet.add(`${r.ano}-${r.mes}`);
     }
     const nm = Math.max(1, mesesSet.size);
     const out = {};
     for (const k of Object.keys(zero)) out[k] = Math.round((soma[k] / nm) / 100) * 100; // média/mês arred. centena
+    out.vitaminas_un = Math.round(somaUnVit / nm); // média de UNIDADES/mês (sem arredondar p/ centena)
     return out;
   } catch (e) {
     console.error(`[ERP] falha em mediaGruposLoja(${lojaId}):`, e.message);
-    return { ...zero };
+    return { ...zero, vitaminas_un: 0 };
   }
 }
 
@@ -433,6 +443,102 @@ async function vendasGruposVendedor(colabId, mes, ano) {
   }
 }
 
+// ── Venda por VENDEDOR × GRUPO de produto de uma loja no mês (1 consulta) ─────
+// Base da premiação da PERFUMISTA: venda dela nos grupos de foco (os grupos_sel da
+// meta dela). Usa as MESMAS 7 chaves de grupo de `vendasGruposVendedor`/metas
+// (CLASSIF_GRUPO), p/ casar com grupos_sel. Versão em LOTE (1 consulta p/ a loja toda)
+// + acessor SÍNCRONO (fotoVendedor é síncrona) — prewarm só quando a loja tem perfumista.
+// Retorna { colabId: { total, grupos: { generico,...,vitaminas } } }.
+async function mapaGruposVendedoresLojaMes(lojaId, mes, ano) {
+  const k = `gruposvend:${lojaId}:${mes}:${ano}`;
+  const c = getCache(k); if (c !== undefined) return c;
+
+  const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(lojaId);
+  const uni = loja && loja.erp_unidadenegocio_id;
+  const colabs = db.prepare('SELECT id, erp_pessoa_id FROM colaboradores WHERE loja_id=? AND erp_pessoa_id IS NOT NULL').all(lojaId);
+  const porPessoa = new Map(colabs.map(c => [Number(c.erp_pessoa_id), c.id]));
+  const out = {};
+  if (!habilitado() || !uni) return setCache(k, out);
+
+  try {
+    const [ini, fim] = faixaMes(mes, ano);
+    const rows = await erpQuery(`
+      SELECT u.pessoaid, split_part(cl.caminho,' > ',2) cat, SUM(iv.valortotal) venda
+      FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
+        LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid
+        LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
+        JOIN embalagem e ON e.id=iv.embalagemid
+        JOIN classificacaoproduto cp ON cp.produtoid=e.produtoid
+        JOIN classificacao cl ON cl.id=cp.classificacaoid AND cl.caminho LIKE 'PRINCIPAL >%'
+      WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=$1
+        AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3
+      GROUP BY 1,2`, [uni, ini, fim]);
+    for (const r of rows) {
+      const id = porPessoa.get(Number(r.pessoaid));
+      if (!id) continue;
+      const g = CLASSIF_GRUPO[r.cat]; // chave lowercase dos 7 grupos (ou undefined → ignora)
+      if (!g) continue;
+      const venda = Number(r.venda) || 0;
+      if (!out[id]) out[id] = { total: 0, grupos: {} };
+      out[id].grupos[g] = (out[id].grupos[g] || 0) + venda;
+      out[id].total += venda;
+    }
+    return setCache(k, out);
+  } catch (e) {
+    console.error(`[ERP] falha em mapaGruposVendedoresLojaMes(${lojaId}):`, e.message);
+    return setCache(k, out);
+  }
+}
+function mapaGruposVendedoresLojaMesSync(lojaId, mes, ano) {
+  const v = getCache(`gruposvend:${lojaId}:${mes}:${ano}`);
+  return v !== undefined ? v : {};
+}
+
+// Unidades vendidas dos itens dos CADERNOS DE OFERTA informados, numa loja, no mês.
+// Base da "meta de campanha por cadernos" (Joe 2026-12-05): a loja precisa vender X unidades.
+async function unidadesCadernosLojaMes(lojaId, cadernoIds, mes, ano) {
+  const ids = (cadernoIds || []).map(Number).filter(Boolean);
+  const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(lojaId);
+  const uni = loja && loja.erp_unidadenegocio_id;
+  if (!habilitado() || !uni || !ids.length) return 0;
+  try {
+    const [ini, fim] = faixaMes(mes, ano);
+    const r = await erpQuery(`
+      SELECT COALESCE(SUM(iv.quantidade),0) un
+      FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
+      WHERE iv.embalagemid IN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($1::bigint[]))
+        AND v.status='F' AND iv.status='F' AND v.unidadenegocioid=$2
+        AND v.datahorafechamento >= $3 AND v.datahorafechamento < $4`, [ids, uni, ini, fim]);
+    return Number(r[0] && r[0].un) || 0;
+  } catch (e) {
+    console.error(`[ERP] falha em unidadesCadernosLojaMes(${lojaId}):`, e.message);
+    return 0;
+  }
+}
+
+// Unidades vendidas dos itens dos cadernos informados por UM vendedor, no mês.
+async function unidadesCadernosVendedor(colabId, cadernoIds, mes, ano) {
+  const ids = (cadernoIds || []).map(Number).filter(Boolean);
+  const col = db.prepare('SELECT erp_pessoa_id FROM colaboradores WHERE id=?').get(colabId);
+  const pessoa = col && col.erp_pessoa_id;
+  if (!habilitado() || !pessoa || !ids.length) return 0;
+  try {
+    const [ini, fim] = faixaMes(mes, ano);
+    const r = await erpQuery(`
+      SELECT COALESCE(SUM(iv.quantidade),0) un
+      FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
+        LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid
+        LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
+      WHERE iv.embalagemid IN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($1::bigint[]))
+        AND v.status='F' AND iv.status='F' AND u.pessoaid=$2
+        AND v.datahorafechamento >= $3 AND v.datahorafechamento < $4`, [ids, pessoa, ini, fim]);
+    return Number(r[0] && r[0].un) || 0;
+  } catch (e) {
+    console.error(`[ERP] falha em unidadesCadernosVendedor(${colabId}):`, e.message);
+    return 0;
+  }
+}
+
 // Total de vendas de uma loja num intervalo livre [deISO, ateISO] (inclusivo em ambos os dias).
 async function totalLojaIntervalo(lojaId, deISO, ateISO) {
   const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(lojaId);
@@ -457,6 +563,174 @@ async function totalLojaIntervalo(lojaId, deISO, ateISO) {
   return { total: Number(r.t) || 0, clientes: 0 };
 }
 
+// ── Gamificação FASE 2 (fatia 2): apuração do RANKING de uma competição ──────
+// Soma a venda (unidades e R$) que casa com o VÍNCULO da competição, no período livre,
+// por vendedor e por loja. Vínculos: 'laboratorio'/'marca' → produto.fabricanteid;
+// 'caderno' → itens dos cadernos (itemcadernooferta); 'livre' → toda a venda. 'fornecedor'
+// ainda não suportado (o ERP não liga produto↔fornecedor de forma direta) → devolve aviso.
+// Monta pódio por LOJA (escopo loja) ou único (escopo rede) p/ vendedor, e ranking de LOJAS
+// p/ gerente (o gerente compete pela venda total da loja). Calcula o prêmio por modelo.
+function _premioDe(modelo, cfg, pos, un, rs) {
+  cfg = cfg || {};
+  if (modelo === 'podio') { const p = (cfg.posicoes || []).find(x => Number(x.pos) === pos); return p ? Number(p.valor) || 0 : 0; }
+  if (modelo === 'por_unidade') return (Number(cfg.valor) || 0) * un;
+  if (modelo === 'meta_un_valor') return un >= (Number(cfg.un) || 0) && (Number(cfg.un) || 0) > 0 ? Number(cfg.valor) || 0 : 0;
+  if (modelo === 'pct_valor') return (Number(cfg.pct) || 0) / 100 * rs;
+  if (modelo === 'meta_rs_valor') return rs >= (Number(cfg.rs) || 0) && (Number(cfg.rs) || 0) > 0 ? Number(cfg.valor) || 0 : 0;
+  return 0;
+}
+function _rankear(itens, medida, modelo, cfg, minimo) {
+  const val = x => medida === 'valor' ? x.rs : x.un;
+  const piso = Number(minimo) || 0; // "pra valer, precisa vender >= piso" (na unidade de medida)
+  const ord = [...itens].sort((a, b) => val(b) - val(a));
+  return ord.map((x, i) => {
+    const pos = i + 1;
+    const qualificou = val(x) >= piso; // sem piso (0) => sempre qualifica
+    const premio = qualificou ? Math.round(_premioDe(modelo, cfg, pos, x.un, x.rs) * 100) / 100 : 0;
+    return { ...x, pos, premio, qualificou };
+  });
+}
+async function competicaoRanking(comp) {
+  const out = { habilitado: habilitado(), medida: comp.medida, escopo: comp.escopo, publico: comp.publico, premio_modelo: comp.premio_modelo, premio_config: comp.premio_config || {}, min_para_valer: comp.min_para_valer != null ? Number(comp.min_para_valer) : null, vendedor: [], vendedor_loja: [], vendedor_rede: [], gerente: [], erro: null };
+  const piso = comp.min_para_valer != null ? Number(comp.min_para_valer) : 0;
+  // lojas em escopo
+  const sel = Array.isArray(comp.lojas_sel) ? comp.lojas_sel : (comp.lojas_sel ? String(comp.lojas_sel).split(',').filter(Boolean) : []);
+  let lojasQ = `SELECT id, nome, erp_unidadenegocio_id FROM lojas WHERE empresa_id=? AND erp_unidadenegocio_id IS NOT NULL`;
+  const lojasP = [comp.empresa_id];
+  if (sel.length) { lojasQ += ` AND id IN (${sel.map(() => '?').join(',')})`; lojasP.push(...sel); }
+  const lojasRows = db.prepare(lojasQ).all(...lojasP);
+  const uniToLoja = new Map(lojasRows.map(l => [Number(l.erp_unidadenegocio_id), l]));
+  const unis = lojasRows.map(l => Number(l.erp_unidadenegocio_id));
+  if (!out.habilitado || !unis.length || !comp.periodo_ini || !comp.periodo_fim) return out;
+  if (comp.vinculo_tipo === 'fornecedor') { out.erro = 'Apuração por fornecedor ainda não disponível (o ERP não liga produto↔fornecedor diretamente). Use laboratório/marca ou caderno.'; return out; }
+
+  // período inclusivo → < dia seguinte ao fim
+  const [y, m, d] = String(comp.periodo_fim).slice(0, 10).split('-').map(Number);
+  const ate = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  const ini = String(comp.periodo_ini).slice(0, 10);
+
+  // monta a cláusula do vínculo
+  const params = [unis, ini, ate];
+  // vinculo_ref agora é CSV de ids (multi-seleção): usa ANY(array) p/ qualquer tipo.
+  const refIds = String(comp.vinculo_ref || '').split(',').map(Number).filter(Boolean);
+  let joinProduto = '', where = '';
+  if (comp.vinculo_tipo === 'laboratorio' || comp.vinculo_tipo === 'marca') {
+    if (!refIds.length) { out.erro = 'Competição sem laboratório/marca selecionado.'; return out; }
+    joinProduto = ' JOIN embalagem e ON e.id=iv.embalagemid JOIN produto pr ON pr.id=e.produtoid';
+    params.push(refIds); where = ` AND pr.fabricanteid = ANY($${params.length}::bigint[])`;
+  } else if (comp.vinculo_tipo === 'produto') {
+    if (!refIds.length) { out.erro = 'Competição sem produto selecionado.'; return out; }
+    joinProduto = ' JOIN embalagem e ON e.id=iv.embalagemid';
+    params.push(refIds); where = ` AND e.produtoid = ANY($${params.length}::bigint[])`;
+  } else if (comp.vinculo_tipo === 'grupo_remarcacao') {
+    if (!refIds.length) { out.erro = 'Competição sem grupo de remarcação selecionado.'; return out; }
+    joinProduto = ' JOIN embalagem e ON e.id=iv.embalagemid';
+    params.push(refIds); where = ` AND e.gruporemarcacaoid = ANY($${params.length}::bigint[])`;
+  } else if (comp.vinculo_tipo === 'caderno') {
+    if (!refIds.length) { out.erro = 'Competição por caderno sem caderno selecionado.'; return out; }
+    params.push(refIds); where = ` AND iv.embalagemid IN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($${params.length}::bigint[]))`;
+  } // 'livre' → sem filtro de produto
+
+  try {
+    const rows = await erpQuery(`
+      SELECT v.unidadenegocioid uni, u.pessoaid, pu.nome nome,
+             COALESCE(SUM(iv.quantidade),0) un, COALESCE(SUM(iv.valortotal),0) rs
+      FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
+        LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid
+        LEFT JOIN orcamento o ON o.id=v.orcamentoid
+        JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
+        JOIN pessoa pu ON pu.id=u.pessoaid${joinProduto}
+      WHERE v.status IN ('F','D') AND iv.status='F'
+        AND v.unidadenegocioid = ANY($1::int[])
+        AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3${where}
+      GROUP BY 1,2,3`, params);
+
+    // mapa erp_pessoa_id → colaborador (nome + id, preferido p/ exibição e p/ destacar "você")
+    const colabs = db.prepare('SELECT id, erp_pessoa_id, nome FROM colaboradores WHERE empresa_id=? AND erp_pessoa_id IS NOT NULL').all(comp.empresa_id);
+    const nomeColab = new Map(colabs.map(c => [Number(c.erp_pessoa_id), c.nome]));
+    const idColab = new Map(colabs.map(c => [Number(c.erp_pessoa_id), c.id]));
+    const nm = (pessoaid, fallback) => nomeColab.get(Number(pessoaid)) || fallback || 'Vendedor ' + pessoaid;
+    const cid = pessoaid => idColab.get(Number(pessoaid)) || null;
+
+    // gerente por loja (p/ rotular o ranking de lojas)
+    const gerRows = db.prepare(`SELECT loja_id, nome FROM colaboradores WHERE empresa_id=? AND ativo=1 AND (premiacao_gestao='gerente' OR funcao_id IN (SELECT id FROM funcoes WHERE nome='Gerente'))`).all(comp.empresa_id);
+    const gerDeLoja = new Map(); gerRows.forEach(g => { if (!gerDeLoja.has(g.loja_id)) gerDeLoja.set(g.loja_id, g.nome); });
+
+    const wantVend = comp.publico === 'vendedor' || comp.publico === 'ambos';
+    const wantGer = comp.publico === 'gerente' || comp.publico === 'ambos';
+
+    if (wantVend) {
+      // Sempre calcula AS DUAS visões (a página do vendedor alterna geral/minha loja; Joe 2026-12-05):
+      //   vendedor_loja = pódio por loja · vendedor_rede = pódio único (rede).
+      const porLoja = new Map(); // lojaId -> itens[]
+      const porPessoa = new Map();
+      for (const r of rows) {
+        const loja = uniToLoja.get(Number(r.uni));
+        const base = { nome: nm(r.pessoaid, r.nome), colaborador_id: cid(r.pessoaid), un: Number(r.un) || 0, rs: Number(r.rs) || 0 };
+        if (loja) {
+          if (!porLoja.has(loja.id)) porLoja.set(loja.id, []);
+          porLoja.get(loja.id).push({ ...base });
+        }
+        const k = Number(r.pessoaid);
+        if (!porPessoa.has(k)) porPessoa.set(k, { nome: base.nome, colaborador_id: base.colaborador_id, un: 0, rs: 0 });
+        const o = porPessoa.get(k); o.un += base.un; o.rs += base.rs;
+      }
+      out.vendedor_loja = lojasRows.filter(l => porLoja.has(l.id)).map(l => ({ loja_id: l.id, loja_nome: l.nome, itens: _rankear(porLoja.get(l.id), comp.medida, comp.premio_modelo, comp.premio_config, piso) }));
+      out.vendedor_rede = _rankear([...porPessoa.values()], comp.medida, comp.premio_modelo, comp.premio_config, piso);
+      out.vendedor = comp.escopo === 'loja' ? out.vendedor_loja : out.vendedor_rede; // back-compat (admin)
+    }
+    if (wantGer) {
+      // ranking de LOJAS (gerente compete pela venda total da loja) — sempre rede
+      const porLoja = new Map();
+      for (const r of rows) {
+        const loja = uniToLoja.get(Number(r.uni)); if (!loja) continue;
+        if (!porLoja.has(loja.id)) porLoja.set(loja.id, { loja_id: loja.id, loja_nome: loja.nome, nome: gerDeLoja.get(loja.id) || loja.nome, un: 0, rs: 0 });
+        const o = porLoja.get(loja.id); o.un += Number(r.un) || 0; o.rs += Number(r.rs) || 0;
+      }
+      out.gerente = _rankear([...porLoja.values()], comp.medida, comp.premio_modelo, comp.premio_config, piso);
+    }
+    return out;
+  } catch (e) {
+    console.error('[ERP] falha em competicaoRanking:', e.message);
+    out.erro = 'Falha ao apurar no ERP: ' + e.message;
+    return out;
+  }
+}
+
+// Busca de fabricantes (laboratórios/marcas) por nome — p/ o seletor de vínculo da competição.
+async function buscarFabricantes(q, limite = 30) {
+  if (!habilitado() || !q || q.trim().length < 2) return [];
+  try {
+    const rows = await erpQuery(
+      `SELECT f.id, p.nome FROM fabricante f JOIN pessoa p ON p.id=f.pessoaid
+       WHERE p.nome ILIKE $1 ORDER BY p.nome LIMIT $2`, ['%' + q.trim() + '%', limite]);
+    return rows.map(r => ({ id: String(r.id), nome: r.nome }));
+  } catch (e) { console.error('[ERP] buscarFabricantes:', e.message); return []; }
+}
+
+// Busca de produto por descrição ou código — p/ o seletor de vínculo da competição.
+async function buscarProdutos(q, limite = 30) {
+  if (!habilitado() || !q || q.trim().length < 2) return [];
+  const t = q.trim();
+  try {
+    const rows = await erpQuery(
+      `SELECT id, codigo, descricao FROM produto
+       WHERE status='A' AND (descricao ILIKE $1 OR CAST(codigo AS text) = $2)
+       ORDER BY descricao LIMIT $3`, ['%' + t + '%', t, limite]);
+    return rows.map(r => ({ id: String(r.id), nome: r.descricao + (r.codigo ? ` (cód ${r.codigo})` : '') }));
+  } catch (e) { console.error('[ERP] buscarProdutos:', e.message); return []; }
+}
+
+// Busca de grupo de remarcação por nome — p/ o seletor de vínculo da competição.
+async function buscarGruposRemarcacao(q, limite = 30) {
+  if (!habilitado() || !q || q.trim().length < 2) return [];
+  try {
+    const rows = await erpQuery(
+      `SELECT id, nome FROM gruporemarcacao WHERE nome ILIKE $1 ORDER BY nome LIMIT $2`, ['%' + q.trim() + '%', limite]);
+    return rows.map(r => ({ id: String(r.id), nome: r.nome }));
+  } catch (e) { console.error('[ERP] buscarGruposRemarcacao:', e.message); return []; }
+}
+
 // Invalida o cache (ex.: após trocar de mês ou re-sincronizar).
 function limparCache() { cache.clear(); }
 
@@ -465,4 +739,7 @@ module.exports = {
   prewarmLoja, totalLojaMesSync, totalVendedorMesSync, mapaVendedoresLojaMesSync,
   detalheVendasMes, serieMensalLoja, totalLojaIntervalo, serieMensalVendedoresLoja,
   mediaGruposLoja, vendasGruposVendedor, vendasGruposLojaMes,
+  mapaGruposVendedoresLojaMes, mapaGruposVendedoresLojaMesSync,
+  unidadesCadernosLojaMes, unidadesCadernosVendedor,
+  competicaoRanking, buscarFabricantes, buscarProdutos, buscarGruposRemarcacao,
 };

@@ -6,8 +6,17 @@ const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
 const { gerarTarefa } = require('./tarefas');
 const syncErp = require('../lib/syncColaboradoresErp');
+const { GRUPO_KEYS } = require('../lib/gruposVenda');
 
 router.use(auth);
+
+// Normaliza os grupos de foco da perfumista: aceita array ou CSV, filtra pelas chaves válidas,
+// devolve CSV (ou null se vazio). Fonte única de "quais grupos a perfumista foca".
+function normGruposPerf(v) {
+  const arr = Array.isArray(v) ? v : String(v || '').split(',');
+  const limpo = [...new Set(arr.map(s => String(s || '').trim()).filter(k => GRUPO_KEYS.includes(k)))];
+  return limpo.length ? limpo.join(',') : null;
+}
 
 // Garante a tabela de lojas adicionais do colaborador (multi-loja) mesmo em bancos já existentes.
 db.exec(`CREATE TABLE IF NOT EXISTS colaborador_lojas (
@@ -52,7 +61,7 @@ function syncEstagiario(empresaId, colabId) {
 router.get('/', (req, res) => {
   const { loja_id, funcao_id } = req.query;
   let q = `
-    SELECT c.id, c.nome, c.email, c.cpf, c.salario, c.admissao, c.nascimento, c.ativo, c.senha_provisoria, c.chefe_setor, c.lideranca, c.conferente, c.perfumista, c.trade, c.tesouraria, c.premiacao_gestao, c.premiacao_caixa, c.id_premiacao, c.payx_cnpj, c.is_estagiario, c.is_socio,
+    SELECT c.id, c.nome, c.email, c.cpf, c.salario, c.admissao, c.nascimento, c.ativo, c.senha_provisoria, c.chefe_setor, c.lideranca, c.conferente, c.perfumista, c.perfumista_grupos, c.trade, c.tesouraria, c.premiacao_gestao, c.premiacao_caixa, c.id_premiacao, c.payx_cnpj, c.is_estagiario, c.is_socio,
       f.nome as funcao, l.nome as loja, c.loja_id, c.funcao_id, c.departamento, c.empresa_registro, c.empresa_atuacao,
       c.telefone, c.endereco, c.apelido, c.contato_emergencia_nome, c.contato_emergencia_telefone, (c.foto IS NOT NULL) as tem_foto,
       c.cep, c.endereco_numero, c.complemento, c.bairro, c.cidade, c.uf, c.num_calcado, c.tam_blusa, c.tam_calca, c.tam_jaleco, c.inicio_loja,
@@ -119,6 +128,7 @@ router.post('/', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) 
   if (req.body.lideranca) db.prepare(`UPDATE colaboradores SET lideranca=1 WHERE id=?`).run(id);
   if (req.body.conferente) db.prepare(`UPDATE colaboradores SET conferente=1 WHERE id=?`).run(id);
   if (req.body.perfumista) db.prepare(`UPDATE colaboradores SET perfumista=1 WHERE id=?`).run(id);
+  if (req.body.perfumista_grupos !== undefined) db.prepare(`UPDATE colaboradores SET perfumista_grupos=? WHERE id=?`).run(normGruposPerf(req.body.perfumista_grupos), id);
   if (req.body.trade) db.prepare(`UPDATE colaboradores SET trade=1 WHERE id=?`).run(id);
   if (req.body.tesouraria) db.prepare(`UPDATE colaboradores SET tesouraria=1 WHERE id=?`).run(id);
   if (req.body.premiacao_gestao) db.prepare(`UPDATE colaboradores SET premiacao_gestao=? WHERE id=?`).run(String(req.body.premiacao_gestao), id);
@@ -169,6 +179,7 @@ router.patch('/:id', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, r
   if (req.body.lideranca !== undefined) db.prepare(`UPDATE colaboradores SET lideranca=? WHERE id=?`).run(req.body.lideranca ? 1 : 0, c.id);
   if (req.body.conferente !== undefined) db.prepare(`UPDATE colaboradores SET conferente=? WHERE id=?`).run(req.body.conferente ? 1 : 0, c.id);
   if (req.body.perfumista !== undefined) db.prepare(`UPDATE colaboradores SET perfumista=? WHERE id=?`).run(req.body.perfumista ? 1 : 0, c.id);
+  if (req.body.perfumista_grupos !== undefined) db.prepare(`UPDATE colaboradores SET perfumista_grupos=? WHERE id=?`).run(normGruposPerf(req.body.perfumista_grupos), c.id);
   if (req.body.trade !== undefined) db.prepare(`UPDATE colaboradores SET trade=? WHERE id=?`).run(req.body.trade ? 1 : 0, c.id);
   if (req.body.tesouraria !== undefined) db.prepare(`UPDATE colaboradores SET tesouraria=? WHERE id=?`).run(req.body.tesouraria ? 1 : 0, c.id);
   if (req.body.premiacao_gestao !== undefined) db.prepare(`UPDATE colaboradores SET premiacao_gestao=? WHERE id=?`).run(String(req.body.premiacao_gestao || ''), c.id);

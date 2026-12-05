@@ -101,6 +101,36 @@ async function todasBatidas({ startDate, endDate, employeeIds = [], employeeId }
   return out;
 }
 
+// Ponto ABERTO agora? (Joe 2026-12-05) — a pessoa está com um segmento de turno em aberto HOJE
+// (bateu entrada e ainda não a saída). Cada registro do Tangerino é um segmento com
+// startDateTimestamp (entrada) e endDateTimestamp (saída, AUSENTE enquanto em aberto).
+//   • aberto  = existe registro de hoje SEM endDateTimestamp
+//   • almoço  = segmento da manhã fechado e nenhum aberto → NÃO aberto
+//   • sem bater = nenhum registro de hoje → NÃO aberto
+// Lança erro se a API falhar (o chamador decide fail-closed). `employeeId` = colaboradores.tangerino_id.
+async function pontoAberto(employeeId, agora = new Date()) {
+  if (!habilitado()) throw new Error('Tangerino não configurado.');
+  if (!employeeId) return { aberto: false, motivo: 'sem_vinculo' };
+  const hojeISO = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  let arr;
+  try {
+    arr = await batidas({ employeeId, startDate: hojeISO, endDate: hojeISO });
+  } catch (e) {
+    // 404 "Cant find punches" = colaborador sem batidas → não está dentro (não é falha da API).
+    if (/404|find punches/i.test(String(e.message || ''))) return { aberto: false, motivo: 'sem_batida' };
+    throw e; // falha real (timeout/500/token) → o chamador bloqueia (fail-closed)
+  }
+  const hojeMeiaNoite = new Date(hojeISO + 'T00:00:00').getTime();
+  // registros cujo dia de trabalho é hoje
+  const doDia = (arr || []).filter(r => {
+    const dw = Number(r.dateWorked) || Number(r.startDateTimestamp) || 0;
+    return dw >= hojeMeiaNoite && dw < hojeMeiaNoite + 86400000;
+  });
+  const abertoReg = doDia.find(r => r.startDateTimestamp && !r.endDateTimestamp);
+  if (abertoReg) return { aberto: true, entrada: Number(abertoReg.startDateTimestamp) || null };
+  return { aberto: false, motivo: doDia.length ? 'fora' : 'sem_batida' };
+}
+
 // Todos os colaboradores (pagina).
 async function todosColaboradores() {
   const out = []; const size = 200;
@@ -138,4 +168,4 @@ function lancarAjuste({ employeeId, dataIni, dataFim, reasonId, status = 'APROVA
   });
 }
 
-module.exports = { habilitado, colaboradores, batidas, espelho, todasBatidas, todosColaboradores, justificativas, motivosAjuste, inserirBatida, lancarAjuste };
+module.exports = { habilitado, colaboradores, batidas, espelho, todasBatidas, pontoAberto, todosColaboradores, justificativas, motivosAjuste, inserirBatida, lancarAjuste };

@@ -41,7 +41,8 @@ router.get('/premiacao-pct', (req, res) => {
   res.json({
     vendedor: premiacaoConfig.getVendedor(req.usuario.empresa_id),
     gerente: premiacaoConfig.getGerente(req.usuario.empresa_id),
-    padrao: { vendedor: premiacaoConfig.VEND_DEF, gerente: premiacaoConfig.GER_DEF },
+    perfumista: premiacaoConfig.getPerfumista(req.usuario.empresa_id),
+    padrao: { vendedor: premiacaoConfig.VEND_DEF, gerente: premiacaoConfig.GER_DEF, perfumista: premiacaoConfig.PERF_DEF },
   });
 });
 // PUT /regras/premiacao-pct — salva os percentuais
@@ -49,6 +50,7 @@ router.put('/premiacao-pct', exigePerfil('RH', 'Supervisor', 'Tesouraria', 'Gest
   const out = {};
   if (req.body.vendedor) out.vendedor = premiacaoConfig.setVendedor(req.usuario.empresa_id, req.body.vendedor);
   if (req.body.gerente) out.gerente = premiacaoConfig.setGerente(req.usuario.empresa_id, req.body.gerente);
+  if (req.body.perfumista) out.perfumista = premiacaoConfig.setPerfumista(req.usuario.empresa_id, req.body.perfumista);
   res.json({ mensagem: 'Percentuais de premiação salvos.', ...out });
 });
 

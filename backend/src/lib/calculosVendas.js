@@ -125,26 +125,57 @@ function ritmoPonderado(meta, vendido, mes, ano, feriados = []) {
   return Math.max(0, Math.round((restante / soma) * pHoje));
 }
 
-// Nota mínima dos indicadores do vendedor (0–100) para ter direito ao teto de 5%.
-// Abaixo disso, mesmo batendo a super meta, o vendedor fica em 4% — porque os
-// indicadores (identificação, cadastro, PBM, vitaminas, campanhas) importam, não só a venda.
+// Nota mínima dos indicadores (0–100) — mantida só para EXIBIÇÃO da nota ponderada.
+// NÃO decide mais o pagamento (ver travaIndicadoresOk abaixo).
 const LIMIAR_INDICADORES = 95;
 
-// Premiação sobre vendas (regra do Grupo Mutti):
-//   • Não bateu a meta (pctMeta < 100%) ................... 3%
-//   • Bateu a super meta (pctSuper ≥ 100%) E nota dos
-//     indicadores ≥ 95% ................................... 5%
-//   • Bateu a meta (mas não a super, OU bateu a super
-//     com indicadores < 95%) .............................. 4%
-// cfg (opcional) = { parcial, meta, sup, limiar } vindo de premiacaoConfig.getVendedor(empresa).
-// Sem cfg, usa os valores históricos (3/4/5, limiar 95) — comportamento inalterado.
-function premiacaoVendas(pctMeta, pctSuper, notaIndicadores, cfg) {
+// Indicadores que TRAVAM a premiação: cada um precisa bater (com tolerância) para o
+// vendedor ter direito a 4%/5%. Se qualquer um falhar, cai para o piso (3%).
+// São chaves ESTRUTURAIS (não "valores" que mudam); a tolerância é que é cadastrável.
+const INDICADORES_TRAVA = ['identificacao', 'vitaminas', 'pbm', 'campanha'];
+
+// Trava dos indicadores (Joe 2026-12-05): cada indicador da trava precisa chegar a
+// `tol` (fração, ex. 0.90 = 90%) da sua meta. ratios = { indicador: ratio(0–1+) } (de
+// ratioIndicador, já na direção certa: ≥1 = bateu de sobra). Indicador SEM meta/ratio
+// = N/P e NÃO trava (não penaliza omissão de cadastro). Retorna true se todos passam.
+function travaIndicadoresOk(ratios, tol = 0.90, chaves = INDICADORES_TRAVA) {
+  for (const k of chaves) {
+    const r = ratios ? ratios[k] : undefined;
+    if (r == null) continue;         // sem meta definida → não entra na trava
+    if (r < tol) return false;       // não chegou à tolerância → trava
+  }
+  return true;
+}
+
+// Premiação sobre vendas (regra do Grupo Mutti, Joe 2026-12-05):
+//   • Não bateu a meta de venda (pctMeta < 100%) .................... piso (3%)
+//   • Bateu a venda mas FALHOU na trava de indicadores ............. piso (3%)
+//   • Bateu a super meta (pctSuper ≥ 100%) + indicadores ok ........ super (5%)
+//   • Bateu a meta + indicadores ok ............................... meta (4%)
+// indOk = booleano da trava (travaIndicadoresOk). cfg = premiacaoConfig.getVendedor(empresa).
+function premiacaoVendas(pctMeta, pctSuper, indOk, cfg) {
   const parcial = cfg?.parcial ?? 3, meta = cfg?.meta ?? 4, sup = cfg?.sup ?? 5;
-  const limiar = cfg?.limiar ?? LIMIAR_INDICADORES;
-  if ((pctMeta || 0) < 100) return parcial;               // não bateu a meta → piso
-  const indOk = (notaIndicadores ?? 0) >= limiar;
-  if ((pctSuper || 0) >= 100 && indOk) return sup;        // super meta + indicadores ok
-  return meta;                                            // meta batida (ou super sem indicadores)
+  if ((pctMeta || 0) < 100) return parcial;   // não bateu a meta de venda → piso
+  if (!indOk) return parcial;                 // bateu a venda mas falhou nos indicadores → piso
+  if ((pctSuper || 0) >= 100) return sup;     // super meta + indicadores → teto
+  return meta;                                // meta + indicadores → 4%
+}
+
+// Premiação da PERFUMISTA sobre as vendas DOS GRUPOS de foco dela (Joe 2026-12-05).
+// Mesma estrutura da premiação do vendedor, mas com faixas próprias e medindo só a
+// performance nos grupos dela — a meta dos grupos é apurada como um indicador
+// (realizado÷meta, com tolerância, via travaIndicadoresOk), por isso `indOk` entra igual.
+//   • Não bateu a meta dos grupos (pctMetaGrupos < 100%) ........... piso (1%)
+//   • Bateu a meta dos grupos mas FALHOU na trava de indicadores ... piso (1%)
+//   • Bateu a super meta dos grupos + indicadores ok .............. super (2%)
+//   • Bateu a meta dos grupos + indicadores ok ................... meta (1,5%)
+// cfg = premiacaoConfig.getPerfumista(empresa) ({piso, meta, sup, ...}).
+function premiacaoPerfumistaGrupos(pctMetaGrupos, pctSuperGrupos, indOk, cfg) {
+  const piso = cfg?.piso ?? 1, meta = cfg?.meta ?? 1.5, sup = cfg?.sup ?? 2;
+  if ((pctMetaGrupos || 0) < 100) return piso;
+  if (!indOk) return piso;
+  if ((pctSuperGrupos || 0) >= 100) return sup;
+  return meta;
 }
 
 // (legado) Indicadores "ok" quando nenhum está avaliado como 'ruim'. Mantido para
@@ -175,9 +206,10 @@ function premiacaoConferenteItensPct(notaChecklist) {
 
 module.exports = {
   ESCALA, FAIXAS_PREMIACAO, FAIXAS_VITAMINAS, LIMIAR_INDICADORES,
-  INDICADORES_INVERTIDOS, ratioIndicador, notaIndicador,
+  INDICADORES_INVERTIDOS, INDICADORES_TRAVA, ratioIndicador, notaIndicador,
   diasNoMes, diaCorrente, calcNotaIndicadores, metaIndividual,
   pct, ritmoNecessario, premiacaoPct, premiacaoVitaminas,
-  pesoDia, somaPesosRestantes, ritmoPonderado, indicadoresOk, premiacaoVendas,
+  pesoDia, somaPesosRestantes, ritmoPonderado, indicadoresOk,
+  travaIndicadoresOk, premiacaoVendas, premiacaoPerfumistaGrupos,
   premiacaoConferenteItensPct,
 };
