@@ -29,13 +29,15 @@ function alertas(empresaId, cidade, ano, mes) {
   const cel = matriz(ctx, g.payload);
   const A = []; const push = (tipo, grave, msg, base, itens) => A.push({ tipo, grave: !!grave, msg, base: base || '', itens: itens || [] });
   const { pessoas, dias, lojas, feriados, regra } = ctx;
+  // Estagiário comum é mão EXTRA: não satisfaz necessidade/função. Estagiário VOLANTE (cobreEfetivo) conta.
+  const conta = p => !p.estagiario || p.cobreEfetivo;
 
   // 1/2/3 — cobertura: faltas por loja/dia + "gente a mais necessária" (pior semana ÷ 5)
   const faltasLoja = {}; let vagasDescobertas = 0; const faltaPorSemana = {};
   for (let di = 0; di < dias.length; di++) {
     for (const lid of Object.keys(lojas)) {
       const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
-      let n = 0; for (let pi = 0; pi < pessoas.length; pi++) { const c = cel[pi][di]; if (TRAB.has(c.t) && c.loja === lid) n++; }
+      let n = 0; for (let pi = 0; pi < pessoas.length; pi++) { const c = cel[pi][di]; if (TRAB.has(c.t) && c.loja === lid && conta(pessoas[pi])) n++; }
       if (n < dem.nec) { const f = dem.nec - n; vagasDescobertas += f; faltaPorSemana[dias[di].semana] = (faltaPorSemana[dias[di].semana] || 0) + f;
         (faltasLoja[lid] = faltasLoja[lid] || []).push({ dia: dias[di].iso, dow: SEM[dias[di].dow], faltam: f }); }
     }
@@ -50,13 +52,48 @@ function alertas(empresaId, cidade, ano, mes) {
   for (let di = 0; di < dias.length; di++) for (const lid of Object.keys(lojas)) {
     const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
     let caixa = 0, perf = 0, entreg = 0;
-    for (let pi = 0; pi < pessoas.length; pi++) { const c = cel[pi][di]; if (!TRAB.has(c.t) || c.loja !== lid) continue; const p = pessoas[pi];
+    for (let pi = 0; pi < pessoas.length; pi++) { const c = cel[pi][di]; if (!TRAB.has(c.t) || c.loja !== lid) continue; const p = pessoas[pi]; if (!conta(p)) continue;
       if (p.funcao === 'Caixa' || p.tambemCaixa) caixa++; if (p.funcao === 'Perfumaria') perf++; if (p.funcao === 'Entregador') entreg++; }
     if (caixa < dem.minCaixa) faltaFuncao.push({ dia: dias[di].iso, loja: lojas[lid].nome, funcao: 'Caixa', faltam: dem.minCaixa - caixa });
     if (perf < dem.minPerf) faltaFuncao.push({ dia: dias[di].iso, loja: lojas[lid].nome, funcao: 'Perfumaria', faltam: dem.minPerf - perf });
     if (entreg < dem.minEntreg) faltaFuncao.push({ dia: dias[di].iso, loja: lojas[lid].nome, funcao: 'Entregador', faltam: dem.minEntreg - entreg });
   }
   if (faltaFuncao.length) push('falta_funcao', true, `Falta função (caixa/perfumaria/entregador) em ${faltaFuncao.length} ocasião(ões).`, 'cadastro de mínimos', faltaFuncao);
+
+  // 4b — TURNO DESCOBERTO: por turma da loja, no dia em que ela vale, conta quem está PRESENTE na faixa
+  // (overlap do horário cadastrado) por função × o mínimo da turma. Estagiário comum não conta; volante conta.
+  const turnoDescoberto = [];
+  const turmasPorLoja = {};
+  try {
+    for (const t of esc.listarTurmas(empresaId)) {
+      if (!t.ativo || !lojas[t.loja_id]) continue;
+      (turmasPorLoja[t.loja_id] = turmasPorLoja[t.loja_id] || []).push(t);
+    }
+  } catch (e) { /* sem turmas cadastradas */ }
+  for (let di = 0; di < dias.length; di++) {
+    const dow = dias[di].dow;
+    for (const lid of Object.keys(turmasPorLoja)) {
+      const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
+      for (const t of turmasPorLoja[lid]) {
+        if (!t.dias[dow]) continue; // turma não vale neste dia da semana
+        const min = t.min_func || {}; if (!Object.keys(min).some(f => min[f] > 0)) continue;
+        const tIni = hNum(t.inicio); const tFim = hNum(t.fim) > tIni ? hNum(t.fim) : tIni + 1;
+        const cont = {}; // função -> nº presentes na faixa
+        for (let pi = 0; pi < pessoas.length; pi++) {
+          const c = cel[pi][di]; if (!TRAB.has(c.t) || c.loja !== lid) continue;
+          const p = pessoas[pi]; if (!conta(p)) continue;
+          if (!presenteNaFaixa(p.horarioSemana, tIni, tFim)) continue;
+          if (p.funcao) cont[p.funcao] = (cont[p.funcao] || 0) + 1;
+          if (p.tambemCaixa && p.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
+        }
+        for (const f of Object.keys(min)) {
+          const falta = (min[f] || 0) - (cont[f] || 0);
+          if (falta > 0) turnoDescoberto.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, turma: t.nome, funcao: f, faltam: falta });
+        }
+      }
+    }
+  }
+  if (turnoDescoberto.length) push('turno_descoberto', true, `${turnoDescoberto.length} turno(s) com função descoberta — turma sem o mínimo de gente na faixa.`, 'cadastro de turmas (mín. por função)', turnoDescoberto);
 
   // 5 — pessoa escalada em loja fechada
   const emFechada = [];
@@ -178,6 +215,18 @@ function horasDoHorario(str, intervalo) {
   if (!n) return null;
   if (n === 1 && tot > 6) tot -= (Number(intervalo) || 1); // faixa única longa: tira o almoço
   return Math.round(tot * 100) / 100;
+}
+
+function hNum(s) { const m = String(s || '').match(/(\d{1,2})/); return m ? Math.min(23, Math.max(0, Number(m[1]))) : 0; }
+// Pessoa presente na faixa [ini,fim) se algum trecho do horário cadastrado sobrepõe. Sem horário = presente o dia todo.
+function presenteNaFaixa(str, ini, fim) {
+  if (!str) return true;
+  let ok = false;
+  String(str).split(/[/;,]+/).forEach(f => {
+    const m = f.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    if (m) { const a = Number(m[1]) + Number(m[2]) / 60; let b = Number(m[3]) + Number(m[4]) / 60; if (b < a) b += 24; if (a < fim && b > ini) ok = true; }
+  });
+  return ok;
 }
 
 // Abonos: domingo além dos compensáveis (ou domingo pago) + plantão de feriado.

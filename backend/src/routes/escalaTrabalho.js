@@ -11,6 +11,7 @@ router.use(auth);
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'RH', 'Supervisor', 'Gerente', 'Subgerente'];
 const emp = req => req.usuario.empresa_id;
 const ok = (res, fn) => { try { res.json(fn()); } catch (e) { res.status(400).json({ erro: e.message }); } };
+const okA = (res, fn) => Promise.resolve().then(fn).then(v => res.json(v)).catch(e => res.status(400).json({ erro: e.message }));
 
 // opções/listas base
 router.get('/opcoes', (req, res) => ok(res, () => ({
@@ -38,6 +39,13 @@ router.delete('/feriados/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () 
 // regras (parâmetros editáveis)
 router.get('/regras', (req, res) => ok(res, () => ({ regras: esc.getRegra(emp(req)) })));
 router.put('/regras', exigePerfil(...GESTAO), (req, res) => ok(res, () => ({ regras: esc.salvarRegra(emp(req), req.body) })));
+
+// turmas (faixas por loja) + curva de movimento do ERP + sugestão híbrida do nº por turma
+router.get('/turmas', (req, res) => ok(res, () => ({ turmas: esc.listarTurmas(emp(req), req.query.loja || undefined) })));
+router.post('/turmas', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarTurma(emp(req), req.body)));
+router.delete('/turmas/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.excluirTurma(emp(req), Number(req.params.id))));
+router.get('/turmas-sugestao', (req, res) => okA(res, () => esc.sugerirTurmas(emp(req), req.query.loja, Number(req.query.dias) || 90)));
+router.get('/movimento', (req, res) => okA(res, () => esc.curvaMovimentoLoja(emp(req), req.query.loja, Number(req.query.dias) || 90)));
 
 // ── grade: gerar / ler / alertas / ajuste manual / previsão de férias ─────────────────────
 const CAM = (req, k) => req.query[k] || (req.body && req.body[k]);

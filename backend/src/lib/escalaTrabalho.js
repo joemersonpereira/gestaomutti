@@ -3,6 +3,7 @@
 // escala (esc_*). Nada escreve no ERP. Toda regra legal e geração ficam em libs separadas (fatias 2 e 3).
 const db = require('../db/connection');
 const { randomUUID } = require('crypto');
+const { erpQuery, habilitado } = require('../db/erp');
 
 const DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const FUNCOES_ESCALA = ['Balcão', 'Caixa', 'Perfumaria', 'Entregador', 'Online', 'Aux. de loja'];
@@ -37,6 +38,7 @@ const DEF_LOJA = {
   min_entregador: Array(7).fill(0),
   min_online: Array(7).fill(0),
   fecham_noite: Array(7).fill(0),
+  moto_taxi_entregador: Array(7).fill(0),
 };
 
 function cfgLoja(row) {
@@ -52,6 +54,7 @@ function cfgLoja(row) {
     min_entregador: parse7(row.min_entregador_json, DEF_LOJA.min_entregador),
     min_online: parse7(row.min_online_json, DEF_LOJA.min_online),
     fecham_noite: parse7(row.fecham_noite_json, DEF_LOJA.fecham_noite),
+    moto_taxi_entregador: parse7(row.moto_taxi_entregador_json, DEF_LOJA.moto_taxi_entregador),
   };
 }
 
@@ -71,6 +74,10 @@ function listarLojas(empresaId, cidade) {
 
 function salvarLoja(empresaId, lojaId, b) {
   b = b || {};
+  // Correção da CIDADE da loja (fonte do agrupamento da escala). Vem de `lojas.cidade` — master data.
+  if (b.cidade != null && String(b.cidade).trim()) {
+    db.prepare('UPDATE lojas SET cidade=? WHERE id=? AND empresa_id=?').run(String(b.cidade).trim(), lojaId, empresaId);
+  }
   const c = {
     atividade: b.atividade === 'comercio' ? 'comercio' : 'farmacia',
     abre: norm7(b.abre, 0), abertura: norm7(b.abertura, ''), fechamento: norm7(b.fechamento, ''),
@@ -78,19 +85,22 @@ function salvarLoja(empresaId, lojaId, b) {
     min_perfumista: norm7(b.min_perfumista, 0), min_entregador: norm7(b.min_entregador, 0),
     min_online: norm7(b.min_online, 0),
     fecham_noite: norm7(b.fecham_noite, 0),
+    moto_taxi_entregador: norm7(b.moto_taxi_entregador, 0),
   };
   db.prepare(`INSERT INTO esc_loja
     (loja_id, empresa_id, atividade, abre_json, abertura_json, fechamento_json, necessidade_json,
-     min_caixa_json, min_perfumista_json, min_entregador_json, min_online_json, fecham_noite_json, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+     min_caixa_json, min_perfumista_json, min_entregador_json, min_online_json, fecham_noite_json, moto_taxi_entregador_json, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(loja_id) DO UPDATE SET atividade=excluded.atividade, abre_json=excluded.abre_json,
       abertura_json=excluded.abertura_json, fechamento_json=excluded.fechamento_json,
       necessidade_json=excluded.necessidade_json, min_caixa_json=excluded.min_caixa_json,
       min_perfumista_json=excluded.min_perfumista_json, min_entregador_json=excluded.min_entregador_json,
-      min_online_json=excluded.min_online_json, fecham_noite_json=excluded.fecham_noite_json, atualizado_em=datetime('now')`)
+      min_online_json=excluded.min_online_json, fecham_noite_json=excluded.fecham_noite_json,
+      moto_taxi_entregador_json=excluded.moto_taxi_entregador_json, atualizado_em=datetime('now')`)
     .run(lojaId, empresaId, c.atividade, JSON.stringify(c.abre), JSON.stringify(c.abertura),
       JSON.stringify(c.fechamento), JSON.stringify(c.necessidade), JSON.stringify(c.min_caixa),
-      JSON.stringify(c.min_perfumista), JSON.stringify(c.min_entregador), JSON.stringify(c.min_online), JSON.stringify(c.fecham_noite));
+      JSON.stringify(c.min_perfumista), JSON.stringify(c.min_entregador), JSON.stringify(c.min_online), JSON.stringify(c.fecham_noite),
+      JSON.stringify(c.moto_taxi_entregador));
   return { ok: true };
 }
 
@@ -104,7 +114,7 @@ function listarPessoas(empresaId, cidade) {
     SELECT c.id, c.nome, c.loja_id AS loja_colab, c.perfumista, c.is_estagiario, f.nome AS funcao_cadastro,
       p.loja_base_id, p.volante, p.funcao_escala, p.horario_semana, p.fecha_noite,
       p.domingo_quinzenal, p.tambem_caixa, p.ativo AS esc_ativo,
-      p.regime, p.carga_semanal_horas, p.pode_domingo, p.estagiario,
+      p.regime, p.carga_semanal_horas, p.pode_domingo, p.estagiario, p.cobre_efetivo,
       lb.cidade AS cidade_base, lc.cidade AS cidade_colab
     FROM colaboradores c
     LEFT JOIN funcoes f ON f.id=c.funcao_id
@@ -130,6 +140,7 @@ function listarPessoas(empresaId, cidade) {
       regime: r.regime || (estag ? '6x1' : ''),               // estagiário default 6x1; '' = usa o global
       carga_semanal_horas: r.carga_semanal_horas != null ? Number(r.carga_semanal_horas) : (estag ? 30 : null),
       pode_domingo: r.pode_domingo != null ? !!r.pode_domingo : estag, // estagiário pode domingo por padrão
+      cobre_efetivo: !!r.cobre_efetivo, // estagiário volante: pode assumir vaga de efetivo (conta na necessidade)
       cidade: cid || '',
     };
   });
@@ -142,19 +153,19 @@ function salvarPessoa(empresaId, colaboradorId, b) {
   const nNull = v => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v));
   db.prepare(`INSERT INTO esc_pessoa
     (colaborador_id, empresa_id, loja_base_id, volante, funcao_escala, horario_semana, fecha_noite,
-     domingo_quinzenal, tambem_caixa, ativo, regime, carga_semanal_horas, pode_domingo, estagiario, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+     domingo_quinzenal, tambem_caixa, ativo, regime, carga_semanal_horas, pode_domingo, estagiario, cobre_efetivo, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(colaborador_id) DO UPDATE SET loja_base_id=excluded.loja_base_id, volante=excluded.volante,
       funcao_escala=excluded.funcao_escala, horario_semana=excluded.horario_semana,
       fecha_noite=excluded.fecha_noite, domingo_quinzenal=excluded.domingo_quinzenal,
       tambem_caixa=excluded.tambem_caixa, ativo=excluded.ativo, regime=excluded.regime,
       carga_semanal_horas=excluded.carga_semanal_horas, pode_domingo=excluded.pode_domingo,
-      estagiario=excluded.estagiario, atualizado_em=datetime('now')`)
+      estagiario=excluded.estagiario, cobre_efetivo=excluded.cobre_efetivo, atualizado_em=datetime('now')`)
     .run(colaboradorId, empresaId, volante ? null : (b.loja_base_id || null), volante,
       S(b.funcao_escala), S(b.horario_semana), b.fecha_noite ? 1 : 0,
       b.domingo_quinzenal ? 1 : 0, b.tambem_caixa ? 1 : 0, b.ativo === false ? 0 : 1,
       (b.regime === '5x2' || b.regime === '6x1') ? b.regime : null, nNull(b.carga_semanal_horas),
-      b.pode_domingo ? 1 : 0, b.estagiario ? 1 : 0);
+      b.pode_domingo ? 1 : 0, b.estagiario ? 1 : 0, b.cobre_efetivo ? 1 : 0);
   return { ok: true };
 }
 
@@ -221,6 +232,7 @@ const DEF_REGRA = {
   domingos_compensaveis_mes: 2, abono_domingo: 110, abono_feriado_permitido: 110, abono_feriado_vedado: 130,
   jornada_max_dom_fer: 6, descanso_min_horas: 11,
   carga_semanal_horas: 42, intervalo_horas: 1, // 5x2 = 42h (44h − 2h, diluídas nos 5 dias); almoço p/ a saída
+  vendas_hora_pessoa: 22, // produtividade p/ sugerir nº por turma: pessoas = pico vendas/h da faixa ÷ este nº
 };
 // Jornada ALVO por dia trabalhado = carga da semana / dias do regime (5x2→5, 6x1→6). É aqui que a redução
 // de 2h "se dilui": 42h / 5 = 8,4h = 8h24/dia (Joe 2026-12-02).
@@ -244,6 +256,7 @@ function getRegra(empresaId) {
     descanso_min_horas: r.descanso_min_horas,
     carga_semanal_horas: r.carga_semanal_horas != null ? Number(r.carga_semanal_horas) : DEF_REGRA.carga_semanal_horas,
     intervalo_horas: r.intervalo_horas != null ? Number(r.intervalo_horas) : DEF_REGRA.intervalo_horas,
+    vendas_hora_pessoa: r.vendas_hora_pessoa != null ? Number(r.vendas_hora_pessoa) : DEF_REGRA.vendas_hora_pessoa,
     padrao: false,
   };
 }
@@ -253,21 +266,22 @@ function salvarRegra(empresaId, b) {
   db.prepare(`INSERT INTO esc_regra
     (empresa_id, regime, max_dias_seguidos, max_domingos_seguidos, preferir_domingos_alternados,
      domingos_compensaveis_mes, abono_domingo, abono_feriado_permitido, abono_feriado_vedado,
-     jornada_max_dom_fer, descanso_min_horas, carga_semanal_horas, intervalo_horas, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+     jornada_max_dom_fer, descanso_min_horas, carga_semanal_horas, intervalo_horas, vendas_hora_pessoa, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(empresa_id) DO UPDATE SET regime=excluded.regime, max_dias_seguidos=excluded.max_dias_seguidos,
       max_domingos_seguidos=excluded.max_domingos_seguidos, preferir_domingos_alternados=excluded.preferir_domingos_alternados,
       domingos_compensaveis_mes=excluded.domingos_compensaveis_mes, abono_domingo=excluded.abono_domingo,
       abono_feriado_permitido=excluded.abono_feriado_permitido, abono_feriado_vedado=excluded.abono_feriado_vedado,
       jornada_max_dom_fer=excluded.jornada_max_dom_fer, descanso_min_horas=excluded.descanso_min_horas,
       carga_semanal_horas=excluded.carga_semanal_horas, intervalo_horas=excluded.intervalo_horas,
-      atualizado_em=datetime('now')`)
+      vendas_hora_pessoa=excluded.vendas_hora_pessoa, atualizado_em=datetime('now')`)
     .run(empresaId, b.regime === '6x1' ? '6x1' : '5x2', n(b.max_dias_seguidos, d.max_dias_seguidos),
       n(b.max_domingos_seguidos, d.max_domingos_seguidos), b.preferir_domingos_alternados === false ? 0 : 1,
       n(b.domingos_compensaveis_mes, d.domingos_compensaveis_mes), n(b.abono_domingo, d.abono_domingo),
       n(b.abono_feriado_permitido, d.abono_feriado_permitido), n(b.abono_feriado_vedado, d.abono_feriado_vedado),
       n(b.jornada_max_dom_fer, d.jornada_max_dom_fer), n(b.descanso_min_horas, d.descanso_min_horas),
-      n(b.carga_semanal_horas, d.carga_semanal_horas), n(b.intervalo_horas, d.intervalo_horas));
+      n(b.carga_semanal_horas, d.carga_semanal_horas), n(b.intervalo_horas, d.intervalo_horas),
+      n(b.vendas_hora_pessoa, d.vendas_hora_pessoa));
   return getRegra(empresaId);
 }
 
@@ -291,8 +305,92 @@ function setCobertura(empresaId, { cidade, data, texto, usuario } = {}) {
   return { ok: true, texto: t };
 }
 
+// ---- TURMAS (faixas que cobrem o expediente; nº híbrido: ERP sugere pela curva, gestão ajusta) ---
+function parseDias(j) { try { const a = JSON.parse(j); return Array.isArray(a) && a.length === 7 ? a.map(x => x ? 1 : 0) : [1, 1, 1, 1, 1, 1, 0]; } catch { return [1, 1, 1, 1, 1, 1, 0]; } }
+function parseMinFunc(j) { try { const o = JSON.parse(j); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch { return {}; } }
+const hNum = s => { const m = String(s || '').match(/(\d{1,2})/); return m ? Math.min(23, Math.max(0, Number(m[1]))) : 0; };
+
+function listarTurmas(empresaId, lojaId) {
+  const where = lojaId ? ' AND loja_id=?' : '';
+  const params = lojaId ? [empresaId, lojaId] : [empresaId];
+  return db.prepare(`SELECT * FROM esc_turma WHERE empresa_id=?${where} ORDER BY loja_id, ordem, inicio`).all(...params)
+    .map(r => ({
+      id: r.id, loja_id: r.loja_id, nome: r.nome, inicio: r.inicio, fim: r.fim,
+      dias: parseDias(r.dias_json), min_func: parseMinFunc(r.min_func_json),
+      ordem: r.ordem || 0, ativo: r.ativo == null ? true : !!r.ativo,
+    }));
+}
+function salvarTurma(empresaId, b) {
+  b = b || {};
+  if (!b.loja_id || !b.nome || !b.inicio || !b.fim) throw new Error('Informe loja, nome, início e fim.');
+  const dias = JSON.stringify((Array.isArray(b.dias) ? b.dias : [1, 1, 1, 1, 1, 1, 0]).slice(0, 7).map(x => x ? 1 : 0));
+  const minFunc = {}; const mf = b.min_func || {};
+  Object.keys(mf).forEach(k => { const n = Number(mf[k]); if (n > 0) minFunc[k] = Math.round(n); });
+  if (b.id) {
+    db.prepare(`UPDATE esc_turma SET loja_id=?, nome=?, inicio=?, fim=?, dias_json=?, min_func_json=?, ordem=?, ativo=?, atualizado_em=datetime('now') WHERE id=? AND empresa_id=?`)
+      .run(b.loja_id, String(b.nome).trim(), b.inicio, b.fim, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1, b.id, empresaId);
+    return { ok: true, id: b.id };
+  }
+  const r = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, ordem, ativo) VALUES (?,?,?,?,?,?,?,?,?)`)
+    .run(empresaId, b.loja_id, String(b.nome).trim(), b.inicio, b.fim, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1);
+  return { ok: true, id: r.lastInsertRowid };
+}
+function excluirTurma(empresaId, id) {
+  db.prepare('DELETE FROM esc_turma WHERE id=? AND empresa_id=?').run(id, empresaId);
+  return { ok: true };
+}
+
+// Curva de movimento do ERP: média de vendas/hora por (dow, hora) nos últimos N dias (status F/D).
+// pgdow: 0=Dom..6=Sáb. ERP é SOMENTE LEITURA. Fallback gracioso: ERP off/sem unidade → disponivel:false.
+async function curvaMovimentoLoja(empresaId, lojaId, janelaDias = 90) {
+  const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=? AND empresa_id=?').get(lojaId, empresaId);
+  const uni = loja && loja.erp_unidadenegocio_id;
+  if (!habilitado() || !uni) return { disponivel: false, curva: {}, janelaDias };
+  try {
+    const rows = await erpQuery(
+      `WITH base AS (
+         SELECT date_trunc('day', datahorafechamento) d,
+                EXTRACT(dow  FROM datahorafechamento)::int dow,
+                EXTRACT(hour FROM datahorafechamento)::int h,
+                COUNT(*) ct
+         FROM venda
+         WHERE status IN ('F','D') AND unidadenegocioid=$1
+           AND datahorafechamento >= now() - ($2::text || ' days')::interval
+         GROUP BY 1,2,3)
+       SELECT dow, h, ROUND(AVG(ct),1)::float AS media FROM base GROUP BY dow, h ORDER BY dow, h`,
+      [Number(uni), String(janelaDias)]
+    );
+    const curva = {}; (rows || []).forEach(r => { (curva[r.dow] = curva[r.dow] || {})[r.h] = Number(r.media) || 0; });
+    return { disponivel: true, curva, janelaDias };
+  } catch (e) {
+    return { disponivel: false, curva: {}, janelaDias, erro: e.message };
+  }
+}
+
+// Sugere nº de pessoas por turma = pico de vendas/hora na faixa (entre os dias ativos) ÷ produtividade.
+async function sugerirTurmas(empresaId, lojaId, janelaDias = 90) {
+  const turmas = listarTurmas(empresaId, lojaId);
+  const prod = Number(getRegra(empresaId).vendas_hora_pessoa) || DEF_REGRA.vendas_hora_pessoa;
+  const mov = await curvaMovimentoLoja(empresaId, lojaId, janelaDias);
+  const turmasOut = turmas.map(t => {
+    if (!mov.disponivel) return { id: t.id, sugerido: null, pico: null };
+    const iH = hNum(t.inicio), fH = hNum(t.fim); const fim = fH > iH ? fH : iH + 1;
+    let pico = 0;
+    t.dias.forEach((on, idx) => {
+      if (!on) return;
+      const pgdow = (idx + 1) % 7; // idx0=Seg→1 ... idx5=Sáb→6, idx6=Dom→0
+      const porHora = mov.curva[pgdow] || {};
+      for (let h = iH; h < fim; h++) { if ((porHora[h] || 0) > pico) pico = porHora[h]; }
+    });
+    const sugerido = pico > 0 ? Math.max(1, Math.ceil(pico / prod)) : 0;
+    return { id: t.id, sugerido, pico: Math.round(pico) };
+  });
+  return { disponivel: mov.disponivel, produtividade: prod, janelaDias, turmas: turmasOut };
+}
+
 module.exports = {
   DIAS, FUNCOES_ESCALA, coberturas, setCobertura,
+  listarTurmas, salvarTurma, excluirTurma, curvaMovimentoLoja, sugerirTurmas,
   cidades, listarLojas, salvarLoja, listarPessoas, salvarPessoa,
   listarFerias, salvarFerias, excluirFerias,
   listarFeriados, salvarFeriado, excluirFeriado,

@@ -58,9 +58,11 @@ function carregar(empresaId, cidade, ano, mes) {
   const pessoas = pessoasAll.filter(p => p.volante || (p.loja_base_id && idsLoja.has(p.loja_base_id))).map(p => ({
     id: p.colaborador_id, nome: p.nome, lojaBase: p.loja_base_id, volante: p.volante,
     funcao: p.funcao_escala || '', fechaNoite: p.fecha_noite, domQuinzenal: p.domingo_quinzenal,
-    tambemCaixa: p.tambem_caixa, entrada: horaNum(p.horario_semana),
+    tambemCaixa: p.tambem_caixa, entrada: horaNum(p.horario_semana), horarioSemana: p.horario_semana || '',
     // Escala v2: regime próprio (null = global), pode trabalhar domingo, e estagiário (fora da necessidade CLT).
     regime: p.regime || null, podeDomingo: !!p.pode_domingo, estagiario: !!p.estagiario,
+    // Escala v3: estagiário VOLANTE (cobre_efetivo) — experiente, PODE assumir vaga de efetivo (conta na necessidade/função).
+    cobreEfetivo: !!p.cobre_efetivo,
   }));
   const dias = montarDias(ano, mes);
   // férias → mapa colaborador→Set(dias)
@@ -95,7 +97,7 @@ function demandaDia(loja, dia, feriados) {
     nec: abre ? (loja.necessidade[dow] || 0) : 0,
     minCaixa: abre ? (loja.min_caixa[dow] || 0) : 0,
     minPerf: abre ? (loja.min_perfumista[dow] || 0) : 0,
-    minEntreg: abre ? (loja.min_entregador[dow] || 0) : 0,
+    minEntreg: abre ? ((loja.moto_taxi_entregador && loja.moto_taxi_entregador[dow]) ? 0 : (loja.min_entregador[dow] || 0)) : 0,
     minOnline: abre ? ((loja.min_online && loja.min_online[dow]) || 0) : 0,
     fechamNoite: abre ? (loja.fecham_noite[dow] || 0) : 0,
     fechaHora: horaNum(loja.fechamento[dow]), abreHora: horaNum(loja.abertura[dow]),
@@ -145,7 +147,9 @@ function custoDia(ctx, cel, di) {
     for (let pi = 0; pi < pessoas.length; pi++) {
       const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
       const p = pessoas[pi];
-      if (!p.estagiario) n++;                 // estagiário é mão EXTRA: não conta na necessidade CLT da loja
+      // estagiário comum é mão EXTRA: não satisfaz necessidade nem função. Estagiário VOLANTE (cobreEfetivo) conta.
+      if (p.estagiario && !p.cobreEfetivo) continue;
+      n++;
       if (p.funcao === 'Caixa' || p.tambemCaixa) caixa++;
       if (p.funcao === 'Perfumaria') perf++;
       if (p.funcao === 'Entregador') entreg++;

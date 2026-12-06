@@ -248,9 +248,10 @@ function Cadastros({ API, cidade, ano, opc }) {
   const [sub, setSub] = useState('lojas');
   return (
     <div>
-      <Tabs itens={[['lojas', '🏪 Lojas'], ['pessoas', '🧑‍🤝‍🧑 Pessoas'], ['ferias', '🏖️ Férias'], ['feriados', '📆 Feriados'], ['regras', '⚙️ Regras']]} ativa={sub} onChange={setSub} />
-      {sub === 'lojas' && <CadLojas API={API} cidade={cidade} />}
+      <Tabs itens={[['lojas', '🏪 Lojas'], ['pessoas', '🧑‍🤝‍🧑 Pessoas'], ['turmas', '⏰ Turmas'], ['ferias', '🏖️ Férias'], ['feriados', '📆 Feriados'], ['regras', '⚙️ Regras']]} ativa={sub} onChange={setSub} />
+      {sub === 'lojas' && <CadLojas API={API} cidade={cidade} opc={opc} />}
       {sub === 'pessoas' && <CadPessoas API={API} cidade={cidade} opc={opc} />}
+      {sub === 'turmas' && <CadTurmas API={API} cidade={cidade} opc={opc} />}
       {sub === 'ferias' && <CadFerias API={API} cidade={cidade} />}
       {sub === 'feriados' && <CadFeriados API={API} cidade={cidade} ano={ano} />}
       {sub === 'regras' && <CadRegras API={API} />}
@@ -260,12 +261,12 @@ function Cadastros({ API, cidade, ano, opc }) {
 
 function arrInput(arr, i, v, set) { const a = arr.slice(); a[i] = v; set(a); }
 
-function CadLojas({ API, cidade }) {
+function CadLojas({ API, cidade, opc }) {
   const [lojas, setLojas] = useState([]);
   const [edit, setEdit] = useState(null);
   const carregar = useCallback(() => API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {}), [API, cidade]);
   useEffect(() => { carregar(); }, [carregar]);
-  const salvar = (l) => API.put(`/escala-trabalho/lojas/${l.loja_id}`, l.config && l.config.atividade ? { atividade: l.config.atividade, ...l.config } : l).then(() => { setEdit(null); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro'));
+  const salvar = (l) => { const body = l.config && l.config.atividade ? { atividade: l.config.atividade, ...l.config } : { ...l }; body.cidade = l.cidade; return API.put(`/escala-trabalho/lojas/${l.loja_id}`, body).then(() => { setEdit(null); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
   return (
     <div>
       {lojas.map(l => (
@@ -274,30 +275,39 @@ function CadLojas({ API, cidade }) {
             <div><b>{l.nome}</b> <span style={{ fontSize: 11, color: CORES.suave }}>{l.cidade} · {l.config.atividade}{l.configurada ? '' : ' · (não configurada)'}</span></div>
             <button style={UI.btn} onClick={() => setEdit(edit === l.loja_id ? null : { ...l, config: { ...l.config } })}>{edit && edit.loja_id === l.loja_id ? 'Fechar' : 'Editar'}</button>
           </div>
-          {edit && edit.loja_id === l.loja_id && <LojaForm edit={edit} setEdit={setEdit} onSalvar={salvar} />}
+          {edit && edit.loja_id === l.loja_id && <LojaForm edit={edit} setEdit={setEdit} onSalvar={salvar} cidades={(opc && opc.cidades) || []} />}
           {!(edit && edit.loja_id === l.loja_id) && <div style={{ fontSize: 11, color: CORES.suave, marginTop: 4 }}>Necessidade: {l.config.necessidade.join('/')} · Caixa: {l.config.min_caixa.join('/')}</div>}
         </div>
       ))}
     </div>
   );
 }
-function LojaForm({ edit, setEdit, onSalvar }) {
-  const c = edit.config; const set = (k, v) => setEdit({ ...edit, config: { ...c, [k]: v } });
-  const Row = ({ lbl, k, type = 'number' }) => (
+function LojaRow({ lbl, k, type = 'number', c, set }) {
+  return (
     <tr><td style={{ ...UI.td, fontWeight: 600 }}>{lbl}</td>{SEM.map((_, i) => (
       <td key={i} style={{ ...UI.td, padding: 2 }}><input style={{ ...UI.inp, width: type === 'text' ? 54 : 40, padding: '4px 5px', fontSize: 11 }} value={c[k][i] ?? ''} onChange={e => set(k, (() => { const a = c[k].slice(); a[i] = type === 'number' ? Number(e.target.value) : e.target.value; return a; })())} /></td>
     ))}</tr>
   );
+}
+function LojaForm({ edit, setEdit, onSalvar, cidades = [] }) {
+  const c = edit.config; const set = (k, v) => setEdit({ ...edit, config: { ...c, [k]: v } });
   return (
     <div style={{ marginTop: 10, overflowX: 'auto' }}>
-      <label style={{ ...UI.fld, marginBottom: 8 }}>Atividade
-        <select style={{ ...UI.inp, width: 140 }} value={c.atividade} onChange={e => set('atividade', e.target.value)}><option value="farmacia">Farmácia</option><option value="comercio">Comércio</option></select>
-      </label>
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 8 }}>
+        <label style={UI.fld}>Cidade
+          <input style={{ ...UI.inp, width: 180 }} list="esc-cidades" value={edit.cidade || ''} placeholder="ex.: Esplanada-BA" onChange={e => setEdit({ ...edit, cidade: e.target.value })} />
+          <datalist id="esc-cidades">{cidades.map(x => <option key={x} value={x} />)}</datalist>
+        </label>
+        <label style={UI.fld}>Atividade
+          <select style={{ ...UI.inp, width: 140 }} value={c.atividade} onChange={e => set('atividade', e.target.value)}><option value="farmacia">Farmácia</option><option value="comercio">Comércio</option></select>
+        </label>
+      </div>
       <table style={UI.tabela}><thead><tr><th style={UI.th}></th>{SEM.map(s => <th key={s} style={{ ...UI.th, textAlign: 'center' }}>{s}</th>)}</tr></thead>
         <tbody>
-          <Row lbl="Abre? (1/0)" k="abre" /><Row lbl="Abertura" k="abertura" type="text" /><Row lbl="Fechamento" k="fechamento" type="text" />
-          <Row lbl="Necessidade" k="necessidade" /><Row lbl="Mín. caixa" k="min_caixa" /><Row lbl="Mín. perfumista" k="min_perfumista" />
-          <Row lbl="Mín. entregador" k="min_entregador" /><Row lbl="Mín. online" k="min_online" /><Row lbl="Fecham à noite" k="fecham_noite" />
+          <LojaRow lbl="Abre? (1/0)" k="abre" c={c} set={set} /><LojaRow lbl="Abertura" k="abertura" type="text" c={c} set={set} /><LojaRow lbl="Fechamento" k="fechamento" type="text" c={c} set={set} />
+          <LojaRow lbl="Necessidade" k="necessidade" c={c} set={set} /><LojaRow lbl="Mín. caixa" k="min_caixa" c={c} set={set} /><LojaRow lbl="Mín. perfumista" k="min_perfumista" c={c} set={set} />
+          <LojaRow lbl="Mín. entregador" k="min_entregador" c={c} set={set} /><LojaRow lbl="Mín. online" k="min_online" c={c} set={set} /><LojaRow lbl="Fecham à noite" k="fecham_noite" c={c} set={set} />
+          <LojaRow lbl="Moto-táxi cobre entreg." k="moto_taxi_entregador" c={c} set={set} />
         </tbody>
       </table>
       <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent', marginTop: 8 }} onClick={() => onSalvar(edit)}>Salvar loja</button>
@@ -305,52 +315,200 @@ function LojaForm({ edit, setEdit, onSalvar }) {
   );
 }
 
+// Componentes em escopo de módulo (NÃO definir dentro do render: recria o input a cada tecla e perde o foco).
+function Pill({ on, onClick, title, children }) {
+  return (
+    <button type="button" onClick={onClick} title={title} style={{
+      border: `1px solid ${on ? CORES.marca : CORES.bordaInp}`, background: on ? CORES.verdeClaro : '#fff',
+      color: on ? CORES.marcaEsc : CORES.suave, borderRadius: 999, padding: '4px 10px', fontSize: 11.5,
+      fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
+    }}>{on ? '✓ ' : ''}{children}</button>
+  );
+}
+function Fld({ lbl, children }) {
+  return <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10.5, color: CORES.suave, fontWeight: 700 }}>{lbl}{children}</label>;
+}
+
 function CadPessoas({ API, cidade, opc }) {
   const [pessoas, setPessoas] = useState([]);
   const [lojas, setLojas] = useState([]);
   const [regra, setRegra] = useState({});
+  const [busca, setBusca] = useState('');
+  const [fLoja, setFLoja] = useState('');
   const carregar = useCallback(() => {
     API.get('/escala-trabalho/pessoas', { params: { cidade } }).then(r => setPessoas(r.data.pessoas || [])).catch(() => {});
     API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {});
     API.get('/escala-trabalho/regras').then(r => setRegra(r.data.regras || r.data || {})).catch(() => {});
   }, [API, cidade]);
   useEffect(() => { carregar(); }, [carregar]);
-  const salvar = (p) => API.put(`/escala-trabalho/pessoas/${p.colaborador_id}`, p).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro'));
-  const upd = (i, k, v) => setPessoas(ps => ps.map((p, j) => j === i ? { ...p, [k]: v } : p));
+  const salvar = (p) => { const { _dirty, ...rest } = p; return API.put(`/escala-trabalho/pessoas/${p.colaborador_id}`, rest).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro')); };
+  const upd = (id, k, v) => setPessoas(ps => ps.map(p => p.colaborador_id === id ? { ...p, [k]: v, _dirty: true } : p));
   // jornada ALVO/dia = carga ÷ dias do regime (5x2=42h→8h24; estagiário 30h/6x1→5h). hh:mm p/ mostrar.
   const cargaGlobal = Number(regra.carga_semanal_horas) || 42;
   const alvoDia = (p) => { const regime = p.regime || regra.regime || '5x2'; const dias = regime === '6x1' ? 6 : 5; const carga = (p.carga_semanal_horas != null ? Number(p.carga_semanal_horas) : (p.estagiario ? 30 : cargaGlobal)); return Math.round((carga / dias) * 100) / 100; };
   const horasDia = (str) => { if (!str) return null; let t = 0, n = 0; String(str).split(/[/;,]+/).forEach(f => { const m = f.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/); if (m) { n++; const a = Number(m[1]) + Number(m[2]) / 60; let d = (Number(m[3]) + Number(m[4]) / 60) - a; if (d < 0) d += 24; t += d; } }); if (!n) return null; if (n === 1 && t > 6) t -= (Number(regra.intervalo_horas) || 1); return Math.round(t * 100) / 100; };
   const hhmm = (h) => { if (h == null) return '—'; const H = Math.floor(h); const M = Math.round((h - H) * 60); return M ? `${H}h${String(M).padStart(2, '0')}` : `${H}h`; };
+  const lojaNome = (id) => { const l = lojas.find(x => x.loja_id === id); return l ? (l.apelido || l.nome) : null; };
+
+  const q = busca.trim().toLowerCase();
+  const lista = pessoas.filter(p =>
+    (!q || String(p.nome || '').toLowerCase().includes(q) || String(p.funcao_cadastro || '').toLowerCase().includes(q)) &&
+    (!fLoja || (fLoja === '__volante' ? p.volante : (!p.volante && p.loja_base_id === fLoja)))
+  );
+
+  const selInp = { ...UI.inp, padding: '5px 7px', fontSize: 12, width: '100%' };
+
   return (
-    <div style={{ ...UI.card, overflowX: 'auto' }}>
-      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 8 }}>As pessoas vêm do cadastro de colaboradores. <b>Estagiário</b> entra na escala com regime próprio (6x1, carga própria, pode domingo, fora da necessidade CLT). <b>Função Online</b> p/ atendimento online. O <b>alvo</b> embaixo do horário é a jornada/dia da carga. Salva ao clicar ✓.</div>
-      <table style={UI.tabela}>
-        <thead><tr>{['Pessoa', 'Função cad.', 'Loja base', 'Volante', 'Função escala', 'Horário semana', 'Estag.', 'Regime', 'Pode dom.', 'Carga sem.', 'Fecha noite', 'Dom. quinz.', 'Faz caixa', ''].map(h => <th key={h} style={UI.th}>{h}</th>)}</tr></thead>
-        <tbody>
-          {pessoas.map((p, i) => (
-            <tr key={p.colaborador_id}>
-              <td style={{ ...UI.td, fontWeight: 600, whiteSpace: 'nowrap' }}>{p.nome}</td>
-              <td style={{ ...UI.td, color: CORES.suave }}>{p.funcao_cadastro}</td>
-              <td style={UI.td}><select style={{ ...UI.inp, padding: '3px 5px', fontSize: 11 }} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(i, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></td>
-              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.volante} onChange={e => upd(i, 'volante', e.target.checked)} /></td>
-              <td style={UI.td}><select style={{ ...UI.inp, padding: '3px 5px', fontSize: 11 }} value={p.funcao_escala || ''} onChange={e => upd(i, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></td>
-              <td style={UI.td}>
-                <input style={{ ...UI.inp, padding: '3px 5px', fontSize: 11, width: 120 }} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(i, 'horario_semana', e.target.value)} />
-                {(() => { const alvo = alvoDia(p); const j = horasDia(p.horario_semana); if (alvo == null) return null; return <div style={{ fontSize: 9.5, marginTop: 2, color: j == null ? CORES.suave : (Math.abs(j - alvo) <= 0.17 ? '#15803d' : '#b45309') }}>alvo {hhmm(alvo)}/dia{j != null ? ` · tem ${hhmm(j)}${Math.abs(j - alvo) <= 0.17 ? ' ✓' : ' ⚠️'}` : ''}</div>; })()}
-              </td>
-              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.estagiario} onChange={e => upd(i, 'estagiario', e.target.checked)} title="Estagiário: 6x1, carga própria, pode domingo, fora da necessidade CLT" /></td>
-              <td style={UI.td}><select style={{ ...UI.inp, padding: '3px 5px', fontSize: 11 }} value={p.regime || ''} onChange={e => upd(i, 'regime', e.target.value)}><option value="">(global)</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></td>
-              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.pode_domingo} onChange={e => upd(i, 'pode_domingo', e.target.checked)} title="Pode ser escalado no domingo sem as travas de domingo" /></td>
-              <td style={UI.td}><input type="number" step="0.5" style={{ ...UI.inp, padding: '3px 5px', fontSize: 11, width: 56 }} value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder="global" onChange={e => upd(i, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></td>
-              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.fecha_noite} onChange={e => upd(i, 'fecha_noite', e.target.checked)} /></td>
-              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.domingo_quinzenal} onChange={e => upd(i, 'domingo_quinzenal', e.target.checked)} /></td>
-              <td style={{ ...UI.td, textAlign: 'center' }}><input type="checkbox" checked={!!p.tambem_caixa} onChange={e => upd(i, 'tambem_caixa', e.target.checked)} /></td>
-              <td style={UI.td}><button style={{ ...UI.btn, padding: '3px 8px' }} onClick={() => salvar(p)}>✓</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div style={UI.card}>
+      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 10 }}>As pessoas vêm do cadastro de colaboradores. <b>Estagiário</b> entra na escala com regime próprio (6x1, carga própria, pode domingo, fora da necessidade CLT). <b>Função Online</b> p/ atendimento online. O <b>alvo</b> embaixo do horário é a jornada/dia da carga. Toque nos marcadores p/ ligar/desligar e clique em <b>✓ Salvar</b>.</div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        <label style={UI.fld}>Buscar pessoa
+          <input style={{ ...UI.inp, width: 220 }} value={busca} placeholder="nome ou função…" onChange={e => setBusca(e.target.value)} />
+        </label>
+        <label style={UI.fld}>Loja base
+          <select style={UI.inp} value={fLoja} onChange={e => setFLoja(e.target.value)}>
+            <option value="">Todas</option>
+            <option value="__volante">🔁 Volantes</option>
+            {lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}
+          </select>
+        </label>
+        <div style={{ fontSize: 12, color: CORES.suave, fontWeight: 600, paddingBottom: 7 }}>{lista.length} de {pessoas.length} pessoa(s)</div>
+      </div>
+
+      {lista.length === 0 && <div style={{ fontSize: 13, color: CORES.suave, padding: '8px 2px' }}>Nenhuma pessoa encontrada.</div>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: 12 }}>
+        {lista.map(p => {
+          const alvo = alvoDia(p); const j = horasDia(p.horario_semana); const ok = alvo != null && j != null && Math.abs(j - alvo) <= 0.17;
+          return (
+            <div key={p.colaborador_id} style={{ border: `1px solid ${p._dirty ? CORES.marca : CORES.borda}`, borderRadius: 12, padding: 12, background: '#fff', boxShadow: '0 1px 2px rgba(16,24,40,.04)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14, color: CORES.texto, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>{p.nome}</div>
+                  <div style={{ fontSize: 11, color: CORES.suave }}>{p.funcao_cadastro || '—'}{p.volante ? ' · 🔁 Volante' : (lojaNome(p.loja_base_id) ? ` · ${lojaNome(p.loja_base_id)}` : '')}</div>
+                </div>
+                <button onClick={() => salvar(p)} title={p._dirty ? 'Salvar alterações' : 'Sem alterações'} style={{ ...UI.btn, padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap', ...(p._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{p._dirty ? '✓ Salvar' : 'Salvo'}</button>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+                <Fld lbl="Loja base"><select style={selInp} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></Fld>
+                <Fld lbl="Função escala"><select style={selInp} value={p.funcao_escala || ''} onChange={e => upd(p.colaborador_id, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></Fld>
+                <Fld lbl="Regime"><select style={selInp} value={p.regime || ''} onChange={e => upd(p.colaborador_id, 'regime', e.target.value)}><option value="">(global)</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></Fld>
+                <Fld lbl="Carga sem. (h)"><input type="number" step="0.5" style={selInp} value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder="global" onChange={e => upd(p.colaborador_id, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></Fld>
+              </div>
+
+              <Fld lbl="Horário da semana">
+                <input style={selInp} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(p.colaborador_id, 'horario_semana', e.target.value)} />
+              </Fld>
+              {alvo != null && <div style={{ fontSize: 10.5, marginTop: 3, color: j == null ? CORES.suave : (ok ? '#15803d' : '#b45309') }}>alvo {hhmm(alvo)}/dia{j != null ? ` · tem ${hhmm(j)} ${ok ? '✓' : '⚠️'}` : ''}</div>}
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10, borderTop: `1px solid ${CORES.borda}`, paddingTop: 10 }}>
+                <Pill on={!!p.volante} onClick={() => upd(p.colaborador_id, 'volante', !p.volante)} title="Volante: sem loja base fixa">Volante</Pill>
+                <Pill on={!!p.estagiario} onClick={() => upd(p.colaborador_id, 'estagiario', !p.estagiario)} title="Estagiário: 6x1, carga própria, pode domingo, fora da necessidade CLT">Estagiário</Pill>
+                {p.estagiario && <Pill on={!!p.cobre_efetivo} onClick={() => upd(p.colaborador_id, 'cobre_efetivo', !p.cobre_efetivo)} title="Estagiário volante: experiente, pode assumir a vaga de um efetivo (conta na necessidade, na função escolhida acima)">Estag. volante</Pill>}
+                <Pill on={!!p.pode_domingo} onClick={() => upd(p.colaborador_id, 'pode_domingo', !p.pode_domingo)} title="Pode ser escalado no domingo sem as travas de domingo">Pode dom.</Pill>
+                <Pill on={!!p.fecha_noite} onClick={() => upd(p.colaborador_id, 'fecha_noite', !p.fecha_noite)} title="Fecha a loja à noite">Fecha noite</Pill>
+                <Pill on={!!p.domingo_quinzenal} onClick={() => upd(p.colaborador_id, 'domingo_quinzenal', !p.domingo_quinzenal)} title="Domingo sim, domingo não">Dom. quinzenal</Pill>
+                <Pill on={!!p.tambem_caixa} onClick={() => upd(p.colaborador_id, 'tambem_caixa', !p.tambem_caixa)} title="Também opera o caixa">Faz caixa</Pill>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function CadTurmas({ API, cidade, opc }) {
+  const [lojas, setLojas] = useState([]);
+  const [lojaSel, setLojaSel] = useState('');
+  const [turmas, setTurmas] = useState([]);
+  const [sug, setSug] = useState({ disponivel: false, produtividade: 22, mapa: {} });
+  const [buscandoSug, setBuscandoSug] = useState(false);
+
+  const carregarLojas = useCallback(() => {
+    API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => {
+      const ls = r.data.lojas || []; setLojas(ls);
+      setLojaSel(s => s || (ls[0] && ls[0].loja_id) || '');
+    }).catch(() => {});
+  }, [API, cidade]);
+  useEffect(() => { carregarLojas(); }, [carregarLojas]);
+
+  const carregarTurmas = useCallback((loja) => {
+    if (!loja) { setTurmas([]); return; }
+    API.get('/escala-trabalho/turmas', { params: { loja } }).then(r => setTurmas(r.data.turmas || [])).catch(() => {});
+    setBuscandoSug(true);
+    API.get('/escala-trabalho/turmas-sugestao', { params: { loja } }).then(r => {
+      const mapa = {}; (r.data.turmas || []).forEach(t => { mapa[t.id] = t; });
+      setSug({ disponivel: r.data.disponivel, produtividade: r.data.produtividade, mapa });
+    }).catch(() => setSug({ disponivel: false, produtividade: 22, mapa: {} })).finally(() => setBuscandoSug(false));
+  }, [API]);
+  useEffect(() => { carregarTurmas(lojaSel); }, [lojaSel, carregarTurmas]);
+
+  const updT = (idx, k, v) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, [k]: v, _dirty: true } : t));
+  const updMin = (idx, func, v) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, min_func: { ...t.min_func, [func]: v }, _dirty: true } : t));
+  const toggleDia = (idx, d) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const dias = t.dias.slice(); dias[d] = dias[d] ? 0 : 1; return { ...t, dias, _dirty: true }; }));
+  const nova = () => setTurmas(ts => [...ts, { nome: '', inicio: '07:00', fim: '13:00', dias: [1, 1, 1, 1, 1, 1, 0], min_func: {}, _novo: true, _dirty: true }]);
+  const salvar = (t) => { const { _dirty, _novo, ...rest } = t; API.post('/escala-trabalho/turmas', { ...rest, loja_id: lojaSel }).then(() => carregarTurmas(lojaSel)).catch(e => alert(e.response?.data?.erro || 'Erro')); };
+  const excluir = (t) => { if (t._novo) { setTurmas(ts => ts.filter(x => x !== t)); return; } if (!window.confirm('Excluir a turma "' + t.nome + '"?')) return; API.delete('/escala-trabalho/turmas/' + t.id).then(() => carregarTurmas(lojaSel)).catch(() => {}); };
+
+  const totalMin = (t) => Object.values(t.min_func || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  const selInp = { ...UI.inp, padding: '5px 7px', fontSize: 12 };
+
+  return (
+    <div style={UI.card}>
+      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 10 }}>A loja abre de X a X; as <b>turmas</b> cobrem faixas desse horário e os <b>volantes</b> cobrem quem falta. Defina o mínimo <b>por função</b> em cada turma — ex.: cobrir 1 caixa o dia todo = 1 caixa em cada turma (3 turmas = 3 pessoas/estagiários se revezando). O <b>ERP sugere</b> o total pela curva de movimento ÷ produtividade (ajuste a produtividade na aba Regras).</div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
+        <label style={UI.fld}>Loja
+          <select style={{ ...UI.inp, minWidth: 200 }} value={lojaSel} onChange={e => setLojaSel(e.target.value)}>
+            {lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}
+          </select>
+        </label>
+        <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={nova}>+ Nova turma</button>
+        <div style={{ fontSize: 11.5, color: CORES.suave, paddingBottom: 7 }}>
+          {sug.disponivel ? `Produtividade: ${sug.produtividade} vendas/h por pessoa` : (buscandoSug ? 'Buscando movimento do ERP…' : 'Movimento do ERP indisponível — sugestão desligada')}
+        </div>
+      </div>
+
+      {turmas.length === 0 && <div style={{ fontSize: 13, color: CORES.suave }}>Nenhuma turma nesta loja. Clique em “+ Nova turma”.</div>}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))', gap: 12 }}>
+        {turmas.map((t, idx) => {
+          const s = sug.mapa[t.id]; const tot = totalMin(t);
+          const abaixo = s && s.sugerido != null && tot < s.sugerido;
+          return (
+            <div key={t.id || ('novo' + idx)} style={{ border: `1px solid ${t._dirty ? CORES.marca : CORES.borda}`, borderRadius: 12, padding: 12, background: '#fff' }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                <input style={{ ...selInp, fontWeight: 700, flex: 1 }} value={t.nome} placeholder="Nome (ex.: Manhã)" onChange={e => updT(idx, 'nome', e.target.value)} />
+                <button onClick={() => salvar(t)} style={{ ...UI.btn, padding: '5px 10px', fontSize: 12, ...(t._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{t._dirty ? '✓ Salvar' : 'Salvo'}</button>
+                <button onClick={() => excluir(t)} title="Excluir turma" style={{ ...UI.btn, padding: '5px 8px', fontSize: 12, color: '#b91c1c' }}>🗑</button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginBottom: 8 }}>
+                <Fld lbl="Início"><input type="time" style={selInp} value={t.inicio} onChange={e => updT(idx, 'inicio', e.target.value)} /></Fld>
+                <Fld lbl="Fim"><input type="time" style={selInp} value={t.fim} onChange={e => updT(idx, 'fim', e.target.value)} /></Fld>
+              </div>
+              <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, marginBottom: 3 }}>Dias</div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
+                {SEM.map((d, di) => <Pill key={d} on={!!t.dias[di]} onClick={() => toggleDia(idx, di)}>{d}</Pill>)}
+              </div>
+              <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, marginBottom: 4 }}>Mínimo por função</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px,1fr))', gap: 6 }}>
+                {opc.funcoes.map(f => (
+                  <label key={f} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: CORES.suave }}>
+                    <span style={{ flex: 1 }}>{f}</span>
+                    <input type="number" min="0" style={{ ...selInp, width: 46, padding: '3px 5px' }} value={t.min_func && t.min_func[f] != null ? t.min_func[f] : ''} placeholder="0" onChange={e => updMin(idx, f, e.target.value === '' ? 0 : Number(e.target.value))} />
+                  </label>
+                ))}
+              </div>
+              <div style={{ marginTop: 10, borderTop: `1px solid ${CORES.borda}`, paddingTop: 8, fontSize: 11.5 }}>
+                <span style={{ color: CORES.suave }}>Cadastrado: <b style={{ color: CORES.texto }}>{tot}</b> pessoa(s)</span>
+                {s && s.sugerido != null && <span style={{ marginLeft: 10, color: abaixo ? '#b45309' : '#15803d' }}>ERP sugere <b>{s.sugerido}</b> (pico {s.pico} v/h){abaixo ? ' ⚠️' : ' ✓'}</span>}
+                {s && s.sugerido != null && <button onClick={() => updMin(idx, 'Balcão', Math.max(0, s.sugerido - (tot - (Number(t.min_func && t.min_func['Balcão']) || 0))))} style={{ ...UI.btn, padding: '2px 8px', fontSize: 11, marginLeft: 8 }} title="Preenche o Balcão para bater o total sugerido">usar sugestão</button>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -441,6 +599,7 @@ function CadRegras({ API }) {
         <Num lbl="Descanso mínimo (h)" k="descanso_min_horas" />
         <Num lbl="Carga semanal (h) — 5x2" k="carga_semanal_horas" />
         <Num lbl="Intervalo/almoço (h)" k="intervalo_horas" />
+        <Num lbl="Produtividade (vendas/h por pessoa)" k="vendas_hora_pessoa" />
         <label style={{ ...UI.fld, flexDirection: 'row', alignItems: 'center', gap: 6 }}><input type="checkbox" checked={!!r.preferir_domingos_alternados} onChange={e => set('preferir_domingos_alternados', e.target.checked)} />Preferir domingos alternados</label>
       </div>
       <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent', marginTop: 12 }} onClick={salvar}>Salvar regras</button>
