@@ -5,7 +5,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import Banner from '../components/Banner';
-import { UI, CORES, Tabs, FiltroBar } from '../components/ui';
+import { UI, CORES, Tabs, FiltroBar, Kpi, KpiGrid } from '../components/ui';
 
 const MESES = ['', 'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const SEM = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
@@ -82,17 +82,31 @@ function GradeView({ API, alvo }) {
   const onArquivoImp = async (file) => { setImp({ busy: true }); try { const arquivo = await lerArq(file); const r = await enviarImp(arquivo, false); setImp({ arquivo, preview: r.data, busy: false }); } catch (e) { alert(e.response?.data?.erro || 'Erro ao ler a planilha'); setImp(null); } };
   const confirmarImp = () => { setImp(x => ({ ...x, busy: true })); enviarImp(imp.arquivo, true).then(r => { alert(`✅ ${r.data.aplicadas} folga(s) travada(s) — ${r.data.meses.map(m => MESES[m.mes] + '/' + m.ano + ': ' + m.aplicadas).join(' · ')}.`); setImp(null); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao travar'); setImp(x => ({ ...x, busy: false })); }); };
 
+  const gravesN = al ? al.alertas.filter(a => a.grave).length : 0;
+  const turnosN = al ? ((al.alertas.find(a => a.tipo === 'turno_descoberto') || {}).itens || []).length : 0;
+  const vagasN = al ? ((al.alertas.find(a => a.tipo === 'vagas_descobertas') ? Number((al.alertas.find(a => a.tipo === 'vagas_descobertas').msg.match(/\d+/) || [0])[0]) : 0)) : 0;
+  const abonosT = (al && al.abonos) ? al.abonos.total : 0;
+
   return (
     <div>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+      <div style={{ ...UI.card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '12px 14px' }}>
         <button style={{ ...UI.btn, background: `linear-gradient(95deg,${CORES.marca},${CORES.marcaEsc})`, color: '#fff', borderColor: 'transparent' }} onClick={gerar} disabled={carreg}>
           {carreg ? '⏳ Gerando…' : (grade ? '🔄 Gerar de novo' : '⚙️ Gerar escala')}
         </button>
         <label style={{ ...UI.btn, cursor: 'pointer' }} title="Sobe a planilha de folgas já liberada e trava essas folgas (o substituto o gerador resolve no 5x2)">📥 Importar folgas (planilha)
           <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArquivoImp(f); }} />
         </label>
-        {grade && <span style={{ fontSize: 11.5, color: CORES.suave }}>Gerado em {String(grade.gerado_em || '').replace('T', ' ').slice(0, 16)} · ajustes manuais são mantidos</span>}
+        <div style={{ flex: 1 }} />
+        {grade && <span style={{ fontSize: 11.5, color: CORES.suave }}>Gerado em {String(grade.gerado_em || '').replace('T', ' ').slice(0, 16)} · ajustes manuais mantidos</span>}
       </div>
+
+      {grade && al && <KpiGrid>
+        <Kpi label="👥 Pessoas na escala" valor={grade.cel.length} sub={`${grade.lojas.length} loja(s)`} />
+        <Kpi label="🕳️ Vagas descobertas" valor={vagasN} cor={vagasN ? CORES.alerta : CORES.ok} sub={vagasN ? 'falta gente no mês' : 'cobertura ok'} />
+        <Kpi label="⏰ Turnos descobertos" valor={turnosN} cor={turnosN ? CORES.alerta : CORES.ok} sub="turma sem o mínimo" />
+        <Kpi label="⚠️ Alertas graves" valor={gravesN} cor={gravesN ? CORES.alerta : CORES.ok} sub={gravesN ? 'ver lista abaixo' : 'dentro das regras'} />
+        <Kpi label="💰 Abonos do mês" valor={`R$ ${abonosT.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`} />
+      </KpiGrid>}
 
       {imp && <div style={{ ...UI.card, border: `1px solid ${CORES.marca}`, marginBottom: 12 }}>
         {imp.busy && !imp.preview ? <div style={{ color: CORES.suave }}>⏳ Lendo a planilha…</div> : imp.preview && <div>
@@ -171,13 +185,11 @@ function GradeTabela({ grade, corLoja, onCelula, coberturas = {}, onCobertura })
           </tr>}
         </tbody>
       </table>
-      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontSize: 10.5, color: CORES.suave }}>
-        <span><b style={{ color: CORES.marca }}>ABC</b> trabalha (loja)</span>
-        <span><b style={{ color: '#94a3b8' }}>F</b> folga</span>
-        <span><b style={{ color: '#1d4ed8' }}>Fé</b> férias</span>
-        <span><b style={{ color: '#b45309' }}>Fer</b> feriado (descanso)</span>
-        <span><b style={{ color: '#b91c1c' }}>$</b> plantão feriado</span>
-        <span>contorno verde = ajuste manual · clique numa célula pra ajustar</span>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, fontSize: 10.5, alignItems: 'center' }}>
+        {[['ABC', 'trabalha', CORES.marca], ['F', 'folga', '#94a3b8'], ['Fé', 'férias', '#1d4ed8'], ['Fer', 'feriado', '#b45309'], ['$', 'plantão', '#b91c1c']].map(([t, lbl, cor]) => (
+          <span key={lbl} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: cor + '18', border: `1px solid ${cor}33`, color: cor, borderRadius: 999, padding: '2px 8px', fontWeight: 700 }}>{t}<span style={{ color: CORES.suave, fontWeight: 400 }}>{lbl}</span></span>
+        ))}
+        <span style={{ color: CORES.fraco, marginLeft: 4 }}>contorno verde = ajuste manual · clique numa célula pra ajustar</span>
       </div>
     </div>
   );
@@ -211,7 +223,13 @@ function Alertas({ al }) {
   if (!al.alertas.length) return <div style={{ ...UI.card, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum alerta — escala dentro das regras.</div>;
   return (
     <div style={UI.card}>
-      <div style={{ fontWeight: 800, marginBottom: 8 }}>⚠️ Alertas da escala ({al.alertas.length})</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <div style={{ fontWeight: 800 }}>⚠️ Alertas da escala</div>
+        {(() => { const g = al.alertas.filter(a => a.grave).length; const l = al.alertas.length - g; return <>
+          {g > 0 && <span style={{ fontSize: 11, fontWeight: 700, background: '#fee2e2', color: '#b91c1c', borderRadius: 999, padding: '2px 8px' }}>🔴 {g} grave(s)</span>}
+          {l > 0 && <span style={{ fontSize: 11, fontWeight: 700, background: '#fef9c3', color: '#854d0e', borderRadius: 999, padding: '2px 8px' }}>🟡 {l} leve(s)</span>}
+        </>; })()}
+      </div>
       {al.alertas.map((a, i) => (
         <div key={i} style={{ borderTop: i ? '1px solid #f1f3f5' : 'none', padding: '8px 0' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: a.itens.length ? 'pointer' : 'default' }} onClick={() => a.itens.length && setAbrir(abrir === i ? null : i)}>
@@ -578,31 +596,51 @@ function CadFeriados({ API, cidade, ano }) {
   );
 }
 
+function RegraNum({ lbl, k, r, set }) {
+  return <label style={UI.fld}>{lbl}<input style={{ ...UI.inp, width: 90 }} type="number" value={r[k]} onChange={e => set(k, Number(e.target.value))} /></label>;
+}
+function SecaoTitulo({ children }) {
+  return <div style={{ fontSize: 11, fontWeight: 800, color: CORES.marcaEsc, textTransform: 'uppercase', letterSpacing: .4, margin: '2px 0 8px' }}>{children}</div>;
+}
 function CadRegras({ API }) {
   const [r, setR] = useState(null);
   useEffect(() => { API.get('/escala-trabalho/regras').then(x => setR(x.data.regras)).catch(() => {}); }, [API]);
   if (!r) return null;
   const set = (k, v) => setR({ ...r, [k]: v });
   const salvar = () => API.put('/escala-trabalho/regras', r).then(x => { setR(x.data.regras); alert('Regras salvas.'); }).catch(e => alert(e.response?.data?.erro || 'Erro'));
-  const Num = ({ lbl, k }) => <label style={UI.fld}>{lbl}<input style={{ ...UI.inp, width: 90 }} type="number" value={r[k]} onChange={e => set(k, Number(e.target.value))} /></label>;
+  const linha = { display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' };
   return (
-    <div style={UI.card}>
-      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={UI.fld}>Regime<select style={UI.inp} value={r.regime} onChange={e => set('regime', e.target.value)}><option value="5x2">5x2 (2 folgas)</option><option value="6x1">6x1 (1 folga)</option></select></label>
-        <Num lbl="Máx. dias seguidos" k="max_dias_seguidos" />
-        <Num lbl="Máx. domingos seguidos" k="max_domingos_seguidos" />
-        <Num lbl="Domingos compensáveis/mês" k="domingos_compensaveis_mes" />
-        <Num lbl="Abono domingo (R$)" k="abono_domingo" />
-        <Num lbl="Abono feriado permitido" k="abono_feriado_permitido" />
-        <Num lbl="Abono feriado vedado" k="abono_feriado_vedado" />
-        <Num lbl="Jornada máx dom/feriado (h)" k="jornada_max_dom_fer" />
-        <Num lbl="Descanso mínimo (h)" k="descanso_min_horas" />
-        <Num lbl="Carga semanal (h) — 5x2" k="carga_semanal_horas" />
-        <Num lbl="Intervalo/almoço (h)" k="intervalo_horas" />
-        <Num lbl="Produtividade (vendas/h por pessoa)" k="vendas_hora_pessoa" />
-        <label style={{ ...UI.fld, flexDirection: 'row', alignItems: 'center', gap: 6 }}><input type="checkbox" checked={!!r.preferir_domingos_alternados} onChange={e => set('preferir_domingos_alternados', e.target.checked)} />Preferir domingos alternados</label>
+    <div>
+      <div style={UI.card}>
+        <SecaoTitulo>Regime e limites</SecaoTitulo>
+        <div style={linha}>
+          <label style={UI.fld}>Regime<select style={UI.inp} value={r.regime} onChange={e => set('regime', e.target.value)}><option value="5x2">5x2 (2 folgas)</option><option value="6x1">6x1 (1 folga)</option></select></label>
+          <RegraNum lbl="Máx. dias seguidos" k="max_dias_seguidos" r={r} set={set} />
+          <RegraNum lbl="Máx. domingos seguidos" k="max_domingos_seguidos" r={r} set={set} />
+          <RegraNum lbl="Domingos compensáveis/mês" k="domingos_compensaveis_mes" r={r} set={set} />
+          <RegraNum lbl="Jornada máx dom/feriado (h)" k="jornada_max_dom_fer" r={r} set={set} />
+          <RegraNum lbl="Descanso mínimo (h)" k="descanso_min_horas" r={r} set={set} />
+          <label style={{ ...UI.fld, flexDirection: 'row', alignItems: 'center', gap: 6 }}><input type="checkbox" checked={!!r.preferir_domingos_alternados} onChange={e => set('preferir_domingos_alternados', e.target.checked)} />Preferir domingos alternados</label>
+        </div>
       </div>
-      <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent', marginTop: 12 }} onClick={salvar}>Salvar regras</button>
+      <div style={UI.card}>
+        <SecaoTitulo>Abonos</SecaoTitulo>
+        <div style={linha}>
+          <RegraNum lbl="Abono domingo (R$)" k="abono_domingo" r={r} set={set} />
+          <RegraNum lbl="Abono feriado permitido" k="abono_feriado_permitido" r={r} set={set} />
+          <RegraNum lbl="Abono feriado vedado" k="abono_feriado_vedado" r={r} set={set} />
+        </div>
+      </div>
+      <div style={UI.card}>
+        <SecaoTitulo>Carga e produtividade</SecaoTitulo>
+        <div style={linha}>
+          <RegraNum lbl="Carga semanal (h) — 5x2" k="carga_semanal_horas" r={r} set={set} />
+          <RegraNum lbl="Intervalo/almoço (h)" k="intervalo_horas" r={r} set={set} />
+          <RegraNum lbl="Produtividade (vendas/h por pessoa)" k="vendas_hora_pessoa" r={r} set={set} />
+        </div>
+        <div style={{ fontSize: 11, color: CORES.suave, marginTop: 6 }}>A produtividade alimenta a sugestão de pessoas por turma na aba Turmas (pico de vendas/h ÷ este número).</div>
+      </div>
+      <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={salvar}>Salvar regras</button>
       <div style={{ fontSize: 11, color: CORES.suave, marginTop: 8 }}>Base: CF art. 7º XIII; CLT arts. 66, 67, 386; Lei 10.101/2000; CCT cl. 7ª/8ª; Portaria MTE 1.316/2026.</div>
     </div>
   );
@@ -613,9 +651,16 @@ function Previsao({ API, cidade, ano }) {
   const [p, setP] = useState(null);
   useEffect(() => { if (cidade) API.get('/escala-trabalho/previsao-ferias', { params: { cidade, ano } }).then(r => setP(r.data)).catch(() => setP(null)); }, [API, cidade, ano]);
   if (!p) return <div style={UI.card}><div style={{ color: CORES.suave }}>Carregando…</div></div>;
+  const mesesCriticos = p.meses.filter(m => m.pessoasAMais > 0).length;
   return (
-    <div style={UI.card}>
-      <div style={{ fontSize: 12, color: CORES.suave, marginBottom: 10 }}>{cidade} · {ano} · {p.ativos} pessoas ativas · necessidade semanal {p.necessidadeSemanal} · sobra da equipe {p.sobraSemana}/semana · {p.diasPorPessoa} dias/pessoa</div>
+    <div>
+      <KpiGrid>
+        <Kpi label="👥 Pessoas ativas" valor={p.ativos} sub={`${cidade} · ${ano}`} />
+        <Kpi label="📊 Necessidade semanal" valor={p.necessidadeSemanal} sub={`${p.diasPorPessoa} dias/pessoa`} />
+        <Kpi label="🧮 Sobra da equipe" valor={`${p.sobraSemana}/sem`} cor={p.sobraSemana >= 0 ? CORES.ok : CORES.alerta} sub={p.sobraSemana >= 0 ? 'folga de gente' : 'já falta gente'} />
+        <Kpi label="🏖️ Meses que apertam" valor={mesesCriticos} cor={mesesCriticos ? CORES.alerta : CORES.ok} sub="precisam de reforço" />
+      </KpiGrid>
+      <div style={UI.card}>
       <table style={UI.tabela}>
         <thead><tr><th style={UI.th}>Mês</th><th style={{ ...UI.th, textAlign: 'right' }}>Dias de férias</th><th style={{ ...UI.th, textAlign: 'right' }}>Pessoas a mais necessárias</th></tr></thead>
         <tbody>{p.meses.map(m => <tr key={m.mes} style={{ background: m.pessoasAMais > 0 ? '#fff7ed' : '#fff' }}>
@@ -623,6 +668,7 @@ function Previsao({ API, cidade, ano }) {
           <td style={{ ...UI.td, textAlign: 'right', fontWeight: 700, color: m.pessoasAMais > 0 ? CORES.alerta : CORES.ok }}>{m.pessoasAMais > 0 ? `+${m.pessoasAMais}` : '0'}</td>
         </tr>)}</tbody>
       </table>
+      </div>
     </div>
   );
 }
