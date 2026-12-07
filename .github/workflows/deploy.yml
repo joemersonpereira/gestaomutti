@@ -133,12 +133,16 @@ jobs:
           STACK_DIR:    ${{ env.STACK_DIR }}
           GHCR_USER:    ${{ secrets.GHCR_USER }}
           GHCR_TOKEN:   ${{ secrets.GHCR_TOKEN }}
+          # Reserva de ERP opcional: se setados como Secret, o deploy os grava no
+          # .env.production da VPS (senha não vai como código). Vazios = no-op.
+          ERP_USER3:     ${{ secrets.ERP_USER3 }}
+          ERP_PASSWORD3: ${{ secrets.ERP_PASSWORD3 }}
         with:
           host:     ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key:      ${{ secrets.VPS_SSH_KEY }}
           port:     ${{ secrets.VPS_PORT || 22 }}
-          envs:     IMAGE,APP_DOMAIN,STACK_NAME,SERVICE_NAME,STACK_DIR,GHCR_USER,GHCR_TOKEN
+          envs:     IMAGE,APP_DOMAIN,STACK_NAME,SERVICE_NAME,STACK_DIR,GHCR_USER,GHCR_TOKEN,ERP_USER3,ERP_PASSWORD3
           script: |
             set -e
             echo "=========================================="
@@ -153,6 +157,24 @@ jobs:
               echo "❌ $STACK_DIR/.env.production não existe."
               echo "   Crie-o a partir do .env.production.example (docs/deploy-vps.md)."
               exit 1
+            fi
+
+            # ── Reserva de ERP vindo de Secret do GitHub (upsert no .env.production) ──
+            # A senha não fica no repositório: entra por Secret e é gravada aqui.
+            # Só mexe se AMBOS vierem preenchidos; a senha nunca é impressa.
+            if [ -n "$ERP_USER3" ] && [ -n "$ERP_PASSWORD3" ]; then
+              echo "==> Gravando ERP_USER3 no .env.production (Secret do GitHub)..."
+              ENVF="$STACK_DIR/.env.production"
+              cp -p "$ENVF" "$ENVF.bak"
+              { grep -vE '^(ERP_USER3|ERP_PASSWORD3)=' "$ENVF" || true
+                printf 'ERP_USER3=%s\n' "$ERP_USER3"
+                printf 'ERP_PASSWORD3=%s\n' "$ERP_PASSWORD3"
+              } > "$ENVF.new"
+              cat "$ENVF.new" > "$ENVF"   # reescreve preservando dono/permissão do arquivo
+              rm -f "$ENVF.new"
+              echo "    ok (ERP_USER3=$ERP_USER3)"   # usuário não é segredo; senha não é impressa
+            else
+              echo "==> ERP_USER3/ERP_PASSWORD3 não setados como Secret — .env.production inalterado."
             fi
 
             if [ -n "$GHCR_TOKEN" ]; then
