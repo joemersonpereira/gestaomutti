@@ -110,6 +110,16 @@ ERP visto da VPS e da máquina de desenvolvimento:
 - Da VPS conecta como `leitura_inteligente` (firewall do A7 já libera o IP 170.205.37.202).
   Da máquina de desenvolvimento o `leitura_inteligente` aparece indisponível e o `erp.js`
   cai para o usuário reserva (`ERP_USER2`, `leitura_cmc`).
+- **Reservas e `pg_hba` — 2026-12-07.** Ordem de fallback: `leitura_inteligente` →
+  `leitura_cmc` (`ERP_USER2`) → `leitura_farmaciamutti_esc` (`ERP_USER3`). **Cada reserva
+  precisa estar liberado no `pg_hba.conf` do A7 para o IP de QUEM conecta.** O `leitura_cmc`
+  só é liberado da máquina de dev, **não** da VPS → quando o principal cai na produção, o
+  fallback para ele volta `no pg_hba.conf entry for host "170.205.37.202", user "leitura_cmc"`.
+  Até 2026-12-07 o `ehErroConexao` do `erp.js` **não** reconhecia esse erro e *estourava* em vez
+  de tentar o próximo usuário — corrigido (agora casa `pg_hba|encryption|not allowed`). Se o
+  mesmo erro aparecer com `leitura_farmaciamutti_esc`, é liberação no A7 (pedir ao Trier liberar
+  esse usuário para o IP `170.205.37.202`), não é código. `ERP_USER3`/`ERP_PASSWORD3` precisam
+  estar também no `.env.production` da VPS (segredo não vai pelo git) + redeploy.
 - **Defeito das tabelas de remuneração — CORRIGIDO 2026-12-05.** O ERP não tem mais
   `planoremuneracaobonificacaoembalagem` nem `planoremuneracaocomissaoclassificacao`; os dois
   viraram linhas de **`planoremuneracaoitem`** (coluna `tipo`: `A`=embalagem com `bonificacao`;
