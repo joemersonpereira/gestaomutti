@@ -1012,7 +1012,7 @@ function overlayCalendario(emp, ini, fim) {
           else if (rec === 'quinzenal') ok = dt.getDay() === ev.dia_semana && Math.round((dt - new Date(anchor + 'T00:00:00')) / (7 * 864e5)) % 2 === 0;
           else if (rec === 'mensal') ok = Number(d.slice(8, 10)) === ev.dia_mes;
           if (ok && puladas.has(d)) ok = false; // data pulada da recorrência
-          if (ok) out.push({ ...base, id: 'cal-' + ev.id + '-' + d, data: d, fim: null, titulo: emoji + ' ' + ev.nome });
+          if (ok) out.push({ ...base, id: 'cal-' + ev.id + '-' + d, data: d, fim: null, titulo: emoji + ' ' + ev.nome, rec });
         }
       }
     }

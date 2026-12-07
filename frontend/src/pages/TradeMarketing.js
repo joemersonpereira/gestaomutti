@@ -1085,7 +1085,7 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
         </div>
         {(e.excecoes || []).length ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
           {[...(e.excecoes || [])].sort().map(dx => <span key={dx} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, background: '#fff', border: '1px solid #FDE8B8', borderRadius: 999, padding: '2px 8px', color: '#92400e' }}>{String(dx).split('-').reverse().join('/')}<button type="button" title="retomar (volta a ocorrer)" onClick={() => togglePular(dx, false)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#c0392b', fontSize: 12, lineHeight: 1 }}>✕</button></span>)}
-        </div> : <div style={{ fontSize: 11, color: '#b08440', marginTop: 6 }}>Nenhuma data pulada. No calendário você também pode clicar no ✕ do dia para pular rápido.</div>}
+        </div> : <div style={{ fontSize: 11, color: '#b08440', marginTop: 6 }}>Nenhuma data pulada. Dica: no calendário, clique no dia e use <b>⊘ pular este dia</b> no evento — ou adicione a data acima.</div>}
       </div> : <div style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Salve o evento pra poder pular datas específicas da recorrência.</div>)}
       <label style={s.lbl}>Descrição<textarea value={e.descricao || ''} onChange={ev => set('descricao', ev.target.value)} rows={2} placeholder="o que é, o que a marca ganha patrocinando esse dia…" style={{ ...s.inp, resize: 'vertical' }} /></label>
       <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center', background: e.no_trade ? '#E6F4EC' : '#f1f5f9', padding: '8px 10px', borderRadius: 8 }}><input type="checkbox" checked={!!e.no_trade} onChange={ev => set('no_trade', ev.target.checked)} /><b>Aparece no Trade</b> — pode ser comercializado (o fornecedor vê e patrocina)</label>
@@ -2921,6 +2921,8 @@ function Calendario({ API, gestao, onNav, onEvento, botaoExtra }) {
     if (e.origem === 'programacao' && e.ref_id && gestao) return setEditProg(e.ref_id); // abre a programação (tmkt_calendario) pra editar
     if (e.editavel) setEditEv(e); else if (e.aba && onNav) onNav(e.aba);
   };
+  // pular UM dia de uma programação recorrente (a recorrência segue nos outros dias)
+  const pularProg = (refId, data) => { if (!window.confirm(`Marcar que NÃO ocorre em ${dBRc(data)}?\nA recorrência continua nos outros dias (dá pra retomar no evento).`)) return; API.post(`/trademkt/portal/calendario/${refId}/pular`, { data, pular: true }).then(() => { carregar(); setDiaSel(null); }).catch(er => alert(er.response?.data?.erro || 'Erro.')); };
   return <div>
     <div style={{ ...s.card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
       <b style={{ fontSize: 14 }}>📅 Calendário</b>
@@ -2960,12 +2962,13 @@ function Calendario({ API, gestao, onNav, onEvento, botaoExtra }) {
       </div>
       <div style={{ marginTop: 10 }}>
         {doDia(diaSel).length === 0 && <div style={{ fontSize: 12.5, color: '#999' }}>Nada agendado nesse dia.</div>}
-        {doDia(diaSel).map(e => <div key={e.id} onClick={() => abrirEvento(e)} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3', cursor: (e.editavel || e.aba || e.origem === 'marketing' || (e.origem === 'programacao' && gestao)) ? 'pointer' : 'default' }}>
+        {doDia(diaSel).map(e => <div key={e.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 0', borderTop: '1px solid #f3f3f3' }}>
           <span style={{ width: 8, height: 8, borderRadius: 2, background: e.cor || (e.visibilidade === 'empresa' ? '#0E7C5A' : '#2563eb'), flexShrink: 0 }} />
-          <div style={{ flex: 1 }}>
+          <div onClick={() => abrirEvento(e)} style={{ flex: 1, cursor: (e.editavel || e.aba || e.origem === 'marketing' || (e.origem === 'programacao' && gestao)) ? 'pointer' : 'default' }}>
             <div style={{ fontSize: 13, fontWeight: 600 }}>{e.hora ? <span style={{ color: '#51607a' }}>{e.hora} · </span> : ''}{e.titulo}</div>
             <div style={{ fontSize: 11, color: '#94a3b8' }}>{e.visibilidade === 'empresa' ? '🏢 empresa' : '🔒 só você'}{e.local ? ' · ' + e.local : ''}{e.origem !== 'manual' ? ' · automático' : ''}{e.editavel ? ' · toque p/ editar' : ((e.aba || e.origem === 'marketing' || (e.origem === 'programacao' && gestao)) ? ' · toque p/ abrir' : '')}</div>
           </div>
+          {gestao && e.origem === 'programacao' && e.rec && e.ref_id && <button onClick={ev => { ev.stopPropagation(); pularProg(e.ref_id, diaSel); }} title="Não ocorre neste dia (pular, mantém a recorrência)" style={{ ...s.btnMini, borderColor: '#E8730C', color: '#B45309', fontSize: 11, whiteSpace: 'nowrap' }}>⊘ pular este dia</button>}
         </div>)}
       </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
