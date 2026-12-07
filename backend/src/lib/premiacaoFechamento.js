@@ -377,6 +377,15 @@ function importarDifCaixa(empresaId, { conteudoBase64, nomeArquivo, mes, ano }) 
   try { wb = XLSX.read(buf, { raw: true }); } catch (e) { throw new Error('Não consegui abrir (' + e.message + ').'); }
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
   const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  // valor: célula numérica (raw:true) vem como número; string aceita formato BR ("1.234,56") ou US.
+  const num = v => {
+    if (v === '' || v == null) return 0;
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    let s = String(v).replace(/[^\d.,-]/g, '');
+    if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    const n = Number(s);
+    return isNaN(n) ? 0 : n;
+  };
   let hi = -1, iCpf = -1, iNome = -1, iVal = -1;
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
     const r = (rows[i] || []).map(norm);
