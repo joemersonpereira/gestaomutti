@@ -199,14 +199,33 @@ const ehEscritorio = c => norm(c.loja_nome || '') === 'ESCRITORIO';
 function semEscritorioSeHouverLoja(lista) {
   return (lista.length > 1 && lista.some(c => !ehEscritorio(c))) ? lista.filter(c => !ehEscritorio(c)) : lista;
 }
-function casar(nomeNorm, cols) {
-  const exato = semEscritorioSeHouverLoja(cols.filter(c => c.nome_norm === nomeNorm));
-  if (exato.length === 1) return exato[0];
-  if (exato.length > 1) return exato.find(c => c.ativo) || exato[0];
-  const pref = semEscritorioSeHouverLoja(cols.filter(c => c.nome_norm.startsWith(nomeNorm) || nomeNorm.startsWith(c.nome_norm)));
-  const ativos = pref.filter(c => c.ativo);
-  if (ativos.length === 1) return ativos[0];
-  if (pref.length === 1) return pref[0];
+// DESEMPATE POR QUEM REALMENTE VENDEU (pessoa_id/CPF do ERP): o nome não distingue homônimos
+// (duas "Simone", um gerente e uma vendedora etc.). Quando há mais de um candidato, ganha quem
+// teve venda no ERP no período — vendasPorId é colaborador_id -> total vendido (0 = não vendeu).
+// Sem ERP (indisponível) ou sem venda, cai na heurística antiga (fora Escritório, ativo).
+function casar(nomeNorm, cols, vendasPorId) {
+  const venda = c => (vendasPorId && Number(vendasPorId.get(c.id))) || 0;
+  const porVenda = lista => {
+    const comV = lista.filter(c => venda(c) > 0);
+    return comV.length ? comV.sort((a, b) => venda(b) - venda(a))[0] : null;
+  };
+  const exatoTodos = cols.filter(c => c.nome_norm === nomeNorm);
+  if (exatoTodos.length) {
+    const v = porVenda(exatoTodos);
+    if (v) return v;
+    const exato = semEscritorioSeHouverLoja(exatoTodos);
+    if (exato.length === 1) return exato[0];
+    return exato.find(c => c.ativo) || exato[0];
+  }
+  const prefTodos = cols.filter(c => c.nome_norm.startsWith(nomeNorm) || nomeNorm.startsWith(c.nome_norm));
+  if (prefTodos.length) {
+    const v = porVenda(prefTodos);
+    if (v) return v;
+    const pref = semEscritorioSeHouverLoja(prefTodos);
+    const ativos = pref.filter(c => c.ativo);
+    if (ativos.length === 1) return ativos[0];
+    if (pref.length === 1) return pref[0];
+  }
   return null; // não achou ou ambíguo
 }
 
@@ -221,15 +240,19 @@ async function listar(empresaId, { mes, ano }) {
   const st = status(empresaId, mes, ano);
 
   // bases por nome_norm → { premiacao:{valor}, perfumaria:{valor,pct}, kits:{valor}, ... }
-  const bases = db.prepare('SELECT tipo, nome_norm, nome_original, valor, pct FROM premiacao_base WHERE empresa_id=? AND mes=? AND ano=?').all(empresaId, mes, ano);
+  const bases = db.prepare('SELECT tipo, nome_norm, nome_original, valor, pct, colaborador_id FROM premiacao_base WHERE empresa_id=? AND mes=? AND ano=?').all(empresaId, mes, ano);
   const porNome = new Map();
   const tiposImportados = new Set();
   for (const b of bases) {
     tiposImportados.add(b.tipo);
     const e = porNome.get(b.nome_norm) || { nome_norm: b.nome_norm, nome_original: b.nome_original };
+    // colaborador_id só existe quando a base veio do ERP (Puxar do ERP) — vínculo CPF-preciso.
+    if (b.colaborador_id) e.colaborador_id = b.colaborador_id;
     e[b.tipo] = { valor: Number(b.valor) || 0, pct: b.pct == null ? null : Number(b.pct) };
     porNome.set(b.nome_norm, e);
   }
+  // mapa id→colaborador p/ resolver a base por ID (sem homônimo) quando o vínculo já veio gravado.
+  const colById = new Map(cols.map(c => [c.id, c]));
 
   // decisões salvas por colaborador
   const itens = db.prepare('SELECT * FROM premiacao_item WHERE empresa_id=? AND mes=? AND ano=?').all(empresaId, mes, ano);
@@ -307,7 +330,8 @@ async function listar(empresaId, { mes, ano }) {
   };
 
   for (const [nome_norm, base] of porNome) {
-    const colab = casar(nome_norm, cols);
+    // vínculo gravado (base do ERP) → resolve por ID, à prova de homônimo; senão casa por nome (planilha antiga).
+    const colab = (base.colaborador_id && colById.get(base.colaborador_id)) || casar(nome_norm, cols);
     if (colab) colabUsado.add(colab.id);
     montar(nome_norm, base.nome_original, base, colab);
   }
@@ -603,12 +627,13 @@ async function puxarDoErp(empresaId, { mes, ano }) {
   const normNome = s => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM premiacao_base WHERE empresa_id=? AND mes=? AND ano=?').run(empresaId, mes, ano);
-    const ins = db.prepare('INSERT INTO premiacao_base (id, empresa_id, mes, ano, tipo, nome_norm, nome_original, valor, pct) VALUES (?,?,?,?,?,?,?,?,?)');
+    const ins = db.prepare('INSERT INTO premiacao_base (id, empresa_id, mes, ano, tipo, nome_norm, nome_original, valor, pct, colaborador_id) VALUES (?,?,?,?,?,?,?,?,?,?)');
     let n = 0;
     for (const b of bases.values()) {
       const nn = normNome(b.nome);
       const linhas = [['premiacao', b.premiacao_venda, null], ['perfumaria', b.perfumaria_venda, null], ['vitaminas', b.vitaminas_qtd, null], ['kits', b.kits_qtd, null], ['unidades', b.unidades_valor, null]];
-      for (const [tipo, valor, pct] of linhas) if (valor) { ins.run(uuidv4(), empresaId, mes, ano, tipo, nn, b.nome, valor, pct); n++; }
+      // colaborador_id vem de basesErp (casa por erp_pessoa_id) → vínculo exato, sem homônimo.
+      for (const [tipo, valor, pct] of linhas) if (valor) { ins.run(uuidv4(), empresaId, mes, ano, tipo, nn, b.nome, valor, pct, b.colaborador_id); n++; }
     }
     return n;
   });
