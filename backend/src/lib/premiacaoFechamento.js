@@ -192,11 +192,18 @@ function colaboradoresNorm(empresaId) {
   return cols.map(c => ({ ...c, nome_norm: norm(c.nome) }));
 }
 // o relatório trunca nomes longos → casa por igualdade OU prefixo; prefere ativo e match único
+const ehEscritorio = c => norm(c.loja_nome || '') === 'ESCRITORIO';
+// HOMÔNIMOS (pessoas diferentes, mesmo nome): o relatório vem só por nome e não dá pra distinguir.
+// Regra do Joe (2026-12-07): quando houver cópia extra no Escritório, DESCONSIDERA a do Escritório
+// (o relatório é de VENDA, que é de quem está na loja — o homônimo do Escritório não é o vendedor).
+function semEscritorioSeHouverLoja(lista) {
+  return (lista.length > 1 && lista.some(c => !ehEscritorio(c))) ? lista.filter(c => !ehEscritorio(c)) : lista;
+}
 function casar(nomeNorm, cols) {
-  const exato = cols.filter(c => c.nome_norm === nomeNorm);
+  const exato = semEscritorioSeHouverLoja(cols.filter(c => c.nome_norm === nomeNorm));
   if (exato.length === 1) return exato[0];
   if (exato.length > 1) return exato.find(c => c.ativo) || exato[0];
-  const pref = cols.filter(c => c.nome_norm.startsWith(nomeNorm) || nomeNorm.startsWith(c.nome_norm));
+  const pref = semEscritorioSeHouverLoja(cols.filter(c => c.nome_norm.startsWith(nomeNorm) || nomeNorm.startsWith(c.nome_norm)));
   const ativos = pref.filter(c => c.ativo);
   if (ativos.length === 1) return ativos[0];
   if (pref.length === 1) return pref[0];
