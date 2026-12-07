@@ -991,10 +991,11 @@ function overlayCalendario(emp, ini, fim) {
   // programações do trade (ações / dias temáticos / campanhas)
   const CATICO = { postagem: '📱', acao: '🎯', evento: '🎪', campanha: '📢', acao_fornecedor: '🤝', execucao: '🏠',
     suplemento: '💊', 'bem-estar': '🌿', beleza: '💄', saude: '🩺', geral: '📣' };
-  const evs = db.prepare("SELECT id,nome,tipo,categoria,recorrencia,dia_semana,dia_mes,data,data_ini,data_fim,cor FROM tmkt_calendario WHERE empresa_id=? AND COALESCE(status,'ativo')='ativo'").all(emp);
+  const evs = db.prepare("SELECT id,nome,tipo,categoria,recorrencia,dia_semana,dia_mes,data,data_ini,data_fim,cor,excecoes_json FROM tmkt_calendario WHERE empresa_id=? AND COALESCE(status,'ativo')='ativo'").all(emp);
   for (const ev of evs) {
     const rec = ev.recorrencia || 'unico';
     const emoji = CATICO[ev.categoria] || '🗓️';
+    let puladas = new Set(); try { puladas = new Set(JSON.parse(ev.excecoes_json || '[]')); } catch { /* ignora */ }
     const base = { visibilidade: 'empresa', meu: false, editavel: false, origem: 'programacao', ref_id: ev.id, cor: ev.cor || '#6D4AA8', hora: null };
     if (rec === 'unico') {
       if (ev.data) { if (ev.data >= ini && ev.data <= fim) out.push({ ...base, id: 'cal-' + ev.id, data: ev.data, fim: null, titulo: emoji + ' ' + ev.nome }); }
@@ -1010,6 +1011,7 @@ function overlayCalendario(emp, ini, fim) {
           if (rec === 'semanal') ok = dt.getDay() === ev.dia_semana;
           else if (rec === 'quinzenal') ok = dt.getDay() === ev.dia_semana && Math.round((dt - new Date(anchor + 'T00:00:00')) / (7 * 864e5)) % 2 === 0;
           else if (rec === 'mensal') ok = Number(d.slice(8, 10)) === ev.dia_mes;
+          if (ok && puladas.has(d)) ok = false; // data pulada da recorrência
           if (ok) out.push({ ...base, id: 'cal-' + ev.id + '-' + d, data: d, fim: null, titulo: emoji + ' ' + ev.nome });
         }
       }
@@ -2298,15 +2300,16 @@ function calBody(b) {
   const sets = [], vals = [], bool = ['patrocinavel', 'no_trade'];
   CAL_CAMPOS.forEach(k => { if (b[k] !== undefined) { sets.push(`${k}=?`); vals.push(bool.includes(k) ? (b[k] ? 1 : 0) : (b[k] === '' ? null : b[k])); } });
   if (b.escopo_ref !== undefined) { sets.push('escopo_ref=?'); vals.push(b.escopo_ref == null ? null : JSON.stringify(b.escopo_ref).slice(0, 8000)); }
+  if (b.excecoes !== undefined) { const arr = Array.isArray(b.excecoes) ? [...new Set(b.excecoes.map(x => String(x).slice(0, 10)).filter(Boolean))].sort() : []; sets.push('excecoes_json=?'); vals.push(JSON.stringify(arr).slice(0, 8000)); }
   return { sets, vals };
 }
 router.get('/portal/calendario', (req, res) => {
   const emp = req.usuario.empresa_id;
   const rows = db.prepare(`SELECT id, nome, tipo, categoria, recorrencia, dia_semana, dia_mes, data, data_ini, data_fim,
       descricao, cor, COALESCE(patrocinavel,1) patrocinavel, COALESCE(no_trade,0) no_trade, preco, plano_id, patrocinador_nome, venda_id,
-      escopo_tipo, escopo_ref, (comprov_foto IS NOT NULL) AS tem_comprov, (slogan_foto IS NOT NULL) AS tem_slogan, comprov_em, status, ordem
+      escopo_tipo, escopo_ref, excecoes_json, (comprov_foto IS NOT NULL) AS tem_comprov, (slogan_foto IS NOT NULL) AS tem_slogan, comprov_em, status, ordem
     FROM tmkt_calendario WHERE empresa_id=? ORDER BY COALESCE(data, data_ini), ordem, nome`).all(emp);
-  res.json({ ok: true, eventos: rows.map(e => ({ ...e, patrocinavel: !!e.patrocinavel, no_trade: !!e.no_trade, tem_comprov: !!e.tem_comprov, tem_slogan: !!e.tem_slogan, escopo_ref: (() => { try { return JSON.parse(e.escopo_ref || '[]'); } catch { return []; } })() })) });
+  res.json({ ok: true, eventos: rows.map(e => ({ ...e, patrocinavel: !!e.patrocinavel, no_trade: !!e.no_trade, tem_comprov: !!e.tem_comprov, tem_slogan: !!e.tem_slogan, escopo_ref: (() => { try { return JSON.parse(e.escopo_ref || '[]'); } catch { return []; } })(), excecoes: (() => { try { return JSON.parse(e.excecoes_json || '[]'); } catch { return []; } })() })) });
 });
 router.post('/portal/calendario', exigePerfil(...GESTAO), (req, res) => {
   const emp = req.usuario.empresa_id, b = req.body || {};
@@ -2329,8 +2332,24 @@ router.put('/portal/calendario/:id', exigePerfil(...GESTAO), (req, res) => {
 router.delete('/portal/calendario/:id', exigePerfil(...GESTAO), (req, res) => {
   const emp = req.usuario.empresa_id;
   db.prepare('DELETE FROM tmkt_calendario_fotos WHERE evento_id=? AND empresa_id=?').run(req.params.id, emp);
+  try { db.prepare('DELETE FROM tmkt_calendario_espacos WHERE evento_id=? AND empresa_id=?').run(req.params.id, emp); } catch { /* tabela pode não existir */ }
   db.prepare('DELETE FROM tmkt_calendario WHERE id=? AND empresa_id=?').run(req.params.id, emp);
   res.json({ ok: true });
+});
+// pular/retomar UMA data de um evento recorrente (sem encerrar a recorrência toda)
+router.post('/portal/calendario/:id/pular', exigePerfil(...GESTAO), (req, res) => {
+  const emp = req.usuario.empresa_id, b = req.body || {};
+  const data = String(b.data || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return res.status(400).json({ erro: 'Data inválida (use YYYY-MM-DD).' });
+  const row = db.prepare('SELECT excecoes_json FROM tmkt_calendario WHERE id=? AND empresa_id=?').get(req.params.id, emp);
+  if (!row) return res.status(404).json({ erro: 'Evento não encontrado.' });
+  let arr = []; try { arr = JSON.parse(row.excecoes_json || '[]'); } catch { arr = []; }
+  const pular = b.pular === undefined ? !arr.includes(data) : !!b.pular; // sem flag = alterna
+  const set = new Set(arr);
+  if (pular) set.add(data); else set.delete(data);
+  const novo = [...set].sort();
+  db.prepare('UPDATE tmkt_calendario SET excecoes_json=? WHERE id=? AND empresa_id=?').run(JSON.stringify(novo).slice(0, 8000), req.params.id, emp);
+  res.json({ ok: true, pulada: pular, excecoes: novo });
 });
 // comprovação da ação (foto principal)
 router.post('/portal/calendario/:id/comprovacao', exigePerfil(...GESTAO), (req, res) => {

@@ -793,7 +793,8 @@ function quandoTxt(e) {
 function expandirMesCal(eventos, ano, mes) {
   const nd = new Date(ano, mes, 0).getDate(); const out = []; const pad = n => String(n).padStart(2, '0');
   (eventos || []).forEach(e => {
-    const push = dia => { const data = `${ano}-${pad(mes)}-${pad(dia)}`; if (e.data_ini && data < String(e.data_ini).slice(0, 10)) return; if (e.data_fim && data > String(e.data_fim).slice(0, 10)) return; out.push({ ...e, dia }); };
+    const puladas = Array.isArray(e.excecoes) ? e.excecoes : [];
+    const push = dia => { const data = `${ano}-${pad(mes)}-${pad(dia)}`; if (e.data_ini && data < String(e.data_ini).slice(0, 10)) return; if (e.data_fim && data > String(e.data_fim).slice(0, 10)) return; if (puladas.includes(data)) return; out.push({ ...e, dia, _data: data }); };
     if (e.recorrencia === 'semanal' || e.recorrencia === 'quinzenal') { for (let dd = 1; dd <= nd; dd++) { if (new Date(ano, mes - 1, dd).getDay() === Number(e.dia_semana)) { if (e.recorrencia === 'quinzenal' && Math.floor((dd - 1) / 7) % 2 !== 0) continue; push(dd); } } }
     else if (e.recorrencia === 'mensal') { if (e.dia_mes >= 1 && e.dia_mes <= nd) push(e.dia_mes); }
     else { const ref = String(e.data || e.data_ini || '').slice(0, 10); if (ref) { const [y, m] = ref.split('-').map(Number); if (y === ano && m === mes) push(Number(ref.slice(8, 10))); } }
@@ -811,6 +812,7 @@ function PortalCalendario({ API, gestao }) {
   const navMes = dir => setMref(p => { let m = p.mes + dir, a = p.ano; if (m < 1) { m = 12; a--; } if (m > 12) { m = 1; a++; } return { ano: a, mes: m }; });
   const del = id => { if (window.confirm('Excluir este evento?')) API.delete('/trademkt/portal/calendario/' + id).then(carregar); };
   const suspender = e => API.put('/trademkt/portal/calendario/' + e.id, { status: e.status === 'inativo' ? 'ativo' : 'inativo' }).then(carregar).catch(() => {});
+  const pularData = (id, data) => { if (!window.confirm(`Marcar que NÃO ocorre em ${String(data).split('-').reverse().join('/')}?\nA recorrência continua nos outros dias.`)) return; API.post(`/trademkt/portal/calendario/${id}/pular`, { data, pular: true }).then(carregar).catch(() => {}); };
   const subirComprov = (id, file) => { if (!file) return; const r = new FileReader(); r.onload = () => API.post(`/trademkt/portal/calendario/${id}/comprovacao`, { foto: r.result, mime: file.type }).then(carregar); r.readAsDataURL(file); };
   const verComprov = id => API.get(`/trademkt/portal/calendario/${id}/comprovacao`, { responseType: 'blob' }).then(r => window.open(URL.createObjectURL(r.data), '_blank')).catch(() => { });
   const grupos = {}; d.forEach(e => { (grupos[e.tipo] = grupos[e.tipo] || []).push(e); });
@@ -837,7 +839,12 @@ function PortalCalendario({ API, gestao }) {
         for (let dia = 1; dia <= nd; dia++) { const evs = porDia[dia] || []; const isHoje = (mref.ano === hoje.getFullYear() && mref.mes === hoje.getMonth() + 1 && dia === hoje.getDate());
           cells.push(<div key={dia} style={{ minHeight: 76, border: '1px solid #eef2f7', borderRadius: 8, padding: '3px 4px', overflow: 'hidden', background: isHoje ? '#eff6ff' : '#fff' }}>
             <div style={{ fontSize: 11, fontWeight: isHoje ? 800 : 700, color: isHoje ? '#2563eb' : '#334' }}>{dia}</div>
-            {evs.map((e, i) => { const off = e.status === 'inativo'; return <div key={i} onClick={() => setEdit(e.id)} title={e.nome + (off ? ' (suspenso)' : '') + (e.descricao ? ' — ' + e.descricao : '')} style={{ fontSize: 10, fontWeight: 700, color: off ? '#64748b' : '#fff', background: off ? '#e5e7eb' : (e.cor || '#2563eb'), borderRadius: 5, padding: '1px 5px', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer', textDecoration: off ? 'line-through' : 'none' }}>{off ? '⏸ ' : (e.no_trade ? '🛒 ' : '')}{e.nome}</div>; })}
+            {evs.map((e, i) => { const off = e.status === 'inativo'; const recorrente = ['semanal', 'quinzenal', 'mensal'].includes(e.recorrencia); return (
+              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 2, marginTop: 2 }}>
+                <div onClick={() => setEdit(e.id)} title={e.nome + (off ? ' (suspenso)' : '') + (e.descricao ? ' — ' + e.descricao : '')} style={{ flex: 1, minWidth: 0, fontSize: 10, fontWeight: 700, color: off ? '#64748b' : '#fff', background: off ? '#e5e7eb' : (e.cor || '#2563eb'), borderRadius: 5, padding: '1px 5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', cursor: 'pointer', textDecoration: off ? 'line-through' : 'none' }}>{off ? '⏸ ' : (e.no_trade ? '🛒 ' : '')}{e.nome}</div>
+                {gestao && recorrente && e._data && <button onClick={ev => { ev.stopPropagation(); pularData(e.id, e._data); }} title="Não ocorre neste dia (pular)" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#cbd5e1', fontSize: 11, lineHeight: 1, padding: '0 1px' }}>✕</button>}
+              </div>
+            ); })}
           </div>);
         }
         return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 }}>{dow.map(w => <div key={w} style={{ textAlign: 'center', fontSize: 10.5, fontWeight: 800, color: '#94a3b8' }}>{w}</div>)}{cells}</div>;
@@ -1006,7 +1013,8 @@ function CrmOutreach({ API, tipo, id }) {
 
 function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
   const [id, setId] = useState(idInicial);
-  const [e, setE] = useState(evento || { nome: '', tipo: 'tematico', categoria: '', recorrencia: 'semanal', dia_semana: 1, dia_mes: 1, data: '', data_ini: '', data_fim: '', descricao: '', cor: '#2E5C9E', no_trade: 1, patrocinavel: 1, preco: '', status: 'ativo' });
+  const [e, setE] = useState(evento || { nome: '', tipo: 'tematico', categoria: '', recorrencia: 'semanal', dia_semana: 1, dia_mes: 1, data: '', data_ini: '', data_fim: '', descricao: '', cor: '#2E5C9E', no_trade: 1, patrocinavel: 1, preco: '', status: 'ativo', excecoes: [] });
+  const [novaExc, setNovaExc] = useState('');
   const [espacos, setEspacos] = useState([]); const [posicoes, setPosicoes] = useState([]); const [buscaPos, setBuscaPos] = useState('');
   const [acoes, setAcoes] = useState([]); // ações de marketing penduradas neste tema (programacao_id)
   const [soTema, setSoTema] = useState(null); // sell-out consolidado do tema
@@ -1018,7 +1026,7 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
   useEffect(() => {
     if (idInicial && !evento) API.get('/trademkt/portal/calendario').then(r => {
       const f = (r.data.eventos || []).find(x => x.id === idInicial);
-      if (f) setE({ nome: f.nome || '', tipo: f.tipo || 'tematico', categoria: f.categoria || '', recorrencia: f.recorrencia || 'semanal', dia_semana: f.dia_semana ?? 1, dia_mes: f.dia_mes ?? 1, data: f.data || '', data_ini: f.data_ini || '', data_fim: f.data_fim || '', descricao: f.descricao || '', cor: f.cor || '#2E5C9E', no_trade: f.no_trade ? 1 : 0, patrocinavel: f.patrocinavel ? 1 : 0, preco: f.preco ?? '', status: f.status || 'ativo' });
+      if (f) setE({ nome: f.nome || '', tipo: f.tipo || 'tematico', categoria: f.categoria || '', recorrencia: f.recorrencia || 'semanal', dia_semana: f.dia_semana ?? 1, dia_mes: f.dia_mes ?? 1, data: f.data || '', data_ini: f.data_ini || '', data_fim: f.data_fim || '', descricao: f.descricao || '', cor: f.cor || '#2E5C9E', no_trade: f.no_trade ? 1 : 0, patrocinavel: f.patrocinavel ? 1 : 0, preco: f.preco ?? '', status: f.status || 'ativo', excecoes: f.excecoes || [] });
     }).catch(() => {});
   }, [API, idInicial, evento]);
   const salvar = () => {
@@ -1027,6 +1035,12 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
     if (id) return API.put('/trademkt/portal/calendario/' + id, body).then(onSaved).catch(er => alert(er.response?.data?.erro || 'Erro.'));
     return API.post('/trademkt/portal/calendario', body).then(r => { setId(r.data.id); onSaved(); }).catch(er => alert(er.response?.data?.erro || 'Erro.'));
   };
+  const excluirEvento = () => {
+    if (!id) return;
+    if (!window.confirm(`Excluir o evento "${e.nome}"?\nRemove a recorrência e os vínculos. Não dá pra desfazer.\n\n(Para só suspender, use o Status Inativo. Para pular um dia, use "Datas em que não ocorre".)`)) return;
+    API.delete('/trademkt/portal/calendario/' + id).then(() => { onSaved(); onClose(); }).catch(er => alert(er.response?.data?.erro || 'Erro ao excluir.'));
+  };
+  const togglePular = (data, pular) => { if (!id || !data) return; API.post(`/trademkt/portal/calendario/${id}/pular`, { data: String(data).slice(0, 10), pular }).then(r => { set('excecoes', r.data.excecoes || []); if (pular) setNovaExc(''); onSaved && onSaved(); }).catch(er => alert(er.response?.data?.erro || 'Erro.')); };
   const addEspaco = pid => { const q = window.prompt('Quantidade desta posição:', '1'); if (q === null) return; API.post(`/trademkt/portal/calendario/${id}/espacos`, { espaco_id: pid, quantidade: Math.max(1, Number(q) || 1) }).then(() => carregarLinks(id)); };
   const rmEspaco = lid => API.delete(`/trademkt/portal/calendario/${id}/espacos/${lid}`).then(() => carregarLinks(id));
   const qtdEspaco = (lid, q) => API.put(`/trademkt/portal/calendario/${id}/espacos/${lid}`, { quantidade: Math.max(1, Number(q) || 1) }).then(() => carregarLinks(id));
@@ -1063,6 +1077,16 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
         : <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><label style={{ ...s.lbl, flex: '1 1 150px' }}>Início<input type="date" value={(e.data_ini || '').slice(0, 10)} onChange={ev => set('data_ini', ev.target.value)} style={s.inp} /></label><label style={{ ...s.lbl, flex: '1 1 150px' }}>Fim<input type="date" value={(e.data_fim || '').slice(0, 10)} onChange={ev => set('data_fim', ev.target.value)} style={s.inp} /></label></div>}
       {e.tipo === 'tematico' && <div><div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}><label style={{ ...s.lbl, flex: '1 1 150px' }}>Começa em <span style={{ fontWeight: 400, color: '#94a3b8' }}>(opcional)</span><input type="date" value={(e.data_ini || '').slice(0, 10)} onChange={ev => set('data_ini', ev.target.value)} style={s.inp} /></label><label style={{ ...s.lbl, flex: '1 1 150px' }}>Termina em <span style={{ fontWeight: 400, color: '#94a3b8' }}>(opcional)</span><input type="date" value={(e.data_fim || '').slice(0, 10)} onChange={ev => set('data_fim', ev.target.value)} style={s.inp} /></label></div>
         <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 3 }}>Vazio = recorre sem data de fim. Preencha <b>Termina em</b> pra <b>encerrar a recorrência</b> nessa data (mantém o histórico).</div></div>}
+      {e.tipo === 'tematico' && (id ? <div style={{ background: '#FFFBEB', border: '1px solid #FDE8B8', borderRadius: 8, padding: '8px 10px' }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, color: '#92400e' }}>📅 Datas em que NÃO ocorre <span style={{ fontWeight: 400, color: '#b08440' }}>(pula só esse dia, a recorrência segue)</span></div>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+          <input type="date" value={novaExc} onChange={ev => setNovaExc(ev.target.value)} style={{ ...s.inp, width: 170 }} />
+          <button type="button" disabled={!novaExc} onClick={() => togglePular(novaExc, true)} style={{ ...s.mv, borderColor: '#E8730C', color: '#B45309', opacity: novaExc ? 1 : .5 }}>+ pular esta data</button>
+        </div>
+        {(e.excecoes || []).length ? <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+          {[...(e.excecoes || [])].sort().map(dx => <span key={dx} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600, background: '#fff', border: '1px solid #FDE8B8', borderRadius: 999, padding: '2px 8px', color: '#92400e' }}>{String(dx).split('-').reverse().join('/')}<button type="button" title="retomar (volta a ocorrer)" onClick={() => togglePular(dx, false)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#c0392b', fontSize: 12, lineHeight: 1 }}>✕</button></span>)}
+        </div> : <div style={{ fontSize: 11, color: '#b08440', marginTop: 6 }}>Nenhuma data pulada. No calendário você também pode clicar no ✕ do dia para pular rápido.</div>}
+      </div> : <div style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Salve o evento pra poder pular datas específicas da recorrência.</div>)}
       <label style={s.lbl}>Descrição<textarea value={e.descricao || ''} onChange={ev => set('descricao', ev.target.value)} rows={2} placeholder="o que é, o que a marca ganha patrocinando esse dia…" style={{ ...s.inp, resize: 'vertical' }} /></label>
       <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center', background: e.no_trade ? '#E6F4EC' : '#f1f5f9', padding: '8px 10px', borderRadius: 8 }}><input type="checkbox" checked={!!e.no_trade} onChange={ev => set('no_trade', ev.target.checked)} /><b>Aparece no Trade</b> — pode ser comercializado (o fornecedor vê e patrocina)</label>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1075,7 +1099,10 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
       </div>
       {e.no_trade && id ? <CrmClassif API={API} tipo="evento" id={id} /> : (e.no_trade ? <div style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Salve o evento pra vincular classificações e avisar as marcas (CRM).</div> : null)}
       {e.no_trade && id ? <CrmOutreach API={API} tipo="evento" id={id} /> : null}
-      <button onClick={salvar} style={s.btn}>💾 Salvar evento</button>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <button onClick={salvar} style={{ ...s.btn, flex: 1 }}>💾 Salvar evento</button>
+        {id && <button onClick={excluirEvento} title="Excluir o evento inteiro" style={{ ...s.btn, flex: '0 0 auto', background: '#fff', color: '#C0392B', border: '1px solid #C0392B' }}>🗑 Excluir</button>}
+      </div>
 
       {/* Ações de marketing deste tema — a execução pendurada no tema (programacao_id). Não encosta no Trade. */}
       {id ? <div style={{ borderTop: '1px solid #eee', paddingTop: 8 }}>
