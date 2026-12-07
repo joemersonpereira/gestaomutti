@@ -186,7 +186,7 @@ function importar(empresaId, { conteudoBase64, nomeArquivo }) {
 
 // ── casamento relatório × cadastro ──────────────────────────────────────────
 function colaboradoresNorm(empresaId) {
-  const cols = db.prepare(`SELECT id, nome, loja_id, ativo, perfumista, premiacao_gestao, premiacao_caixa,
+  const cols = db.prepare(`SELECT id, nome, loja_id, ativo, perfumista, premiacao_gestao, premiacao_gestao_valor, premiacao_caixa,
     (SELECT nome FROM lojas WHERE id=colaboradores.loja_id) AS loja_nome
     FROM colaboradores WHERE empresa_id=?`).all(empresaId);
   return cols.map(c => ({ ...c, nome_norm: norm(c.nome) }));
@@ -265,7 +265,11 @@ async function listar(empresaId, { mes, ano }) {
 
     const gestaoTipo = colab ? (colab.premiacao_gestao || '') : '';
     const metaBateu = it ? !!it.meta_bateu : false;
-    const gestaoValor = gestaoTipo ? (it ? Number(it.gestao_valor) || 0 : 0) : 0;
+    // valor cheio cadastrado na pessoa (prêmio de gestão por bater a meta da loja)
+    const gestaoValorCheio = colab ? Number(colab.premiacao_gestao_valor) || 0 : 0;
+    const gvItem = it && it.gestao_valor != null ? Number(it.gestao_valor) || 0 : 0;
+    // se o operador já lançou um valor na linha, usa; senão, se bateu a meta, usa o valor cheio cadastrado
+    const gestaoValor = gestaoTipo ? (gvItem > 0 ? gvItem : (metaBateu ? gestaoValorCheio : 0)) : 0;
 
     const difCaixa = it ? Number(it.dif_caixa) || 0 : 0;
     const outrosDesc = it ? Number(it.outros_desc) || 0 : 0;
@@ -289,7 +293,7 @@ async function listar(empresaId, { mes, ano }) {
       premiacao_pct: premiacaoPct, premiacao_valor: premiacaoValor,
       perfumaria_valor: perfumariaValor, vitaminas_valor: vitaminasValor, vitaminas_un: vitUn,
       unidades_valor: unidadesValor, kits_valor: kitsValor,
-      meta_bateu: metaBateu, gestao_valor: gestaoValor,
+      meta_bateu: metaBateu, gestao_valor: gestaoValor, gestao_valor_cheio: gestaoValorCheio,
       dif_caixa: difCaixa, outros_desc: outrosDesc, obs: it ? (it.obs || '') : '',
       bruto, descontos, liquido,
     });

@@ -306,9 +306,9 @@ export default function PremiacaoFechamento() {
                       {l.gestao && !l.sem_cadastro ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
                           <label style={{ fontSize: 10, color: '#444', display: 'flex', gap: 3, alignItems: 'center' }}>
-                            <input type="checkbox" disabled={fechado} checked={!!l.meta_bateu} onChange={e => salvarLinha(l, { meta_bateu: e.target.checked })} /> bateu
+                            <input type="checkbox" disabled={fechado} checked={!!l.meta_bateu} onChange={e => salvarLinha(l, e.target.checked ? { meta_bateu: true, gestao_valor: (Number(l.gestao_valor) > 0 ? l.gestao_valor : (l.gestao_valor_cheio || 0)) } : { meta_bateu: false, gestao_valor: 0 })} /> bateu
                           </label>
-                          <input style={{ ...s.inNum, width: 74 }} type="number" disabled={fechado} placeholder="R$" value={l.gestao_valor || ''} onChange={e => salvarLinha(l, { gestao_valor: Number(e.target.value) || 0 })} />
+                          <input style={{ ...s.inNum, width: 74 }} type="number" disabled={fechado} placeholder={l.gestao_valor_cheio ? brl(l.gestao_valor_cheio) : 'R$'} value={l.gestao_valor || ''} onChange={e => salvarLinha(l, { gestao_valor: Number(e.target.value) || 0 })} />
                         </div>
                       ) : '—'}
                     </td>
