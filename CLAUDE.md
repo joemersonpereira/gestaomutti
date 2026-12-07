@@ -116,10 +116,15 @@ ERP visto da VPS e da máquina de desenvolvimento:
   só é liberado da máquina de dev, **não** da VPS → quando o principal cai na produção, o
   fallback para ele volta `no pg_hba.conf entry for host "170.205.37.202", user "leitura_cmc"`.
   Até 2026-12-07 o `ehErroConexao` do `erp.js` **não** reconhecia esse erro e *estourava* em vez
-  de tentar o próximo usuário — corrigido (agora casa `pg_hba|encryption|not allowed`). Se o
-  mesmo erro aparecer com `leitura_farmaciamutti_esc`, é liberação no A7 (pedir ao Trier liberar
-  esse usuário para o IP `170.205.37.202`), não é código. `ERP_USER3`/`ERP_PASSWORD3` precisam
-  estar também no `.env.production` da VPS (segredo não vai pelo git) + redeploy.
+  de tentar o próximo usuário — corrigido (agora casa `pg_hba|encryption|not allowed`).
+  **RESOLVIDO em prod 2026-12-07:** o `leitura_farmaciamutti_esc` É aceito a partir da VPS
+  (170.205.37.202) — o erro sumiu. Se um dia aparecer o mesmo erro **com o nome
+  `leitura_farmaciamutti_esc`**, aí sim é liberação no A7 (pedir ao Trier liberar pro IP da VPS).
+  **Como a senha do reserva chega em prod:** o `deploy.yml` faz *upsert* de
+  `ERP_USER3`/`ERP_PASSWORD3` no `.env.production` da VPS a partir dos **Secrets do GitHub** de
+  mesmo nome (sem SSH; senha nunca vai no repo nem no log). Trocar usuário/senha de reserva =
+  editar o Secret em `Settings → Secrets and variables → Actions` e rodar o deploy. Secrets
+  vazios = no-op (não mexe no `.env.production`).
 - **Defeito das tabelas de remuneração — CORRIGIDO 2026-12-05.** O ERP não tem mais
   `planoremuneracaobonificacaoembalagem` nem `planoremuneracaocomissaoclassificacao`; os dois
   viraram linhas de **`planoremuneracaoitem`** (coluna `tipo`: `A`=embalagem com `bonificacao`;
