@@ -329,28 +329,35 @@ async function listar(empresaId, { mes, ano }) {
     });
   };
 
-  for (const [nome_norm, base] of porNome) {
-    // vínculo gravado (base do ERP) → resolve por ID, à prova de homônimo; senão casa por nome (planilha antiga).
-    const colab = (base.colaborador_id && colById.get(base.colaborador_id)) || casar(nome_norm, cols);
-    if (colab) colabUsado.add(colab.id);
-    montar(nome_norm, base.nome_original, base, colab);
-  }
-  // SEM base salva (nem Excel nem snapshot) e mês ABERTO → MONITOR AO VIVO do ERP, automático.
-  // Casa por erp_pessoa_id (sem "sem cadastro"). Ao fechar o mês vira snapshot congelado.
+  // ── fonte das bases ──────────────────────────────────────────────────────
+  // MÊS ABERTO = sempre o ERP AO VIVO, por colaborador_id (CPF) — à prova de homônimo e
+  // SEM precisar "Puxar do ERP" na mão. A base armazenada (snapshot antigo / planilha) é
+  // ignorada no mês aberto; ela só vale CONGELADA no mês fechado. Se o ERP estiver fora,
+  // cai para a base armazenada (resolvendo por colaborador_id quando houver).
+  // MÊS FECHADO = snapshot congelado (premiacao_base), nunca recalcula.
   let aoVivo = false;
-  if (!porNome.size && !st.fechado) {
+  let erp = null;
+  if (!st.fechado) {
+    try { erp = await basesErp(empresaId, mes, ano); } catch (e) { erp = null; }
+  }
+  const erpTemDados = erp && [...erp.values()].some(b => b.premiacao_venda || b.perfumaria_venda || b.kits_qtd || b.unidades_valor || b.vitaminas_qtd);
+  if (erpTemDados) {
     aoVivo = true;
-    let erp = null;
-    try { erp = await basesErp(empresaId, mes, ano); } catch (e) { /* ERP indisponível → tabela vazia */ }
-    if (erp) {
-      ['premiacao', 'perfumaria', 'vitaminas', 'kits', 'unidades'].forEach(t => tiposImportados.add(t));
-      for (const colab of cols) {
-        const b = erp.get(colab.id);
-        if (!b || !(b.premiacao_venda || b.perfumaria_venda || b.kits_qtd || b.unidades_valor || b.vitaminas_qtd)) continue;
-        const base = { nome_original: colab.nome, premiacao: { valor: b.premiacao_venda }, perfumaria: { valor: b.perfumaria_venda, pct: null }, kits: { valor: b.kits_qtd }, unidades: { valor: b.unidades_valor }, vitaminas: { valor: b.vitaminas_qtd } };
-        colabUsado.add(colab.id);
-        montar(colab.nome_norm, colab.nome, base, colab);
-      }
+    ['premiacao', 'perfumaria', 'vitaminas', 'kits', 'unidades'].forEach(t => tiposImportados.add(t));
+    for (const colab of cols) {
+      const b = erp.get(colab.id);
+      if (!b || !(b.premiacao_venda || b.perfumaria_venda || b.kits_qtd || b.unidades_valor || b.vitaminas_qtd)) continue;
+      const base = { nome_original: colab.nome, premiacao: { valor: b.premiacao_venda }, perfumaria: { valor: b.perfumaria_venda, pct: null }, kits: { valor: b.kits_qtd }, unidades: { valor: b.unidades_valor }, vitaminas: { valor: b.vitaminas_qtd } };
+      colabUsado.add(colab.id);
+      montar(colab.nome_norm, colab.nome, base, colab);
+    }
+  } else {
+    // mês fechado (snapshot) OU ERP indisponível → usa a base armazenada.
+    // vínculo gravado (Puxar do ERP) → resolve por ID; senão casa por nome (planilha antiga).
+    for (const [nome_norm, base] of porNome) {
+      const colab = (base.colaborador_id && colById.get(base.colaborador_id)) || casar(nome_norm, cols);
+      if (colab) colabUsado.add(colab.id);
+      montar(nome_norm, base.nome_original, base, colab);
     }
   }
   // gestão sem linha de venda (gerentes/liderança que não aparecem nas vendas)
