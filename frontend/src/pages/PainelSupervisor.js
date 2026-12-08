@@ -65,7 +65,8 @@ export default function PainelSupervisor() {
       {aba === 'checklist' && <AbaChecklist API={API} mes={mes} ano={ano} />}
       {aba === 'campanhas' && <AbaCampanhas API={API} mes={mes} ano={ano} />}
       {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
-      {!['rede', 'metas', 'cadernos', 'checklist', 'campanhas', 'fechamento'].includes(aba) && <EmBreve nome={{ cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor' }[aba]} />}
+      {aba === 'cmv' && <AbaCmv API={API} brl={brl} />}
+      {!['rede', 'metas', 'cadernos', 'checklist', 'campanhas', 'fechamento', 'cmv'].includes(aba) && <EmBreve nome={{ meusetor: '🏆 Meu Setor do supervisor' }[aba]} />}
 
       {aba === 'rede' && <>
       {!d && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando rede…</div>}
@@ -484,6 +485,62 @@ function AbaFechamento({ API, mes, ano, brl }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// 📊 CMV por grupo principal (leitura) — reaproveita o painel de CMV do Compras.
+const FAROL = { verde: '#1E874B', amarelo: '#BA7517', vermelho: '#C0392B', cinza: '#cbd5e1' };
+function AbaCmv({ API, brl }) {
+  const [lojas, setLojas] = useState('');
+  const [meses, setMeses] = useState('3');
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState(false);
+  useEffect(() => {
+    setD(null); setErro(false);
+    API.get('/painel/sup-cmv', { params: { lojas, meses } }).then(r => setD(r.data)).catch(() => setErro(true));
+  }, [API, lojas, meses]);
+  const pct = v => v == null ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
+  const grupos = (d && d.grupos) || [];
+  const totVenda = grupos.reduce((a, g) => a + (g.venda || 0), 0);
+  const totCusto = grupos.reduce((a, g) => a + (g.custo || 0), 0);
+  const cmvGeral = totVenda ? Math.round(totCusto / totVenda * 1000) / 10 : null;
+  return (
+    <div>
+      <div style={{ ...s.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <label style={UI.fld}>Lojas<MultiLojaSelect value={lojas} onChange={setLojas} compact /></label>
+        <label style={UI.fld}>Base histórica<select style={UI.inp} value={meses} onChange={e => setMeses(e.target.value)}>
+          {[['1', 'mês atual'], ['3', 'últimos 3 meses'], ['6', 'últimos 6 meses'], ['12', 'últimos 12 meses']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select></label>
+      </div>
+      {erro && <div style={s.card}>Não foi possível apurar o CMV.</div>}
+      {!erro && !d && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando CMV…</div>}
+      {d && d.erp === false && <div style={s.card}>ERP indisponível para apurar o CMV agora.</div>}
+      {d && d.erp !== false && (
+        <>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+            <KPI n={pct(cmvGeral)} label={`CMV geral · ${d.meses} ${d.meses > 1 ? 'meses' : 'mês'}`} cor="#856404" />
+            <KPI n={brl(totVenda)} label="Venda no período" cor="#185FA5" />
+            <KPI n={grupos.length} label="Grupos" cor="#3C3489" />
+          </div>
+          <div style={s.card}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead><tr style={{ color: '#7a8a8c' }}>{['Grupo', 'Venda', 'CMV', 'Meta', ''].map((h, i) => <th key={i} style={{ padding: '6px 8px', textAlign: i === 0 ? 'left' : i === 4 ? 'center' : 'right', fontWeight: 700 }}>{h}</th>)}</tr></thead>
+                <tbody>{grupos.map(g => (
+                  <tr key={g.grupo} style={{ borderTop: '1px solid #f1f3f5' }}>
+                    <td style={{ padding: '6px 8px', fontWeight: 600 }}>{g.grupo}</td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', color: '#64748b' }}>{brl(g.venda)}</td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700, color: FAROL[g.farol] || '#13233a' }}>{pct(g.cmvPond)}</td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', color: '#94a3b8' }}>{g.salvo ? pct(g.meta) : '—'}</td>
+                    <td style={{ padding: '6px 8px', textAlign: 'center' }}><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: '50%', background: FAROL[g.farol] || '#cbd5e1' }} title={g.farol} /></td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>CMV ponderado por grupo principal (ao vivo do ERP). As metas por grupo são cadastradas no Painel de Compras; aqui é só acompanhamento.</div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

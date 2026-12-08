@@ -14,6 +14,7 @@ const { erpQuery, habilitado } = require('../db/erp');
 const { unisEmpresa } = require('../lib/escopoCompras');
 const supMetas = require('../lib/supervisaoMetas');
 const supValid = require('../lib/supervisaoValidacao');
+const cmvGrupo = require('../lib/cmvGrupoErp');
 
 // Setores da gestão = departamentos. `funcoes` = quem "é dono" do setor (vê o Meu Setor).
 // expPad = expectativas padrão (a direção edita em setor_config). Compartilhado por /diretoria e /meu-setor.
@@ -1117,6 +1118,13 @@ router.get('/supervisor-fechamento', async (req, res) => {
     media_nota: out.length ? Math.round(out.reduce((a, l) => a + (l.nota_geral || 0), 0) / out.length) : 0,
   };
   res.json({ mes, ano, lojas: out, resumo });
+});
+
+// ── Supervisão › CMV (Joe 2026-12-08) — reaproveita o painel de CMV por grupo ──
+// Leitura: CMV por grupo principal com meta/farol (metas cadastradas no Compras).
+router.get('/sup-cmv', async (req, res) => {
+  try { res.json(await cmvGrupo.painelCmv(req.usuario.empresa_id, { lojaId: req.query.lojas || '', meses: req.query.meses || 3, base: req.query.base || 'pond' })); }
+  catch (e) { console.error('[painel/sup-cmv]', e.message); res.status(500).json({ erro: e.message }); }
 });
 
 module.exports = router;
