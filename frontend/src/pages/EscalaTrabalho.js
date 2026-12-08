@@ -60,6 +60,8 @@ function GradeView({ API, alvo }) {
   const [al, setAl] = useState(null);
   const [carreg, setCarreg] = useState(false);
   const [fLoja, setFLoja] = useState(''); // '' = cidade inteira; senão filtra a grade por loja
+  const [vista, setVista] = useState('mes'); // 'mes' = grade do mês | 'dia' = quem trabalha no dia, por horário
+  const [diaSel, setDiaSel] = useState(''); // dia selecionado na visão "Por dia"
   const [menu, setMenu] = useState(null); // {pi, pessoa, dia}
   const corLoja = useMemo(() => { const m = {}; (grade?.lojas || []).forEach((l, i) => { m[l.id] = LOJA_CORES[i % LOJA_CORES.length]; }); return m; }, [grade]);
 
@@ -116,6 +118,16 @@ function GradeView({ API, alvo }) {
           <select style={UI.inp} value={fLoja} onChange={e => setFLoja(e.target.value)}>
             <option value="">🏙️ Cidade inteira</option>
             {grade.lojas.map(l => <option key={l.id} value={l.id}>{l.apelido || l.nome}</option>)}
+          </select>
+        </label>}
+        {grade && <div style={{ display: 'inline-flex', border: `1px solid ${CORES.bordaInp}`, borderRadius: 8, overflow: 'hidden' }}>
+          {[['mes', '📅 Mês'], ['dia', '📋 Por dia']].map(([v, lbl]) => (
+            <button key={v} onClick={() => setVista(v)} style={{ border: 'none', padding: '7px 11px', fontSize: 12, fontWeight: 700, cursor: 'pointer', background: vista === v ? CORES.marca : '#fff', color: vista === v ? '#fff' : CORES.suave }}>{lbl}</button>
+          ))}
+        </div>}
+        {grade && vista === 'dia' && <label style={UI.fld}>Dia
+          <select style={UI.inp} value={diaSel || (grade.dias.find(d => d.noMes) || grade.dias[0] || {}).iso || ''} onChange={e => setDiaSel(e.target.value)}>
+            {grade.dias.filter(d => d.noMes).map(d => <option key={d.iso} value={d.iso}>{SEM[d.dow]} {diaNum(d.iso)}{d.dow === 6 ? ' · domingo' : ''}{d.feriado ? ' · feriado' : ''}</option>)}
           </select>
         </label>}
         <div style={{ flex: 1 }} />
@@ -196,11 +208,68 @@ function GradeView({ API, alvo }) {
 
       {!grade && <div style={UI.card}><div style={{ color: CORES.suave, fontSize: 13 }}>Nenhuma escala gerada para {alvo.cidade} · {MESES[alvo.mes]}/{alvo.ano}. Configure lojas e pessoas na aba Cadastros e clique em <b>Gerar escala</b>.</div></div>}
 
-      {grade && <GradeTabela grade={grade} corLoja={corLoja} fLoja={fLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
+      {grade && vista === 'mes' && <GradeTabela grade={grade} corLoja={corLoja} fLoja={fLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
+      {grade && vista === 'dia' && <DiaView grade={grade} corLoja={corLoja} diaSel={diaSel} />}
       {grade && al && <Alertas al={al} />}
       {grade && al && al.abonos && al.abonos.lista.length > 0 && <Abonos abonos={al.abonos} />}
 
       {menu && <CelulaMenu menu={menu} grade={grade} onAjustar={ajustar} onFechar={() => setMenu(null)} />}
+    </div>
+  );
+}
+
+// VISÃO POR DIA — "quem trabalha hoje", por loja e ordenado por horário (formato planilha). Joe 2026-12-08:
+// o grid do mês fica ilegível com muitas lojas; aqui ele bate o olho num dia e vê a escala real.
+function DiaView({ grade, corLoja, diaSel }) {
+  const dias = grade.dias || [];
+  const dia = dias.find(d => d.iso === diaSel) || dias.find(d => d.noMes) || dias[0];
+  if (!dia) return null;
+  const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
+  const entradaNum = h => { const m = String(h || '').match(/(\d{1,2}):(\d{2})/); return m ? Number(m[1]) + Number(m[2]) / 60 : 99; };
+  // agrupa quem TRABALHA no dia por loja (plantão incluso); guarda também folgas/férias pra um resumo.
+  const porLoja = {}; let folga = 0, fer = 0, ferias = 0;
+  (grade.cel || []).forEach(p => {
+    const c = (p.dias || []).find(x => x.iso === dia.iso); if (!c) return;
+    if (c.t === 'trab' || c.t === 'plantao') { (porLoja[c.loja] = porLoja[c.loja] || []).push({ ...p, _c: c }); }
+    else if (c.t === 'folga') folga++; else if (c.t === 'fe') ferias++; else if (c.t === 'fer') fer++;
+  });
+  Object.values(porLoja).forEach(arr => arr.sort((a, b) => entradaNum(a.horario) - entradaNum(b.horario) || String(a.nome).localeCompare(String(b.nome))));
+  const lojasComGente = (grade.lojas || []).filter(l => (porLoja[l.id] || []).length);
+  const totalTrab = Object.values(porLoja).reduce((s, a) => s + a.length, 0);
+  const papel = (p) => p.funcao || (p.estagiario ? 'Estagiário' : (p.volante ? 'Volante' : ''));
+  const horaDe = (p) => p.horario || (p.disponibilidade ? 'disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'plantão' : '—'));
+  return (
+    <div style={{ ...UI.card }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+        <div style={{ fontSize: 15, fontWeight: 800 }}>{['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'][new Date(dia.iso + 'T00:00:00Z').getUTCDay()]}, {diaNum(dia.iso)}/{String(Number(dia.iso.slice(5, 7)))}</div>
+        {dia.dow === 6 && <span style={{ fontSize: 11.5, fontWeight: 700, color: '#b91c1c', background: '#fee2e2', padding: '2px 8px', borderRadius: 999 }}>domingo</span>}
+        {dia.feriado && <span style={{ fontSize: 11.5, fontWeight: 700, color: '#b45309', background: '#fef3c7', padding: '2px 8px', borderRadius: 999 }}>feriado</span>}
+        <span style={{ fontSize: 12, color: CORES.suave }}>{totalTrab} trabalham · {folga} folga{fer ? ` · ${fer} desc. feriado` : ''}{ferias ? ` · ${ferias} férias` : ''}</span>
+      </div>
+      {lojasComGente.length === 0 && <div style={{ color: CORES.suave, fontSize: 13 }}>Ninguém trabalha neste dia (tudo fechado/folga).</div>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
+        {lojasComGente.map(l => { const cor = corLoja[l.id] || CORES.marca; const gente = porLoja[l.id] || []; return (
+          <div key={l.id} style={{ border: `1px solid ${CORES.bordaInp}`, borderRadius: 10, overflow: 'hidden' }}>
+            <div style={{ background: cor + '18', color: cor, fontWeight: 800, padding: '7px 10px', fontSize: 13, borderBottom: `2px solid ${cor}` }}>{l.apelido || l.nome} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <tbody>
+                {gente.map(p => (
+                  <tr key={p.id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                    <td style={{ padding: '5px 8px', fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>
+                      {p._c.t === 'plantao' && <span title="plantão" style={{ color: '#b91c1c' }}>$ </span>}
+                      {String(p.nome).split(' ').slice(0, 2).join(' ')}
+                      {p.estagiario && <span style={{ fontSize: 9, color: '#7c3aed', marginLeft: 3 }}>🎓</span>}
+                      {p.volante && <span style={{ fontSize: 9, color: CORES.marca, marginLeft: 3 }}>🔁</span>}
+                    </td>
+                    <td style={{ padding: '5px 8px', color: CORES.suave, whiteSpace: 'nowrap' }}>{papel(p)}</td>
+                    <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: p.horario ? CORES.texto : CORES.fraco }}>{horaDe(p)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ); })}
+      </div>
     </div>
   );
 }

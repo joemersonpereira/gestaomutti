@@ -221,7 +221,7 @@ function custoPessoa(ctx, cel, pi) {
   }
   // folgas por semana (pula semanas com férias) + folgas não seguidas (5x2). Regime da PESSOA manda (ex.:
   // estagiário 6x1 enquanto a loja é 5x2) — senão cai no global.
-  const folgasReq = (p.regime || regra.regime) === '6x1' ? 1 : 2;
+  const folgasReq = (p.estagiario || (p.regime || regra.regime) === '6x1') ? 1 : 2;
   const porSemana = {};
   dias.forEach((d, di) => { (porSemana[d.semana] = porSemana[d.semana] || []).push(di); });
   for (const w of Object.keys(porSemana)) {

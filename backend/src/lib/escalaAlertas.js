@@ -106,9 +106,11 @@ function alertas(empresaId, cidade, ano, mes) {
 
   // 6/7/8/9/10/11 — por pessoa
   const seisDias = [], domSeguidos = [], domMes = [], folgaSemana = [], descanso = [];
-  const folgasReq = regra.regime === '6x1' ? 1 : 2;
   for (let pi = 0; pi < pessoas.length; pi++) {
     const p = pessoas[pi], row = cel[pi];
+    // folgas exigidas/semana = regime DA PESSOA (estagiário faz 6x1 = 1 folga; senão o regime próprio, senão o global).
+    // Sem isto, o estagiário (1 folga) aparecia como "folga abaixo do regime" comparado ao 5x2 global (Joe 2026-12-08).
+    const folgasReq = (p.estagiario || (p.regime || regra.regime) === '6x1') ? 1 : 2;
     // 6 — >6 dias seguidos
     let streak = 0, pico = 0; for (let di = 0; di < dias.length; di++) { if (TRAB.has(row[di].t)) { streak++; pico = Math.max(pico, streak); } else streak = 0; }
     if (pico > regra.max_dias_seguidos) seisDias.push({ pessoa: p.nome, dias: pico });
