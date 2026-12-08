@@ -806,4 +806,68 @@ router.post('/trade/veiculacao/:token/assinar', async (req, res) => {
   res.json({ ok: true });
 });
 
+// ── PORTAL DO COLABORADOR (acesso por CPF, sem senha) ───────────────────────────────────
+// O colaborador abre o link público, digita o CPF e vê o acompanhamento dele (metas %,
+// indicadores incl. conduta, escada de premiação). Mesmo padrão dos portais públicos.
+// TRAVA DE PONTO (como o Portal do Caixa, Joe 2026-12-05): só vê os alvos quem está com o
+// ponto ABERTO. Fail-closed: se o Tangerino não confirma, bloqueia. Isento: só o escritório
+// (mesmas configs do tesouraria_config: 'portal_trava_ponto' e 'portal_ponto_isento_cpfs').
+const tangColab = require('../lib/tangerino');
+const pontoCacheColab = new Map(); // colaborador_id -> { r, ts }
+function travaPontoPubLigada() {
+  try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_trava_ponto'").get(EMP); return !(r && String(r.valor) === '0'); }
+  catch (e) { return true; }
+}
+function pontoIsentoPub(cpf) {
+  try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_ponto_isento_cpfs'").get(EMP); return !!(r && String(r.valor || '').split(',').map(soDig).includes(cpf)); }
+  catch (e) { return false; }
+}
+async function gatePontoColab(colab) { // colab={id,cpf,tangerino_id} → null se liberado, {erro} se bloqueado
+  if (!travaPontoPubLigada() || pontoIsentoPub(soDig(colab.cpf))) return null;
+  if (!tangColab.habilitado()) return { erro: 'Controle de ponto indisponível no momento. Tente novamente em instantes.' };
+  if (!colab.tangerino_id) return { erro: 'Seu cadastro não está vinculado ao ponto. Procure o RH.' };
+  try {
+    const c = pontoCacheColab.get(colab.id);
+    let r; if (c && Date.now() - c.ts < 150000) r = c.r; else { r = await tangColab.pontoAberto(colab.tangerino_id); pontoCacheColab.set(colab.id, { r, ts: Date.now() }); }
+    if (!r.aberto) return { erro: r.motivo === 'fora' ? 'Seu ponto está fechado (almoço/saída). Bata a entrada para ver seus alvos.' : 'Você precisa estar com o ponto aberto (bater a entrada) para ver seus alvos.' };
+  } catch (e) { return { erro: 'Não foi possível validar seu ponto agora. Tente novamente em instantes.' }; }
+  return null;
+}
+
+router.post('/colab/acesso', (req, res) => {
+  const cpf = soDig(req.body && req.body.cpf);
+  if (cpf.length !== 11) return res.status(400).json({ erro: 'Informe um CPF válido (11 dígitos).' });
+  const c = db.prepare(`SELECT id, nome, loja_id FROM colaboradores
+    WHERE empresa_id=? AND ativo=1 AND replace(replace(replace(COALESCE(cpf,''),'.',''),'-',''),' ','')=?
+    ORDER BY (funcao_id='func-vendedor') DESC LIMIT 1`).get(EMP, cpf);
+  if (!c) return res.status(403).json({ erro: 'CPF não encontrado entre os colaboradores ativos. Fale com o RH.' });
+  const token = uuid().replace(/-/g, '');
+  db.prepare('INSERT INTO colab_portal_sessao (token, empresa_id, colaborador_id) VALUES (?,?,?)').run(token, EMP, c.id);
+  res.json({ ok: true, token, nome: c.nome, primeiro_nome: String(c.nome || '').split(' ')[0] });
+});
+
+// resolve a sessão do portal do colaborador (token no header x-colab ou ?acesso=)
+function sessaoColab(req) {
+  const tok = String(req.get('x-colab') || req.query.acesso || '');
+  if (!tok) return null;
+  return db.prepare('SELECT colaborador_id FROM colab_portal_sessao WHERE token=? AND empresa_id=?').get(tok, EMP) || null;
+}
+
+// acompanhamento do colaborador (reaproveita exatamente a mesma montagem do /vendas/meu-premio)
+router.get('/colab/premio', async (req, res) => {
+  const sess = sessaoColab(req);
+  if (!sess) return res.status(401).json({ erro: 'Sessão expirada. Informe o CPF novamente.' });
+  const c = db.prepare('SELECT id, nome, loja_id, cpf, tangerino_id FROM colaboradores WHERE id=? AND empresa_id=? AND ativo=1').get(sess.colaborador_id, EMP);
+  if (!c) return res.status(403).json({ erro: 'Colaborador inativo.' });
+  const bloq = await gatePontoColab(c);
+  if (bloq) return res.status(423).json({ ponto_bloqueado: true, erro: bloq.erro });
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  try {
+    const premio = await require('./vendas').montarMeuPremio(EMP, c.id, c.loja_id, mes, ano);
+    res.json({ ok: true, nome: c.nome, primeiro_nome: String(c.nome || '').split(' ')[0], ...premio });
+  } catch (e) { console.error('[publico/colab/premio]', e.message); res.status(500).json({ erro: 'Falha ao montar o acompanhamento.' }); }
+});
+
 module.exports = router;

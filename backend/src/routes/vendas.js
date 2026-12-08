@@ -128,6 +128,12 @@ router.get('/meu-premio', async (req, res) => {
   const hoje = new Date();
   const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
   const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  res.json(await montarMeuPremio(empresa_id, userId, loja_id, mes, ano));
+});
+
+// Monta a prévia da premiação de um colaborador. Compartilhado por /meu-premio (logado)
+// e pelo portal público por CPF. Retorna { tem:false } se a pessoa não é vendedor na loja.
+async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
   await vendasErp.prewarmLoja(loja_id, mes, ano);
   await indicadoresErp.prewarmIndicadoresVendedores(loja_id, mes, ano);
   await trivioPdv.prewarmPdv(mes, ano); // PDV+ (Taxa de Conversão) da Trivio
@@ -137,7 +143,7 @@ router.get('/meu-premio', async (req, res) => {
   const vendedores = vendedoresDaLoja(empresa_id, loja_id, mes, ano);
   const somaPesos = vendedores.reduce((a, v) => a + v.peso, 0) || 1;
   const eu = vendedores.find(v => v.colaborador_id === userId);
-  if (!eu) return res.json({ tem: false });
+  if (!eu) return { tem: false };
 
   const foto = fotoVendedor(empresa_id, loja_id, mes, ano, eu, somaPesos, metaLoja, pesosVendedor(empresa_id));
   const base = await indicadoresErp.premiacaoBaseVendedor(userId, mes, ano);
@@ -225,7 +231,7 @@ router.get('/meu-premio', async (req, res) => {
   // ── PBM que o vendedor deixou de passar (eleg − via, do ERP) ───────────────
   const pbmDet = indicadoresErp.pbmDeixouSync(loja_id, mes, ano, userId);
 
-  res.json({
+  return {
     tem: true, mes, ano,
     pct_meta: foto.pct_meta, pct_super: foto.pct_super, nota_indicadores: foto.nota_indicadores,
     indicadores_trava_ok: foto.indicadores_trava_ok,
@@ -235,8 +241,9 @@ router.get('/meu-premio', async (req, res) => {
     vitaminas_escada, escada_premiacao, pbm: pbmDet,
     eh_perfumista: foto.eh_perfumista, perfumista,
     conduta_ocorrencias,
-  });
-});
+  };
+}
+router.montarMeuPremio = montarMeuPremio;
 
 // GET /vendas/meu-pbm?mes=&ano= — itens elegíveis a PBM que o vendedor NÃO passou,
 // com a justificativa já registrada (se houver) e a lista de motivos cadastrados.

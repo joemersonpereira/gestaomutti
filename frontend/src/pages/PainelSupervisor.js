@@ -444,6 +444,28 @@ function AbaCampanhas({ API, mes, ano }) {
   );
 }
 
+// 📲 Link público do colaborador (acesso por CPF, sem senha) — o gestor copia e envia.
+// O colaborador abre, digita o CPF e vê metas/indicadores/premiação do mês.
+function LinkColaborador() {
+  const url = (typeof window !== 'undefined' ? window.location.origin : '') + '/meus-alvos.html';
+  const [ok, setOk] = useState(false);
+  const copiar = () => {
+    const done = () => { setOk(true); setTimeout(() => setOk(false), 1800); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done).catch(done);
+    else { try { const t = document.createElement('textarea'); t.value = url; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t); } catch (e) { /* noop */ } done(); }
+  };
+  return (
+    <div style={{ ...s.card, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderLeft: '4px solid #0E7C5A' }}>
+      <div style={{ flex: 1, minWidth: 200 }}>
+        <div style={{ fontWeight: 800, fontSize: 14 }}>📲 Meus Alvos — link do colaborador</div>
+        <div style={{ fontSize: 11.5, color: '#94a3b8' }}>Envie este link. O colaborador abre, digita o CPF (sem senha, só com o ponto aberto) e vê a meta, os indicadores (inclusive conduta) e a premiação prevista dele.</div>
+        <code style={{ fontSize: 11.5, color: '#0b6349', wordBreak: 'break-all' }}>{url}</code>
+      </div>
+      <button onClick={copiar} style={{ padding: '9px 14px', borderRadius: 10, border: 'none', background: ok ? '#1E874B' : '#0E7C5A', color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' }}>{ok ? '✓ Copiado' : 'Copiar link'}</button>
+    </div>
+  );
+}
+
 // 🧭 Conduta — o SUPERVISOR lança as ocorrências (atraso/horário, tarefa atrasada, etc.).
 // Conduta começa em 100 no mês e cada lançamento baixa pela dedução do motivo; é o 5º
 // indicador da trava dos 5% do vendedor. Já conta na hora (sem ciência, sem RH);
@@ -485,6 +507,7 @@ function AbaConduta({ API, mes, ano }) {
   const notaDe = {}; (d.lancamentos || []).forEach(l => { notaDe[l.colaborador_id] = (notaDe[l.colaborador_id] || 100) - (l.deducao || 0); });
   return (
     <div>
+      <LinkColaborador />
       <div style={s.card}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>🧭 Lançar conduta
           <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}> · conduta começa em 100 e cada ocorrência baixa — é o 5º indicador dos 5%. Já conta na hora; excluir = deixa de contar.</span></div>

@@ -58,6 +58,9 @@ function ratioIndicador(indicador, real, metaColab) {
   const inv = INDICADORES_INVERTIDOS.has(indicador);
   let meta = metaColab;
   if ((meta == null || meta === 0) && inv) meta = TETO_PADRAO_INVERTIDO;
+  // Conduta tem meta IMPLÍCITA 100 (começa em 100 e cai com as ocorrências) — assim
+  // aparece com nota em TODAS as telas de acompanhamento, sem meta cadastrada.
+  if ((meta == null || meta === 0) && indicador === 'conduta') meta = 100;
   if (!meta) return null;
   real = Number(real) || 0;
   if (inv) return real < meta ? 1 : Math.max(0, 1 - (real - meta + 1) * 0.15); // <meta→100; teto→85; +1→70…
