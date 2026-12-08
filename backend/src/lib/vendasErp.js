@@ -570,28 +570,43 @@ async function totalLojaIntervalo(lojaId, deISO, ateISO) {
 // ainda não suportado (o ERP não liga produto↔fornecedor de forma direta) → devolve aviso.
 // Monta pódio por LOJA (escopo loja) ou único (escopo rede) p/ vendedor, e ranking de LOJAS
 // p/ gerente (o gerente compete pela venda total da loja). Calcula o prêmio por modelo.
-function _premioDe(modelo, cfg, pos, un, rs) {
+function _premioDe(modelo, cfg, pos, un, rs, cresc) {
   cfg = cfg || {};
   if (modelo === 'podio') { const p = (cfg.posicoes || []).find(x => Number(x.pos) === pos); return p ? Number(p.valor) || 0 : 0; }
   if (modelo === 'por_unidade') return (Number(cfg.valor) || 0) * un;
   if (modelo === 'meta_un_valor') return un >= (Number(cfg.un) || 0) && (Number(cfg.un) || 0) > 0 ? Number(cfg.valor) || 0 : 0;
   if (modelo === 'pct_valor') return (Number(cfg.pct) || 0) / 100 * rs;
   if (modelo === 'meta_rs_valor') return rs >= (Number(cfg.rs) || 0) && (Number(cfg.rs) || 0) > 0 ? Number(cfg.valor) || 0 : 0;
+  // meta de CRESCIMENTO: cresceu >= X% (em relação ao período-base) → prêmio fixo
+  if (modelo === 'meta_cresc_valor') return (cresc != null && Number(cfg.pct) > 0 && cresc >= Number(cfg.pct)) ? Number(cfg.valor) || 0 : 0;
   return 0;
 }
 function _rankear(itens, medida, modelo, cfg, minimo) {
-  const val = x => medida === 'valor' ? x.rs : x.un;
-  const piso = Number(minimo) || 0; // "pra valer, precisa vender >= piso" (na unidade de medida)
+  // 'crescimento' rankeia por % de crescimento (x.cresc); null (sem base p/ comparar) vai pro fim.
+  const ehCresc = medida === 'crescimento';
+  const val = x => ehCresc ? (x.cresc == null ? -Infinity : x.cresc) : (medida === 'valor' ? x.rs : x.un);
+  const piso = Number(minimo) || 0; // crescimento: % mínimo p/ valer; demais: venda mínima na unidade
   const ord = [...itens].sort((a, b) => val(b) - val(a));
   return ord.map((x, i) => {
     const pos = i + 1;
-    const qualificou = val(x) >= piso; // sem piso (0) => sempre qualifica
-    const premio = qualificou ? Math.round(_premioDe(modelo, cfg, pos, x.un, x.rs) * 100) / 100 : 0;
+    const qualificou = val(x) >= piso && (!ehCresc || x.cresc != null); // sem base → não qualifica no crescimento
+    const premio = qualificou ? Math.round(_premioDe(modelo, cfg, pos, x.un, x.rs, x.cresc) * 100) / 100 : 0;
     return { ...x, pos, premio, qualificou };
   });
 }
+// Dias entre duas datas (ate é exclusivo: dia seguinte ao fim), mínimo 1.
+function _dias(iniISO, ateExclISO) { return Math.max(1, Math.round((Date.parse(ateExclISO) - Date.parse(iniISO)) / 86400000)); }
+// % de crescimento do período atual vs. base, NORMALIZADO por dia (períodos de tamanhos
+// diferentes ficam justos: compara a média diária). base 0 → null (não dá p/ medir %).
+function _crescPct(atual, base, diasAtual, diasBase) {
+  const ra = (Number(atual) || 0) / Math.max(1, diasAtual);
+  const rb = (Number(base) || 0) / Math.max(1, diasBase);
+  if (rb <= 0) return null;
+  return Math.round(((ra / rb) - 1) * 1000) / 10; // 1 casa
+}
 async function competicaoRanking(comp) {
-  const out = { habilitado: habilitado(), medida: comp.medida, escopo: comp.escopo, publico: comp.publico, premio_modelo: comp.premio_modelo, premio_config: comp.premio_config || {}, min_para_valer: comp.min_para_valer != null ? Number(comp.min_para_valer) : null, vendedor: [], vendedor_loja: [], vendedor_rede: [], gerente: [], erro: null };
+  const ehCresc = comp.medida === 'crescimento';
+  const out = { habilitado: habilitado(), medida: comp.medida, escopo: comp.escopo, publico: comp.publico, premio_modelo: comp.premio_modelo, premio_config: comp.premio_config || {}, min_para_valer: comp.min_para_valer != null ? Number(comp.min_para_valer) : null, base_ini: comp.base_ini || null, base_fim: comp.base_fim || null, vendedor: [], vendedor_loja: [], vendedor_rede: [], gerente: [], erro: null };
   const piso = comp.min_para_valer != null ? Number(comp.min_para_valer) : 0;
   // lojas em escopo
   const sel = Array.isArray(comp.lojas_sel) ? comp.lojas_sel : (comp.lojas_sel ? String(comp.lojas_sel).split(',').filter(Boolean) : []);
@@ -603,36 +618,39 @@ async function competicaoRanking(comp) {
   const unis = lojasRows.map(l => Number(l.erp_unidadenegocio_id));
   if (!out.habilitado || !unis.length || !comp.periodo_ini || !comp.periodo_fim) return out;
   if (comp.vinculo_tipo === 'fornecedor') { out.erro = 'Apuração por fornecedor ainda não disponível (o ERP não liga produto↔fornecedor diretamente). Use laboratório/marca ou caderno.'; return out; }
+  if (ehCresc && (!comp.base_ini || !comp.base_fim)) { out.erro = 'Competição por crescimento precisa do período-base (retroativo) para comparar.'; return out; }
 
   // período inclusivo → < dia seguinte ao fim
-  const [y, m, d] = String(comp.periodo_fim).slice(0, 10).split('-').map(Number);
-  const ate = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  const exclusivo = fimISO => { const [yy, mm, dd] = String(fimISO).slice(0, 10).split('-').map(Number); return new Date(Date.UTC(yy, mm - 1, dd + 1)).toISOString().slice(0, 10); };
+  const ate = exclusivo(comp.periodo_fim);
   const ini = String(comp.periodo_ini).slice(0, 10);
+  const diasComp = _dias(ini, ate);
+  const baseIni = ehCresc ? String(comp.base_ini).slice(0, 10) : null;
+  const baseAte = ehCresc ? exclusivo(comp.base_fim) : null;
+  const diasBase = ehCresc ? _dias(baseIni, baseAte) : 1;
 
-  // monta a cláusula do vínculo
-  const params = [unis, ini, ate];
-  // vinculo_ref agora é CSV de ids (multi-seleção): usa ANY(array) p/ qualquer tipo.
+  // monta a cláusula do vínculo (refIds sempre em $4; params reconstruídos por período)
   const refIds = String(comp.vinculo_ref || '').split(',').map(Number).filter(Boolean);
   let joinProduto = '', where = '';
   if (comp.vinculo_tipo === 'laboratorio' || comp.vinculo_tipo === 'marca') {
     if (!refIds.length) { out.erro = 'Competição sem laboratório/marca selecionado.'; return out; }
     joinProduto = ' JOIN embalagem e ON e.id=iv.embalagemid JOIN produto pr ON pr.id=e.produtoid';
-    params.push(refIds); where = ` AND pr.fabricanteid = ANY($${params.length}::bigint[])`;
+    where = ` AND pr.fabricanteid = ANY($4::bigint[])`;
   } else if (comp.vinculo_tipo === 'produto') {
     if (!refIds.length) { out.erro = 'Competição sem produto selecionado.'; return out; }
     joinProduto = ' JOIN embalagem e ON e.id=iv.embalagemid';
-    params.push(refIds); where = ` AND e.produtoid = ANY($${params.length}::bigint[])`;
+    where = ` AND e.produtoid = ANY($4::bigint[])`;
   } else if (comp.vinculo_tipo === 'grupo_remarcacao') {
     if (!refIds.length) { out.erro = 'Competição sem grupo de remarcação selecionado.'; return out; }
     joinProduto = ' JOIN embalagem e ON e.id=iv.embalagemid';
-    params.push(refIds); where = ` AND e.gruporemarcacaoid = ANY($${params.length}::bigint[])`;
+    where = ` AND e.gruporemarcacaoid = ANY($4::bigint[])`;
   } else if (comp.vinculo_tipo === 'caderno') {
     if (!refIds.length) { out.erro = 'Competição por caderno sem caderno selecionado.'; return out; }
-    params.push(refIds); where = ` AND iv.embalagemid IN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($${params.length}::bigint[]))`;
+    where = ` AND iv.embalagemid IN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($4::bigint[]))`;
   } // 'livre' → sem filtro de produto
 
-  try {
-    const rows = await erpQuery(`
+  // Roda a venda por vendedor/loja num período qualquer (reusado p/ atual e p/ base).
+  const rodar = iniP => ateP => erpQuery(`
       SELECT v.unidadenegocioid uni, u.pessoaid, pu.nome nome,
              COALESCE(SUM(iv.quantidade),0) un, COALESCE(SUM(iv.valortotal),0) rs
       FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
@@ -643,7 +661,26 @@ async function competicaoRanking(comp) {
       WHERE v.status IN ('F','D') AND iv.status='F'
         AND v.unidadenegocioid = ANY($1::int[])
         AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3${where}
-      GROUP BY 1,2,3`, params);
+      GROUP BY 1,2,3`, refIds.length ? [unis, iniP, ateP, refIds] : [unis, iniP, ateP]);
+
+  try {
+    const rows = await rodar(ini)(ate);
+    // crescimento: venda do período-base por (loja, pessoa) e por loja (p/ gerente)
+    const baseVend = new Map(); // `${uni}|${pessoaid}` -> {un, rs}  (p/ pódio por loja)
+    const basePessoa = new Map(); // pessoaid -> {un, rs}            (p/ pódio rede)
+    const baseLoja = new Map(); // uni -> {un, rs}                   (p/ ranking de lojas / gerente)
+    if (ehCresc) {
+      const bRows = await rodar(baseIni)(baseAte);
+      for (const r of bRows) {
+        const kv = `${Number(r.uni)}|${Number(r.pessoaid)}`;
+        const av = baseVend.get(kv) || { un: 0, rs: 0 }; av.un += Number(r.un) || 0; av.rs += Number(r.rs) || 0; baseVend.set(kv, av);
+        const ap = basePessoa.get(Number(r.pessoaid)) || { un: 0, rs: 0 }; ap.un += Number(r.un) || 0; ap.rs += Number(r.rs) || 0; basePessoa.set(Number(r.pessoaid), ap);
+        const al = baseLoja.get(Number(r.uni)) || { un: 0, rs: 0 }; al.un += Number(r.un) || 0; al.rs += Number(r.rs) || 0; baseLoja.set(Number(r.uni), al);
+      }
+    }
+    // crescimento é medido sobre a VENDA (R$): cresce quem vende mais R$ que no período-base
+    // (média diária, p/ ser justo entre períodos de tamanhos diferentes). base = {un,rs}.
+    const cresc = (atual, base) => ehCresc ? _crescPct(atual.rs, (base || {}).rs || 0, diasComp, diasBase) : undefined;
 
     // mapa erp_pessoa_id → colaborador (nome + id, preferido p/ exibição e p/ destacar "você")
     const colabs = db.prepare('SELECT id, erp_pessoa_id, nome FROM colaboradores WHERE empresa_id=? AND erp_pessoa_id IS NOT NULL').all(comp.empresa_id);
@@ -666,27 +703,30 @@ async function competicaoRanking(comp) {
       const porPessoa = new Map();
       for (const r of rows) {
         const loja = uniToLoja.get(Number(r.uni));
-        const base = { nome: nm(r.pessoaid, r.nome), colaborador_id: cid(r.pessoaid), un: Number(r.un) || 0, rs: Number(r.rs) || 0 };
+        const atual = { nome: nm(r.pessoaid, r.nome), colaborador_id: cid(r.pessoaid), un: Number(r.un) || 0, rs: Number(r.rs) || 0 };
         if (loja) {
           if (!porLoja.has(loja.id)) porLoja.set(loja.id, []);
-          porLoja.get(loja.id).push({ ...base });
+          const b = baseVend.get(`${Number(r.uni)}|${Number(r.pessoaid)}`);
+          porLoja.get(loja.id).push({ ...atual, cresc: cresc(atual, b), base_rs: ehCresc ? ((b || {}).rs || 0) : undefined });
         }
         const k = Number(r.pessoaid);
-        if (!porPessoa.has(k)) porPessoa.set(k, { nome: base.nome, colaborador_id: base.colaborador_id, un: 0, rs: 0 });
-        const o = porPessoa.get(k); o.un += base.un; o.rs += base.rs;
+        if (!porPessoa.has(k)) porPessoa.set(k, { nome: atual.nome, colaborador_id: atual.colaborador_id, un: 0, rs: 0 });
+        const o = porPessoa.get(k); o.un += atual.un; o.rs += atual.rs;
       }
+      if (ehCresc) for (const [k, o] of porPessoa) { const b = basePessoa.get(k); o.cresc = cresc(o, b); o.base_rs = (b || {}).rs || 0; }
       out.vendedor_loja = lojasRows.filter(l => porLoja.has(l.id)).map(l => ({ loja_id: l.id, loja_nome: l.nome, itens: _rankear(porLoja.get(l.id), comp.medida, comp.premio_modelo, comp.premio_config, piso) }));
       out.vendedor_rede = _rankear([...porPessoa.values()], comp.medida, comp.premio_modelo, comp.premio_config, piso);
       out.vendedor = comp.escopo === 'loja' ? out.vendedor_loja : out.vendedor_rede; // back-compat (admin)
     }
     if (wantGer) {
       // ranking de LOJAS (gerente compete pela venda total da loja) — sempre rede
-      const porLoja = new Map();
+      const porLoja = new Map(); const uniDe = new Map();
       for (const r of rows) {
         const loja = uniToLoja.get(Number(r.uni)); if (!loja) continue;
-        if (!porLoja.has(loja.id)) porLoja.set(loja.id, { loja_id: loja.id, loja_nome: loja.nome, nome: gerDeLoja.get(loja.id) || loja.nome, un: 0, rs: 0 });
+        if (!porLoja.has(loja.id)) { porLoja.set(loja.id, { loja_id: loja.id, loja_nome: loja.nome, nome: gerDeLoja.get(loja.id) || loja.nome, un: 0, rs: 0 }); uniDe.set(loja.id, Number(r.uni)); }
         const o = porLoja.get(loja.id); o.un += Number(r.un) || 0; o.rs += Number(r.rs) || 0;
       }
+      if (ehCresc) for (const [id, o] of porLoja) { const b = baseLoja.get(uniDe.get(id)); o.cresc = cresc(o, b); o.base_rs = (b || {}).rs || 0; }
       out.gerente = _rankear([...porLoja.values()], comp.medida, comp.premio_modelo, comp.premio_config, piso);
     }
     return out;

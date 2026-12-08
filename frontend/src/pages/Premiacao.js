@@ -1213,8 +1213,9 @@ const COMP_MODELOS = [
   ['meta_un_valor', '🎯 Meta de unidades → valor', 'Vendeu X unidades, ganha um valor fechado.'],
   ['pct_valor', '％ sobre o vendido', 'Ganha uma % sobre o R$ vendido do vínculo.'],
   ['meta_rs_valor', '🎯 Meta de R$ → valor', 'Vendeu R$ X do vínculo, ganha um valor fechado.'],
+  ['meta_cresc_valor', '📈 Meta de crescimento → valor', 'Cresceu X% ou mais (vs. o período-base), ganha um valor fechado.'],
 ];
-const COMP_VAZIA = { nome: '', vinculo_tipo: 'laboratorio', vinculo_label: '', vinculo_ref: '', escopo: 'loja', publico: 'vendedor', medida: 'unidades', periodo_ini: '', periodo_fim: '', premio_modelo: 'podio', premio_config: { posicoes: [{ pos: 1, valor: '' }, { pos: 2, valor: '' }, { pos: 3, valor: '' }] }, lojas_sel: [], min_para_valer: '', vinc_sel: [], status: 'rascunho' };
+const COMP_VAZIA = { nome: '', vinculo_tipo: 'laboratorio', vinculo_label: '', vinculo_ref: '', escopo: 'loja', publico: 'vendedor', medida: 'unidades', periodo_ini: '', periodo_fim: '', base_ini: '', base_fim: '', premio_modelo: 'podio', premio_config: { posicoes: [{ pos: 1, valor: '' }, { pos: 2, valor: '' }, { pos: 3, valor: '' }] }, lojas_sel: [], min_para_valer: '', vinc_sel: [], status: 'rascunho' };
 const COMP_STATUS_COR = { rascunho: ['#eef0f3', '#6b7280'], ativa: ['#E7F5EC', '#15803d'], encerrada: ['#FBEAEA', '#9b2c2c'] };
 
 // autocomplete MULTI de entidade do ERP (fabricante/produto/grupo de remarcação).
@@ -1274,12 +1275,19 @@ function PodioCompeticao({ API, comp, onFechar }) {
   useEffect(() => { API.get(`/competicoes/${comp.id}/ranking`).then(x => setR(x.data)).catch(e => setErro(e.response?.data?.erro || 'falha ao apurar')); }, [API, comp.id]);
   const medalha = p => p === 1 ? '🥇' : p === 2 ? '🥈' : p === 3 ? '🥉' : `${p}º`;
   const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ehCresc = r.medida === 'crescimento';
+  const pct = v => (v == null ? '—' : `${v > 0 ? '+' : ''}${Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
   const valOf = x => r.medida === 'valor' ? brl(x.rs) : `${Number(x.un).toLocaleString('pt-BR')} un`;
   const Linha = ({ x }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 7, background: x.pos <= 3 ? '#FBF7EC' : 'transparent', opacity: x.qualificou === false ? 0.5 : 1 }}>
       <span style={{ width: 34, fontSize: 14, fontWeight: 700 }}>{medalha(x.pos)}</span>
       <span style={{ flex: 1, fontSize: 12.5 }}>{x.nome}{x.loja_nome && x.loja_nome !== x.nome ? <span style={{ color: '#999' }}> · {x.loja_nome}</span> : ''}</span>
-      <span style={{ fontSize: 12, color: '#555', width: 110, textAlign: 'right' }}>{valOf(x)}</span>
+      {ehCresc
+        ? <span style={{ width: 150, textAlign: 'right' }} title={`venda ${brl(x.rs)} vs. base ${brl(x.base_rs)}`}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: x.cresc == null ? '#bbb' : x.cresc >= 0 ? '#15803d' : '#b91c1c' }}>{pct(x.cresc)}</span>
+            <span style={{ fontSize: 10, color: '#94a3b8', display: 'block' }}>{brl(x.rs)} <span style={{ color: '#cbd5e1' }}>←</span> {x.base_rs ? brl(x.base_rs) : 'sem base'}</span>
+          </span>
+        : <span style={{ fontSize: 12, color: '#555', width: 110, textAlign: 'right' }}>{valOf(x)}</span>}
       <span style={{ fontSize: 12, fontWeight: 700, color: x.premio > 0 ? '#15803d' : '#bbb', width: 90, textAlign: 'right' }}>{x.premio > 0 ? brl(x.premio) : '—'}</span>
     </div>
   );
@@ -1313,7 +1321,8 @@ function PodioCompeticao({ API, comp, onFechar }) {
               {Array.isArray(r.gerente) && r.gerente.length ? r.gerente.map((x, i) => <Linha key={i} x={x} />) : <div style={{ fontSize: 12, color: '#999' }}>sem venda no período.</div>}
             </div>
           )}
-          {r.min_para_valer ? <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Só recebe o prêmio quem vendeu ≥ {r.medida === 'valor' ? brl(r.min_para_valer) : Number(r.min_para_valer).toLocaleString('pt-BR') + ' un'} (os demais aparecem no pódio, mas sem prêmio).</div> : null}
+          {r.min_para_valer ? <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 8 }}>Só recebe o prêmio quem {ehCresc ? `cresceu ≥ ${Number(r.min_para_valer).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%` : `vendeu ≥ ${r.medida === 'valor' ? brl(r.min_para_valer) : Number(r.min_para_valer).toLocaleString('pt-BR') + ' un'}`} (os demais aparecem no pódio, mas sem prêmio).</div> : null}
+          {ehCresc && r.base_ini ? <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 4 }}>📈 Crescimento da venda vs. período-base {String(r.base_ini).slice(0, 10)} → {String(r.base_fim).slice(0, 10)} (média diária).</div> : null}
         </>
       )}
     </div>
@@ -1338,16 +1347,17 @@ function Competicoes({ API, usuario, lojas, ehLanca }) {
     const ids = String(c.vinculo_ref || '').split(',').filter(Boolean);
     const labels = String(c.vinculo_label || '').split(', ');
     const vinc_sel = ids.map((id, i) => ({ id, nome: labels[i] || id }));
-    setForm({ ...COMP_VAZIA, ...c, vinculo_label: c.vinculo_label || '', vinculo_ref: c.vinculo_ref || '', vinc_sel, periodo_ini: (c.periodo_ini || '').slice(0, 10), periodo_fim: (c.periodo_fim || '').slice(0, 10), lojas_sel: c.lojas_sel || [], min_para_valer: c.min_para_valer ?? '', premio_config: c.premio_config && Object.keys(c.premio_config).length ? c.premio_config : COMP_VAZIA.premio_config });
+    setForm({ ...COMP_VAZIA, ...c, vinculo_label: c.vinculo_label || '', vinculo_ref: c.vinculo_ref || '', vinc_sel, periodo_ini: (c.periodo_ini || '').slice(0, 10), periodo_fim: (c.periodo_fim || '').slice(0, 10), base_ini: (c.base_ini || '').slice(0, 10), base_fim: (c.base_fim || '').slice(0, 10), lojas_sel: c.lojas_sel || [], min_para_valer: c.min_para_valer ?? '', premio_config: c.premio_config && Object.keys(c.premio_config).length ? c.premio_config : COMP_VAZIA.premio_config });
     setMsg('');
   };
   const trocarModelo = (m) => {
-    const base = { podio: { posicoes: [{ pos: 1, valor: '' }, { pos: 2, valor: '' }, { pos: 3, valor: '' }] }, por_unidade: { valor: '' }, meta_un_valor: { un: '', valor: '' }, pct_valor: { pct: '' }, meta_rs_valor: { rs: '', valor: '' } };
+    const base = { podio: { posicoes: [{ pos: 1, valor: '' }, { pos: 2, valor: '' }, { pos: 3, valor: '' }] }, por_unidade: { valor: '' }, meta_un_valor: { un: '', valor: '' }, pct_valor: { pct: '' }, meta_rs_valor: { rs: '', valor: '' }, meta_cresc_valor: { pct: '', valor: '' } };
     setForm({ ...form, premio_modelo: m, premio_config: base[m] });
   };
   const salvar = async () => {
     if (!form.nome.trim()) return flash('Informe o nome da competição.');
     if (!form.periodo_ini || !form.periodo_fim) return flash('Informe o período (início e fim).');
+    if (form.medida === 'crescimento' && (!form.base_ini || !form.base_fim)) return flash('Crescimento %: informe o período-base (retroativo) para comparar.');
     try {
       if (editId) await API.patch(`/competicoes/${editId}`, form);
       else await API.post('/competicoes', form);
@@ -1421,12 +1431,25 @@ function Competicoes({ API, usuario, lojas, ehLanca }) {
                 <option value="vendedor">Vendedor</option><option value="gerente">Gerente</option><option value="ambos">Ambos</option></select></label>
             <label style={fld}>Medida
               <select style={inp} value={form.medida} onChange={e => setForm({ ...form, medida: e.target.value })}>
-                <option value="unidades">Unidades</option><option value="valor">R$ (valor)</option></select></label>
+                <option value="unidades">Unidades</option><option value="valor">R$ (valor)</option><option value="crescimento">📈 Crescimento %</option></select></label>
             <label style={fld}>Início
               <input type="date" style={inp} value={form.periodo_ini} onChange={e => setForm({ ...form, periodo_ini: e.target.value })} /></label>
             <label style={fld}>Fim
               <input type="date" style={inp} value={form.periodo_fim} onChange={e => setForm({ ...form, periodo_fim: e.target.value })} /></label>
           </div>
+
+          {form.medida === 'crescimento' && (
+            <div style={{ marginBottom: 10, border: '1px solid #cfe6da', background: '#f1f9f5', borderRadius: 10, padding: '10px 12px' }}>
+              <div style={{ fontSize: 11.5, color: '#0E7C5A', fontWeight: 700, marginBottom: 2 }}>📈 Período-base (retroativo) — a média de comparação</div>
+              <div style={{ fontSize: 10.5, color: '#64748b', fontWeight: 400, marginBottom: 8 }}>Vence quem mais <b>crescer a venda %</b> no período da competição em relação a este período-base. Como é medido pela média diária, lojas grandes e pequenas competem de igual para igual — a loja que vende pouco também pode vencer se crescer mais.</div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <label style={fld}>Base — início
+                  <input type="date" style={inp} value={form.base_ini} onChange={e => setForm({ ...form, base_ini: e.target.value })} /></label>
+                <label style={fld}>Base — fim
+                  <input type="date" style={inp} value={form.base_fim} onChange={e => setForm({ ...form, base_fim: e.target.value })} /></label>
+              </div>
+            </div>
+          )}
 
           {/* Lojas que entram (vazio = todas) */}
           <div style={{ marginBottom: 10 }}>
@@ -1482,13 +1505,22 @@ function Competicoes({ API, usuario, lojas, ehLanca }) {
                 <label style={fld}>Prêmio (R$)<input type="number" style={{ ...inp, width: 120 }} value={form.premio_config.valor} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, valor: e.target.value } })} /></label>
               </div>
             )}
+            {form.premio_modelo === 'meta_cresc_valor' && (
+              <>
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                  <label style={fld}>Crescimento mínimo (%)<input type="number" step="0.1" style={{ ...inp, width: 150 }} value={form.premio_config.pct} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, pct: e.target.value } })} placeholder="ex.: 10" /></label>
+                  <label style={fld}>Prêmio (R$)<input type="number" style={{ ...inp, width: 120 }} value={form.premio_config.valor} onChange={e => setForm({ ...form, premio_config: { ...form.premio_config, valor: e.target.value } })} /></label>
+                </div>
+                {form.medida !== 'crescimento' && <div style={{ fontSize: 10.5, color: '#b45309', marginTop: 6 }}>⚠️ Este modelo precisa da medida <b>Crescimento %</b> (defina o período-base acima).</div>}
+              </>
+            )}
           </div>
 
           <div style={{ marginTop: 10, borderTop: '1px dashed #e3e8ea', paddingTop: 10 }}>
             <label style={{ ...fld, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <span>Pra valer, precisa vender ao menos</span>
+              <span>Pra valer, precisa {form.medida === 'crescimento' ? 'crescer ao menos' : 'vender ao menos'}</span>
               <input type="number" style={{ ...inp, width: 110, fontWeight: 400 }} value={form.min_para_valer ?? ''} onChange={e => setForm({ ...form, min_para_valer: e.target.value })} placeholder="0" />
-              <span style={{ fontWeight: 400, color: '#94a3b8' }}>{form.medida === 'valor' ? 'R$ (0 = sem piso)' : 'unidades (0 = sem piso)'}</span>
+              <span style={{ fontWeight: 400, color: '#94a3b8' }}>{form.medida === 'crescimento' ? '% (0 = sem piso)' : form.medida === 'valor' ? 'R$ (0 = sem piso)' : 'unidades (0 = sem piso)'}</span>
             </label>
             <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 4 }}>Quem não atingir esse mínimo aparece no pódio, mas não recebe o prêmio. Vale pra qualquer modelo.</div>
           </div>
@@ -1525,7 +1557,8 @@ function Competicoes({ API, usuario, lojas, ehLanca }) {
                       </span>
                     </div>
                     <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4 }}>
-                      {(c.periodo_ini || '').slice(0, 10)} → {(c.periodo_fim || '').slice(0, 10)} · {c.escopo === 'rede' ? 'rede (pódio único)' : 'por loja'} · {c.publico} · {c.medida === 'valor' ? 'R$' : 'unidades'} · {modeloLbl}
+                      {(c.periodo_ini || '').slice(0, 10)} → {(c.periodo_fim || '').slice(0, 10)} · {c.escopo === 'rede' ? 'rede (pódio único)' : 'por loja'} · {c.publico} · {c.medida === 'crescimento' ? '📈 crescimento %' : c.medida === 'valor' ? 'R$' : 'unidades'} · {modeloLbl}
+                      {c.medida === 'crescimento' && c.base_ini ? <span> · base {(c.base_ini || '').slice(0, 10)} → {(c.base_fim || '').slice(0, 10)}</span> : ''}
                       {c.premio_modelo === 'podio' && (c.premio_config.posicoes || []).length ? ' · ' + c.premio_config.posicoes.map(p => `${p.pos}º ${brl(p.valor)}`).join(' / ') : ''}
                       {c.min_para_valer ? ` · pra valer ≥ ${c.medida === 'valor' ? brl(c.min_para_valer) : Number(c.min_para_valer).toLocaleString('pt-BR') + ' un'}` : ''}
                     </div>

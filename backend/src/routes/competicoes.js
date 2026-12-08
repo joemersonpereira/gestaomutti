@@ -14,8 +14,8 @@ router.use(auth);
 const VINCULOS = ['laboratorio', 'marca', 'fornecedor', 'produto', 'grupo_remarcacao', 'caderno', 'livre'];
 const ESCOPOS = ['loja', 'rede'];
 const PUBLICOS = ['vendedor', 'gerente', 'ambos'];
-const MEDIDAS = ['unidades', 'valor'];
-const MODELOS = ['podio', 'por_unidade', 'meta_un_valor', 'pct_valor', 'meta_rs_valor'];
+const MEDIDAS = ['unidades', 'valor', 'crescimento']; // crescimento = % de crescimento da venda vs. período-base (lojas de tamanhos diferentes competem justo)
+const MODELOS = ['podio', 'por_unidade', 'meta_un_valor', 'pct_valor', 'meta_rs_valor', 'meta_cresc_valor'];
 const STATUS = ['rascunho', 'ativa', 'encerrada'];
 
 // normaliza premio_config conforme o modelo (descarta lixo, garante números)
@@ -29,6 +29,7 @@ function normConfig(modelo, cfg) {
   if (modelo === 'meta_un_valor') return { un: Number(cfg.un) || 0, valor: Number(cfg.valor) || 0 };
   if (modelo === 'pct_valor') return { pct: Number(cfg.pct) || 0 };
   if (modelo === 'meta_rs_valor') return { rs: Number(cfg.rs) || 0, valor: Number(cfg.valor) || 0 };
+  if (modelo === 'meta_cresc_valor') return { pct: Number(cfg.pct) || 0, valor: Number(cfg.valor) || 0 }; // cresceu >= pct% → valor
   return {};
 }
 
@@ -83,6 +84,8 @@ function montarCampos(body) {
     escopo, publico, medida,
     periodo_ini: body.periodo_ini || null,
     periodo_fim: body.periodo_fim || null,
+    base_ini: body.base_ini || null, // período-base retroativo (só p/ medida 'crescimento')
+    base_fim: body.base_fim || null,
     premio_modelo,
     premio_config: JSON.stringify(normConfig(premio_modelo, body.premio_config)),
     lojas_sel,
@@ -98,8 +101,8 @@ router.post('/', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (re
   if (!c.periodo_ini || !c.periodo_fim) return res.status(400).json({ erro: 'Informe o período (início e fim).' });
   const id = uuidv4();
   db.prepare(`INSERT INTO competicao
-    (id, empresa_id, nome, vinculo_tipo, vinculo_ref, vinculo_label, escopo, publico, medida, periodo_ini, periodo_fim, premio_modelo, premio_config, lojas_sel, min_para_valer, status, criado_por)
-    VALUES (@id,@empresa_id,@nome,@vinculo_tipo,@vinculo_ref,@vinculo_label,@escopo,@publico,@medida,@periodo_ini,@periodo_fim,@premio_modelo,@premio_config,@lojas_sel,@min_para_valer,@status,@criado_por)`)
+    (id, empresa_id, nome, vinculo_tipo, vinculo_ref, vinculo_label, escopo, publico, medida, periodo_ini, periodo_fim, base_ini, base_fim, premio_modelo, premio_config, lojas_sel, min_para_valer, status, criado_por)
+    VALUES (@id,@empresa_id,@nome,@vinculo_tipo,@vinculo_ref,@vinculo_label,@escopo,@publico,@medida,@periodo_ini,@periodo_fim,@base_ini,@base_fim,@premio_modelo,@premio_config,@lojas_sel,@min_para_valer,@status,@criado_por)`)
     .run({ id, empresa_id: req.usuario.empresa_id, criado_por: req.usuario.id, ...c });
   res.json({ mensagem: 'Competição criada.', ...saida(db.prepare('SELECT * FROM competicao WHERE id=?').get(id)) });
 });
@@ -111,7 +114,7 @@ router.patch('/:id', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'),
   const c = montarCampos({ ...atual, premio_config: (() => { try { return JSON.parse(atual.premio_config || '{}'); } catch { return {}; } })(), lojas_sel: atual.lojas_sel, ...req.body });
   if (!c.nome) return res.status(400).json({ erro: 'Informe o nome da competição.' });
   db.prepare(`UPDATE competicao SET nome=@nome, vinculo_tipo=@vinculo_tipo, vinculo_ref=@vinculo_ref, vinculo_label=@vinculo_label,
-    escopo=@escopo, publico=@publico, medida=@medida, periodo_ini=@periodo_ini, periodo_fim=@periodo_fim,
+    escopo=@escopo, publico=@publico, medida=@medida, periodo_ini=@periodo_ini, periodo_fim=@periodo_fim, base_ini=@base_ini, base_fim=@base_fim,
     premio_modelo=@premio_modelo, premio_config=@premio_config, lojas_sel=@lojas_sel, min_para_valer=@min_para_valer, status=@status WHERE id=@id`)
     .run({ id: req.params.id, ...c });
   res.json({ mensagem: 'Competição atualizada.', ...saida(db.prepare('SELECT * FROM competicao WHERE id=?').get(req.params.id)) });
