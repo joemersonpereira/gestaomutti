@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db/connection');
-const { auth } = require('../middleware/auth');
+const { auth, exigePerfil } = require('../middleware/auth');
 const { getPilares, premioGerente, notaPilar, notaGeral } = require('../lib/pilares');
 const calc = require('../lib/calculosVendas');
 const opLib = require('../lib/operacional');
@@ -990,6 +990,51 @@ router.get('/supervisor-metas', async (req, res) => {
   const ano = parseInt(req.query.ano) || hoje.getFullYear();
   try { res.json(await supMetas.acompanhamento(req.usuario.empresa_id, mes, ano)); }
   catch (e) { console.error('[painel/supervisor-metas]', e.message); res.status(500).json({ erro: e.message }); }
+});
+
+// ── Supervisão › Cadernos de oferta (Joe 2026-12-08) ─────────────────────────
+// Seleção SEPARADA (tabela sup_caderno_sel, migr 453) + venda R$/un por caderno curado.
+// GET lista: disponíveis (ERP) + selecionados (local). POST salva seleção (gestão).
+// GET venda: apura R$/unidades por caderno nas lojas/período escolhidos.
+router.get('/sup-cadernos', async (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const selecionados = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=? ORDER BY nome').all(emp);
+  let disponiveis = [];
+  try { disponiveis = await indErp.listarCadernosOferta(req.query.desde || null); }
+  catch (e) { console.error('[painel/sup-cadernos] ERP:', e.message); }
+  res.json({ disponiveis, selecionados, habilitado: habilitado() });
+});
+
+router.post('/sup-cadernos', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const itens = Array.isArray(req.body.cadernos) ? req.body.cadernos : [];
+  db.transaction(() => {
+    db.prepare('DELETE FROM sup_caderno_sel WHERE empresa_id=?').run(emp);
+    const ins = db.prepare('INSERT OR IGNORE INTO sup_caderno_sel (empresa_id, caderno_id, nome) VALUES (?,?,?)');
+    for (const c of itens) { const id = String(c.id || c.caderno_id || '').trim(); if (id) ins.run(emp, id, String(c.nome || '')); }
+  })();
+  const selecionados = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=? ORDER BY nome').all(emp);
+  res.json({ mensagem: 'Seleção salva.', selecionados });
+});
+
+router.get('/sup-cadernos/venda', async (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const sel = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=?').all(emp);
+  if (!sel.length) return res.json({ cadernos: [], total: { valor: 0, unidades: 0 }, sem_selecao: true });
+  const valida = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const iso = d => d.toISOString().slice(0, 10);
+  let desde = req.query.de, ate = req.query.ate;
+  if (!(valida(desde) && valida(ate))) { const hoje = new Date(); const d = Math.max(1, Number(req.query.dias) || 30); desde = iso(new Date(hoje.getTime() - d * 864e5)); ate = iso(hoje); }
+  const unis = unisEmpresa(emp, req.query.lojas);
+  let apur = [];
+  try { apur = await vendasErp.vendaPorCadernoLojas(unis, sel.map(s => s.id), desde, ate); }
+  catch (e) { console.error('[painel/sup-cadernos/venda]', e.message); return res.status(500).json({ erro: 'Falha ao apurar no ERP: ' + e.message }); }
+  const porId = new Map(apur.map(a => [String(a.caderno_id), a]));
+  // junta com a seleção p/ mostrar os cadernos SEM venda como 0 também
+  const cadernos = sel.map(s => { const a = porId.get(String(s.id)); return { caderno_id: String(s.id), nome: (a && a.nome) || s.nome || ('Caderno ' + s.id), valor: (a && a.valor) || 0, unidades: (a && a.unidades) || 0 }; })
+    .sort((x, y) => y.valor - x.valor);
+  const total = cadernos.reduce((t, c) => ({ valor: t.valor + c.valor, unidades: t.unidades + c.unidades }), { valor: 0, unidades: 0 });
+  res.json({ cadernos, total, periodo: { de: desde, ate }, habilitado: habilitado() });
 });
 
 module.exports = router;

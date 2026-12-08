@@ -539,6 +539,31 @@ async function unidadesCadernosVendedor(colabId, cadernoIds, mes, ano) {
   }
 }
 
+// Venda (R$ + unidades) POR CADERNO de oferta, num conjunto de lojas (unis do ERP) e período
+// livre [desde, ate] (ambos inclusivos). Para o menu SUPERVISÃO (Joe 2026-12-08): acompanhar o
+// giro de cada caderno curado pelo supervisor. Dedupe embalagem DENTRO de cada caderno
+// (itemcadernooferta pode repetir a mesma embalagem), mas um item que esteja em 2 cadernos
+// selecionados conta nos dois (atribuição por caderno — correto p/ a visão por caderno).
+async function vendaPorCadernoLojas(unis, cadernoIds, desde, ate) {
+  const ids = (cadernoIds || []).map(Number).filter(Boolean);
+  const us = (unis || []).map(Number).filter(Boolean);
+  if (!habilitado() || !us.length || !ids.length) return [];
+  const rows = await erpQuery(`
+    SELECT ic.cadernoofertaid cid, co.nome nome,
+           COALESCE(SUM(iv.quantidade),0) un, COALESCE(SUM(iv.valortotal),0) rs
+    FROM itemvenda iv
+      JOIN venda v ON v.id=iv.vendaid
+      JOIN (SELECT DISTINCT cadernoofertaid, embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($1::bigint[])) ic
+        ON ic.embalagemid = iv.embalagemid
+      JOIN cadernooferta co ON co.id = ic.cadernoofertaid
+    WHERE v.status IN ('F','D') AND iv.status='F'
+      AND v.unidadenegocioid = ANY($2::int[])
+      AND v.datahorafechamento >= $3::date AND v.datahorafechamento < ($4::date + interval '1 day')
+    GROUP BY 1,2
+    ORDER BY rs DESC`, [ids, us, desde, ate]);
+  return rows.map(r => ({ caderno_id: String(r.cid), nome: r.nome, unidades: Number(r.un) || 0, valor: Number(r.rs) || 0 }));
+}
+
 // Total de vendas de uma loja num intervalo livre [deISO, ateISO] (inclusivo em ambos os dias).
 async function totalLojaIntervalo(lojaId, deISO, ateISO) {
   const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(lojaId);
@@ -780,6 +805,6 @@ module.exports = {
   detalheVendasMes, serieMensalLoja, totalLojaIntervalo, serieMensalVendedoresLoja,
   mediaGruposLoja, vendasGruposVendedor, vendasGruposLojaMes,
   mapaGruposVendedoresLojaMes, mapaGruposVendedoresLojaMesSync,
-  unidadesCadernosLojaMes, unidadesCadernosVendedor,
+  unidadesCadernosLojaMes, unidadesCadernosVendedor, vendaPorCadernoLojas,
   competicaoRanking, buscarFabricantes, buscarProdutos, buscarGruposRemarcacao,
 };

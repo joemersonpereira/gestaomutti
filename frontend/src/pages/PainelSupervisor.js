@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import PainelGerente from './PainelGerente';
+import { usePeriodo, CampoPeriodo } from '../components/Periodo';
+import MultiLojaSelect from '../components/MultiLojaSelect';
+import { UI } from '../components/ui';
 
 const corNota = n => (n == null ? '#999' : n >= 90 ? '#3B6D11' : n >= 75 ? '#BA7517' : '#993C1D');
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -58,7 +61,8 @@ export default function PainelSupervisor() {
       </div>
 
       {aba === 'metas' && <AbaMetas API={API} mes={mes} ano={ano} brl={brl} />}
-      {aba !== 'rede' && aba !== 'metas' && <EmBreve nome={{ cadernos: '📒 Cadernos de oferta', cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor', checklist: '✅ Validador de checklist', campanhas: '📣 Validador de campanhas', fechamento: '🏁 Fechamento do supervisor' }[aba]} />}
+      {aba === 'cadernos' && <AbaCadernos API={API} brl={brl} />}
+      {aba !== 'rede' && aba !== 'metas' && aba !== 'cadernos' && <EmBreve nome={{ cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor', checklist: '✅ Validador de checklist', campanhas: '📣 Validador de campanhas', fechamento: '🏁 Fechamento do supervisor' }[aba]} />}
 
       {aba === 'rede' && <>
       {!d && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando rede…</div>}
@@ -164,6 +168,120 @@ function AbaMetas({ API, mes, ano, brl }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// 📒 Venda por CADERNO de oferta (curado pelo supervisor) — R$ + unidades, loja/rede + período.
+function AbaCadernos({ API, brl }) {
+  const per = usePeriodo('mes_atual');
+  const [lojas, setLojas] = useState(''); // CSV ('' = todas)
+  const [dados, setDados] = useState(null);
+  const [erro, setErro] = useState(false);
+  const [gerindo, setGerindo] = useState(false);
+
+  const carregar = useCallback(() => {
+    if (!per.params) return; // custom sem datas
+    setDados(null); setErro(false);
+    const p = per.params.ini ? { de: per.params.ini, ate: per.params.fim } : { dias: per.params.dias };
+    if (lojas) p.lojas = lojas;
+    API.get('/painel/sup-cadernos/venda', { params: p }).then(r => setDados(r.data)).catch(() => setErro(true));
+  }, [API, per.params, lojas]);
+  useEffect(() => { carregar(); }, [carregar]);
+
+  const maxVal = dados && dados.cadernos && dados.cadernos.length ? Math.max(...dados.cadernos.map(c => c.valor), 1) : 1;
+  const un = n => Number(n || 0).toLocaleString('pt-BR');
+
+  return (
+    <div>
+      <div style={{ ...s.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <CampoPeriodo {...per} diasOpc={[7, 15, 30, 60]} />
+        <label style={UI.fld}>Lojas<MultiLojaSelect value={lojas} onChange={setLojas} compact /></label>
+        <button onClick={() => setGerindo(true)} style={{ ...s.tab, marginLeft: 'auto' }}>⚙️ Selecionar cadernos</button>
+      </div>
+
+      {gerindo && <GerirCadernos API={API} onFechar={salvou => { setGerindo(false); if (salvou) carregar(); }} />}
+
+      {erro && <div style={s.card}>Não foi possível apurar a venda por caderno.</div>}
+      {!erro && !dados && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando venda por caderno…</div>}
+      {dados && dados.sem_selecao && (
+        <div style={{ ...s.card, textAlign: 'center', color: '#64748b', padding: '26px 1rem' }}>
+          <div style={{ fontSize: 15, fontWeight: 700 }}>Nenhum caderno selecionado</div>
+          <div style={{ fontSize: 12.5, marginTop: 4 }}>Clique em <b>⚙️ Selecionar cadernos</b> e escolha quais cadernos de oferta acompanhar aqui.</div>
+        </div>
+      )}
+      {dados && !dados.sem_selecao && (
+        <>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+            <KPI n={brl(dados.total.valor)} label={`Venda dos cadernos${dados.periodo ? ` · ${dados.periodo.de} → ${dados.periodo.ate}` : ''}`} />
+            <KPI n={un(dados.total.unidades)} label="Unidades vendidas" cor="#2E5C9E" />
+            <KPI n={dados.cadernos.length} label="Cadernos acompanhados" cor="#7c3aed" />
+          </div>
+          <div style={s.card}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead><tr style={{ color: '#7a8a8c' }}>{['Caderno de oferta', 'Venda (R$)', 'Unidades', ''].map((h, i) => <th key={i} style={{ padding: '6px 8px', textAlign: i === 0 ? 'left' : i === 3 ? 'left' : 'right', fontWeight: 700 }}>{h}</th>)}</tr></thead>
+                <tbody>{dados.cadernos.map(c => (
+                  <tr key={c.caderno_id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                    <td style={{ padding: '6px 8px', fontWeight: 600 }}>{c.nome}</td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>{brl(c.valor)}</td>
+                    <td style={{ padding: '6px 8px', textAlign: 'right', color: '#64748b' }}>{un(c.unidades)} un</td>
+                    <td style={{ padding: '6px 8px', width: 120 }}><div style={{ height: 8, borderRadius: 5, background: '#eef2f0' }}><div style={{ height: 8, borderRadius: 5, width: `${Math.round(c.valor / maxVal * 100)}%`, background: '#1E874B' }} /></div></td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Venda dos itens de cada caderno (pela embalagem) no período e nas lojas selecionadas — ao vivo do ERP.</div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Modal p/ o supervisor escolher QUAIS cadernos de oferta aparecem (seleção separada, migr 453).
+function GerirCadernos({ API, onFechar }) {
+  const [disp, setDisp] = useState(null);
+  const [sel, setSel] = useState(new Set());
+  const [nomes, setNomes] = useState({});
+  const [salvando, setSalvando] = useState(false);
+  useEffect(() => {
+    API.get('/painel/sup-cadernos').then(r => {
+      setDisp(r.data.disponiveis || []);
+      const s0 = new Set((r.data.selecionados || []).map(x => String(x.id)));
+      const nm = {}; (r.data.selecionados || []).forEach(x => { nm[String(x.id)] = x.nome; });
+      (r.data.disponiveis || []).forEach(x => { nm[String(x.id)] = x.nome; });
+      setSel(s0); setNomes(nm);
+    }).catch(() => setDisp([]));
+  }, [API]);
+  const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
+  const salvar = () => {
+    setSalvando(true);
+    const cadernos = [...sel].map(id => ({ id, nome: nomes[id] || '' }));
+    API.post('/painel/sup-cadernos', { cadernos }).then(() => onFechar(true)).catch(() => setSalvando(false));
+  };
+  return (
+    <div onClick={() => onFechar(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,30,25,.45)', zIndex: 60, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '6vh 1rem', overflowY: 'auto' }}>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, maxWidth: 560, width: '100%', padding: 18, boxShadow: '0 12px 40px rgba(0,0,0,.25)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+          <div style={{ fontSize: 16, fontWeight: 800 }}>📒 Selecionar cadernos de oferta</div>
+          <button onClick={() => onFechar(false)} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', fontSize: 20, cursor: 'pointer', color: '#94a3b8' }}>×</button>
+        </div>
+        <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Escolha quais cadernos ativos do ERP aparecem na venda por caderno. ({sel.size} selecionado{sel.size === 1 ? '' : 's'})</div>
+        {disp === null ? <div style={{ color: '#888', fontSize: 13 }}>carregando cadernos do ERP…</div>
+          : !disp.length ? <div style={{ color: '#888', fontSize: 13 }}>nenhum caderno ativo encontrado no ERP.</div>
+            : <div style={{ maxHeight: '48vh', overflowY: 'auto', border: '1px solid #eef0f4', borderRadius: 10 }}>
+              {disp.map(c => { const id = String(c.id); const on = sel.has(id); return (
+                <label key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderBottom: '1px solid #f4f6f8', cursor: 'pointer', background: on ? '#f1f9f5' : '#fff' }}>
+                  <input type="checkbox" checked={on} onChange={() => toggle(id)} />
+                  <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{c.nome}</span>
+                  <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{c.ini}→{c.fim} · {c.itens} itens</span>
+                </label>); })}
+            </div>}
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+          <button onClick={() => onFechar(false)} style={{ ...s.tab }}>cancelar</button>
+          <button onClick={salvar} disabled={salvando} style={{ ...s.tab, ...s.tabOn, opacity: salvando ? 0.6 : 1 }}>{salvando ? 'salvando…' : 'Salvar seleção'}</button>
+        </div>
+      </div>
     </div>
   );
 }
