@@ -139,7 +139,7 @@ export default function Faturamento({ canal = 'todos' } = {}) {
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}
         {aba === 'horario' && <PorHorario API={API} loja={loja} online={online} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} />}
-        {aba === 'vendedores' && <><Vendedores API={API} d={d} loja={loja} dias={diasEff} canal={canal} gestao={gestao} /><PbmFora API={API} loja={loja} /></>}
+        {aba === 'vendedores' && <><Vendedores API={API} d={d} loja={loja} dias={diasEff} canal={canal} gestao={gestao} /><PbmFora API={API} loja={loja} usuario={usuario} /></>}
         {aba === 'comparativo' && <Comparativo API={API} loja={loja} canal={canal} />}
       </>}
       {online && <MinhaAreaLateral area="online" titulo="Minha área" />}
@@ -524,14 +524,34 @@ function VisaoGeral({ d, online, API, loja, dias, ini, fim, canal }) {
 }
 
 // Colaboradores passando itens FORA do PBM (eleg − via) no mês — visão do gerente/supervisão.
-function PbmFora({ API, loja }) {
+// O supervisor pode abrir as justificativas de cada vendedor e PERDOAR um item (aceitar a
+// justificativa): o item deixa de impactar a aderência e a trava dos 5%. (Joe 2026-12-08)
+const PODE_PERDOAR = ['Diretor Geral', 'Gestor Geral', 'Supervisor'];
+function PbmFora({ API, loja, usuario }) {
   const hoje = new Date();
+  const mes = hoje.getMonth() + 1, ano = hoje.getFullYear();
   const [d, setD] = useState(null);
   const [aberto, setAberto] = useState(false);
-  useEffect(() => {
-    API.get('/vendas/pbm-fora-equipe', { params: { loja_id: loja, mes: hoje.getMonth() + 1, ano: hoje.getFullYear() } })
-      .then(r => setD(r.data)).catch(() => setD({ linhas: [] }));
-  }, [API, loja]);
+  const [exp, setExp] = useState(null);          // colaborador_id expandido
+  const [just, setJust] = useState({});          // { colabId: [justificativas] }
+  const [salvando, setSalvando] = useState(null); // id em gravação
+  const podePerdoar = PODE_PERDOAR.includes(usuario?.funcao);
+  const recarregar = () => API.get('/vendas/pbm-fora-equipe', { params: { loja_id: loja, mes, ano } })
+    .then(r => setD(r.data)).catch(() => setD({ linhas: [] }));
+  useEffect(() => { recarregar(); /* eslint-disable-next-line */ }, [API, loja]);
+  function toggle(l) {
+    if (exp === l.colaborador_id) return setExp(null);
+    setExp(l.colaborador_id);
+    if (!just[l.colaborador_id]) API.get('/vendas/pbm-justificativas', { params: { colaborador_id: l.colaborador_id, mes, ano } })
+      .then(r => setJust(m => ({ ...m, [l.colaborador_id]: r.data.itens || [] }))).catch(() => setJust(m => ({ ...m, [l.colaborador_id]: [] })));
+  }
+  function perdoar(colabId, j) {
+    setSalvando(j.id);
+    API.post('/vendas/pbm-perdoar', { id: j.id, perdoar: !j.perdoado })
+      .then(() => API.get('/vendas/pbm-justificativas', { params: { colaborador_id: colabId, mes, ano } }))
+      .then(r => { setJust(m => ({ ...m, [colabId]: r.data.itens || [] })); return recarregar(); })
+      .catch(() => {}).finally(() => setSalvando(null));
+  }
   if (!d) return null;
   const linhas = d.linhas || [];
   const totalDeixou = linhas.reduce((a, l) => a + l.deixou, 0);
@@ -548,18 +568,44 @@ function PbmFora({ API, loja }) {
             {['Vendedor', 'Loja', 'Deixou de passar', 'Passou/Elegíveis', 'Aderência', 'Justificados'].map((h, i) =>
               <th key={h} style={{ ...c.th, textAlign: i === 0 || i === 1 ? 'left' : 'right' }}>{h}</th>)}
           </tr></thead>
-          <tbody>{linhas.map(l => (
-            <tr key={l.colaborador_id} style={{ borderTop: '1px solid #f1f3f5' }}>
-              <td style={{ ...c.td, fontWeight: 600 }}>{l.nome}</td>
+          <tbody>{linhas.map(l => {
+            const temJust = l.justificados > 0;
+            const abertoV = exp === l.colaborador_id;
+            return (
+            <React.Fragment key={l.colaborador_id}>
+            <tr style={{ borderTop: '1px solid #f1f3f5', cursor: temJust ? 'pointer' : 'default', background: abertoV ? '#fffdf5' : '#fff' }} onClick={() => temJust && toggle(l)}>
+              <td style={{ ...c.td, fontWeight: 600 }}>{temJust ? (abertoV ? '▾ ' : '▸ ') : ''}{l.nome}</td>
               <td style={{ ...c.td, color: '#64748b' }}>{l.loja}</td>
               <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: l.deixou > 0 ? '#B7791F' : '#64748b' }}>{num(l.deixou)}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{num(l.via)} / {num(l.eleg)}</td>
               <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: l.aderencia >= 80 ? '#15803d' : l.aderencia >= 50 ? '#B7791F' : '#b91c1c' }}>{l.aderencia != null ? l.aderencia + '%' : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{l.justificados > 0 ? `${l.justificados} ✓` : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right', color: temJust ? '#0E7C5A' : '#94a3b8', fontWeight: temJust ? 700 : 400 }}>{temJust ? `${l.justificados} ✓` : '—'}</td>
             </tr>
-          ))}</tbody>
+            {abertoV && <tr><td colSpan={6} style={{ background: '#fafbfc', padding: '10px 14px' }}>
+              {!just[l.colaborador_id] ? <span style={{ fontSize: 12, color: '#94a3b8' }}>⏳ carregando justificativas…</span>
+                : just[l.colaborador_id].length === 0 ? <span style={{ fontSize: 12, color: '#94a3b8' }}>Nenhuma justificativa registrada.</span>
+                : <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  {just[l.colaborador_id].map(j => (
+                    <div key={j.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 10, background: j.perdoado ? '#e3f5ec' : '#fff', border: '1px solid ' + (j.perdoado ? '#bfe6d1' : '#eef1f4') }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{j.produto || '—'} {j.valor != null && <span style={{ color: '#94a3b8', fontWeight: 400 }}>· {brl(j.valor)}</span>}</div>
+                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 1 }}>{j.motivo || 'Sem motivo'}{j.texto ? ' — "' + j.texto + '"' : ''}</div>
+                        {j.perdoado && <div style={{ fontSize: 10.5, color: '#15803d', marginTop: 2 }}>✓ Perdoado por {j.perdoado_por || '—'}</div>}
+                      </div>
+                      {podePerdoar
+                        ? <button onClick={() => perdoar(l.colaborador_id, j)} disabled={salvando === j.id}
+                            style={{ border: 0, borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+                              background: j.perdoado ? '#fff' : '#0E7C5A', color: j.perdoado ? '#b45309' : '#fff', boxShadow: j.perdoado ? 'inset 0 0 0 1px #f0c38a' : 'none', opacity: salvando === j.id ? .6 : 1 }}>
+                            {salvando === j.id ? '…' : j.perdoado ? 'Desfazer' : 'Perdoar'}</button>
+                        : <span style={{ fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{j.perdoado ? 'perdoado' : 'pendente'}</span>}
+                    </div>
+                  ))}
+                </div>}
+            </td></tr>}
+            </React.Fragment>
+          ); })}</tbody>
         </table>
-        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>💡 "Deixou de passar" = itens elegíveis a algum PBM (exceto PEC) que saíram sem PBM. O próprio vendedor justifica em Minhas Metas; os justificados aparecem aqui.</div>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>💡 "Deixou de passar" = itens elegíveis a algum PBM (exceto PEC e Farmácia Popular) que saíram sem PBM. O vendedor justifica em Minhas Metas; {podePerdoar ? 'clique no vendedor para revisar e perdoar — o item perdoado deixa de impactar a aderência e a premiação.' : 'o supervisor pode perdoar a justificativa.'}</div>
         </div>)}
     </div>
   );

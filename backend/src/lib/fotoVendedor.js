@@ -56,7 +56,13 @@ function ratiosIndicadores(empresaId, lojaId, colaboradorId, mes, ano) {
     const meta = metaColaboradorInd(empresaId, lojaId, c.indicador, mes, ano);
     // indicador normal sem meta não pontua; invertido (encomendas) usa teto padrão
     if (!meta && !calc.INDICADORES_INVERTIDOS.has(c.indicador)) continue;
-    const real = realizadoInd(empresaId, colaboradorId, c.indicador, mes, ano);
+    let real = realizadoInd(empresaId, colaboradorId, c.indicador, mes, ano);
+    // Perdão PBM (Joe 2026-12-08): itens que o supervisor perdoou contam como passados,
+    // então a trava usa a aderência JÁ ajustada (via+perdoados)/eleg.
+    if (c.indicador === 'pbm') {
+      const aj = indicadoresErp.pbmAderenciaAjustadaSync(empresaId, lojaId, mes, ano, colaboradorId);
+      if (aj && aj.perdoados > 0 && aj.aderencia_ajustada != null) real = aj.aderencia_ajustada;
+    }
     const r = calc.ratioIndicador(c.indicador, real, meta);
     if (r != null) overrides[c.indicador] = r;
   }

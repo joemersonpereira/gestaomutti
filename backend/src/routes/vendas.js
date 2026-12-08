@@ -228,8 +228,10 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
     };
   }
 
-  // ── PBM que o vendedor deixou de passar (eleg − via, do ERP) ───────────────
-  const pbmDet = indicadoresErp.pbmDeixouSync(loja_id, mes, ano, userId);
+  // ── PBM que o vendedor deixou de passar (eleg − via, do ERP), já com o perdão do
+  //    supervisor aplicado (itens perdoados contam como passados) — Joe 2026-12-08 ──
+  const pbmDet = indicadoresErp.pbmAderenciaAjustadaSync(empresa_id, loja_id, mes, ano, userId)
+    || indicadoresErp.pbmDeixouSync(loja_id, mes, ano, userId);
 
   // ── Meta em R$ + ritmo diário + "deixando de ganhar" (Joe 2026-12-08) ──────
   // Meta/super em R$, quanto falta vender e quanto PRECISA vender por dia útil restante.
@@ -266,11 +268,11 @@ router.get('/meu-pbm', async (req, res) => {
   const ano = parseInt(req.query.ano) || hoje.getFullYear();
   const itens = await indicadoresErp.pbmItensNaoPassados(userId, mes, ano);
   const motivos = db.prepare('SELECT id, rotulo FROM pbm_justificativa_motivo WHERE empresa_id=? AND ativo=1 ORDER BY ordem, id').all(empresa_id);
-  const jrows = db.prepare('SELECT erp_itemvenda_id, motivo_id, texto FROM pbm_justificativa WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=?')
+  const jrows = db.prepare('SELECT erp_itemvenda_id, motivo_id, texto, perdoado FROM pbm_justificativa WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=?')
     .all(empresa_id, userId, mes, ano);
-  const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { motivo_id: j.motivo_id, texto: j.texto }; });
+  const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { motivo_id: j.motivo_id, texto: j.texto, perdoado: !!j.perdoado }; });
   const comJust = itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null }));
-  res.json({ mes, ano, itens: comJust, motivos, total_valor: itens.reduce((a, i) => a + i.valor, 0), justificados: jrows.length });
+  res.json({ mes, ano, itens: comJust, motivos, total_valor: itens.reduce((a, i) => a + i.valor, 0), justificados: jrows.length, perdoados: jrows.filter(j => j.perdoado).length });
 });
 
 // POST /vendas/pbm-justificar — o vendedor registra/atualiza a justificativa de um item.
@@ -325,6 +327,40 @@ router.get('/pbm-fora-equipe', exigePerfil('Gerente', 'Subgerente', 'Supervisor'
   }
   linhas.sort((a, b) => b.deixou - a.deixou);
   res.json({ mes, ano, linhas });
+});
+
+// GET /vendas/pbm-justificativas?colaborador_id=&mes=&ano= — as justificativas que o
+// vendedor registrou (p/ o SUPERVISOR revisar e perdoar). Joe 2026-12-08.
+router.get('/pbm-justificativas', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  const { empresa_id } = req.usuario;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const colab = req.query.colaborador_id;
+  if (!colab) return res.status(400).json({ erro: 'colaborador_id obrigatório' });
+  const rows = db.prepare(`
+    SELECT j.id, j.erp_itemvenda_id, j.produto, j.valor, j.texto, j.criado_por, j.criado_em,
+           j.perdoado, j.perdoado_por, j.perdoado_em, m.rotulo AS motivo
+      FROM pbm_justificativa j
+      LEFT JOIN pbm_justificativa_motivo m ON m.id = j.motivo_id
+     WHERE j.empresa_id=? AND j.colaborador_id=? AND j.mes=? AND j.ano=?
+     ORDER BY j.perdoado ASC, j.criado_em DESC`).all(empresa_id, colab, mes, ano);
+  res.json({ mes, ano, colaborador_id: colab, itens: rows.map(r => ({ ...r, perdoado: !!r.perdoado })) });
+});
+
+// POST /vendas/pbm-perdoar — o SUPERVISOR aceita a justificativa e PERDOA o item (ou desfaz).
+// Body: { id, perdoar:true|false }. Item perdoado volta a contar como passado (aderência/trava).
+router.post('/pbm-perdoar', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  const { empresa_id, nome } = req.usuario;
+  const b = req.body || {};
+  const id = parseInt(b.id);
+  if (!id) return res.status(400).json({ erro: 'id obrigatório' });
+  const perdoar = b.perdoar !== false; // default true
+  const info = perdoar
+    ? db.prepare(`UPDATE pbm_justificativa SET perdoado=1, perdoado_por=?, perdoado_em=datetime('now') WHERE id=? AND empresa_id=?`).run(nome || null, id, empresa_id)
+    : db.prepare(`UPDATE pbm_justificativa SET perdoado=0, perdoado_por=NULL, perdoado_em=NULL WHERE id=? AND empresa_id=?`).run(id, empresa_id);
+  if (!info.changes) return res.status(404).json({ erro: 'Justificativa não encontrada' });
+  res.json({ ok: true, perdoado: perdoar });
 });
 
 // ─── PREMIAÇÃO DA EQUIPE (gestão/supervisão) ─────────────────────────────────

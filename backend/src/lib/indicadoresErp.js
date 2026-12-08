@@ -272,6 +272,24 @@ function pbmDeixouSync(lojaId, mes, ano, colabId) {
   return { via: d.pbm_via || 0, eleg: d.pbm_eleg || 0, deixou: d.pbm_deixou || 0, aderencia: d.pbm ?? null };
 }
 
+// Perdão PBM (Joe 2026-12-08): quantos itens o supervisor já PERDOOU no período.
+function pbmPerdoadosSync(empresaId, colabId, mes, ano) {
+  const r = db.prepare(`SELECT COUNT(*) n FROM pbm_justificativa
+     WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=? AND perdoado=1`).get(empresaId, colabId, mes, ano);
+  return r ? r.n : 0;
+}
+
+// Aderência de PBM JÁ com o perdão aplicado: itens perdoados contam como se tivessem
+// passado (via += perdoados, limitado a eleg). Devolve o detalhe ajustado, ou null sem base.
+function pbmAderenciaAjustadaSync(empresaId, lojaId, mes, ano, colabId) {
+  const d = pbmDeixouSync(lojaId, mes, ano, colabId);
+  if (!d) return null;
+  const perd = d.eleg === 0 ? 0 : Math.min(pbmPerdoadosSync(empresaId, colabId, mes, ano), d.deixou);
+  const via_ajustada = Math.min(d.eleg, d.via + perd);
+  const aderencia_ajustada = d.eleg === 0 ? (d.aderencia ?? 100) : Math.round((via_ajustada / d.eleg) * 100);
+  return { ...d, perdoados: perd, via_ajustada, deixou_ajustado: Math.max(0, d.eleg - via_ajustada), aderencia_ajustada };
+}
+
 // Itens elegíveis a PBM que o vendedor NÃO passou pelo PBM no mês (eleg − via, item a item).
 // Mesma regra de elegibilidade de indicadoresVendedoresLojaMes: exclui PEC (fidelidade) e,
 // se a loja não tem Farmácia Popular, exclui o 349. Usado p/ o vendedor se justificar no app.
@@ -424,6 +442,6 @@ async function premiacaoBaseVendedoresLoja(lojaId, mes, ano) {
 
 module.exports = {
   indicadoresLojaMes, indicadoresVendedoresLojaMes, cmvVendedoresLojaMes,
-  prewarmIndicadoresVendedores, indicadorVendedorSync, pbmDeixouSync, pbmItensNaoPassados, INDICADORES_ERP,
+  prewarmIndicadoresVendedores, indicadorVendedorSync, pbmDeixouSync, pbmPerdoadosSync, pbmAderenciaAjustadaSync, pbmItensNaoPassados, INDICADORES_ERP,
   listarCadernosOferta, cadernosSelecionados, premiacaoBaseVendedor, premiacaoBaseVendedoresLoja,
 };

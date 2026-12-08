@@ -933,9 +933,9 @@ router.get('/colab/pbm', async (req, res) => {
   try {
     const itens = await indErpColab.pbmItensNaoPassados(c.id, mes, ano);
     const motivos = db.prepare('SELECT id, rotulo FROM pbm_justificativa_motivo WHERE empresa_id=? AND ativo=1 ORDER BY ordem, id').all(EMP);
-    const jrows = db.prepare('SELECT erp_itemvenda_id, motivo_id, texto FROM pbm_justificativa WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=?').all(EMP, c.id, mes, ano);
-    const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { motivo_id: j.motivo_id, texto: j.texto }; });
-    res.json({ ok: true, mes, ano, itens: itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null })), motivos, total_valor: itens.reduce((a, i) => a + i.valor, 0), justificados: jrows.length });
+    const jrows = db.prepare('SELECT erp_itemvenda_id, motivo_id, texto, perdoado FROM pbm_justificativa WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=?').all(EMP, c.id, mes, ano);
+    const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { motivo_id: j.motivo_id, texto: j.texto, perdoado: !!j.perdoado }; });
+    res.json({ ok: true, mes, ano, itens: itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null })), motivos, total_valor: itens.reduce((a, i) => a + i.valor, 0), justificados: jrows.length, perdoados: jrows.filter(j => j.perdoado).length });
   } catch (e) { console.error('[publico/colab/pbm]', e.message); res.status(500).json({ erro: 'Falha ao buscar os itens de PBM.' }); }
 });
 router.post('/colab/pbm-justificar', async (req, res) => {

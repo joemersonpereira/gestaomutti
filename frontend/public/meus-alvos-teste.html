@@ -300,7 +300,9 @@
     var its=PBM.itens.map(function(i,idx){
       var dt=i.data?i.data.slice(8,10)+'/'+i.data.slice(5,7):'';
       var body;
-      if(i.justificativa){
+      if(i.justificativa&&i.justificativa.perdoado){
+        body='<div class="done" style="background:var(--mint);color:var(--accent2)">🤝 <span>Perdoado pelo supervisor — não impacta o seu indicador.</span></div>';
+      } else if(i.justificativa){
         var mo=motivos.filter(function(m){return m.id==i.justificativa.motivo_id;})[0];
         var mnome=(mo&&mo.rotulo)||'Justificado';
         body='<div class="done">✓ <span>'+h(mnome)+(i.justificativa.texto?' — '+h(i.justificativa.texto):'')+'</span><button class="ed" data-ed="'+idx+'">editar</button></div>';
@@ -360,11 +362,11 @@
              {pos:2,nome:'Carla Souza',un:188,premio:150,eu:false,qualificou:true},
              {pos:3,nome:'Ana Beatriz',un:150,premio:80,eu:false,qualificou:true}],
       eu:{pos:1,un:210,premio:250,eu:true,qualificou:true}}];
-  var MOCK_PBM={mes:12,ano:2026,total_valor:62.90,justificados:1,
+  var MOCK_PBM={mes:12,ano:2026,total_valor:62.90,justificados:2,perdoados:1,
     motivos:[{id:1,rotulo:'Cliente com pressa'},{id:2,rotulo:'Cliente recusou o cadastro'},{id:3,rotulo:'Sistema/PBM fora do ar'},{id:4,rotulo:'Preço melhor sem PBM'}],
     itens:[{itemid:'1',produto:'LOSARTANA POTÁSSICA 50MG C/30',data:'2026-12-04',quantidade:1,valor:18.90,justificativa:null},
            {itemid:'2',produto:'SINVASTATINA 20MG C/30',data:'2026-12-05',quantidade:2,valor:31.60,justificativa:{motivo_id:2,texto:'Cliente não quis se cadastrar'}},
-           {itemid:'3',produto:'METFORMINA 850MG C/30',data:'2026-12-06',quantidade:1,valor:12.40,justificativa:null}]};
+           {itemid:'3',produto:'METFORMINA 850MG C/30',data:'2026-12-06',quantidade:1,valor:12.40,justificativa:{motivo_id:3,texto:'PBM fora do ar',perdoado:true}}]};
   function demo(){
     SES={token:'demo'};
     render(MOCK_D);

@@ -300,7 +300,9 @@
     var its=PBM.itens.map(function(i,idx){
       var dt=i.data?i.data.slice(8,10)+'/'+i.data.slice(5,7):'';
       var body;
-      if(i.justificativa){
+      if(i.justificativa&&i.justificativa.perdoado){
+        body='<div class="done" style="background:var(--mint);color:var(--accent2)">🤝 <span>Perdoado pelo supervisor — não impacta o seu indicador.</span></div>';
+      } else if(i.justificativa){
         var mo=motivos.filter(function(m){return m.id==i.justificativa.motivo_id;})[0];
         var mnome=(mo&&mo.rotulo)||'Justificado';
         body='<div class="done">✓ <span>'+h(mnome)+(i.justificativa.texto?' — '+h(i.justificativa.texto):'')+'</span><button class="ed" data-ed="'+idx+'">editar</button></div>';
