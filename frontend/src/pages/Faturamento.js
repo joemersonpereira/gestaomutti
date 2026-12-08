@@ -134,6 +134,7 @@ export default function Faturamento({ canal = 'todos' } = {}) {
       {carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
       {d && d.erp === false && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
       {d && d.erro && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ {d.erro}</div>}
+      {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ ...c.card, color: '#b45309' }}>⚠️ Não consegui carregar os dados do ERP agora (conexão fora ou sobrecarregada). Clique em <b>🔄 Atualizar</b>. Se persistir, a conexão do ERP com a VPS pode estar fora.</div>}
 
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}

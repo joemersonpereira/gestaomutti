@@ -414,6 +414,7 @@ export default function MetasEquipe() {
 
       {carreg && !d && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
       {d && d.erp === false && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
+      {!carreg && !d && <div style={{ ...c.card, color: '#b45309' }}>⚠️ Não consegui carregar a venda do ERP agora — por isso "Venda no período" e "Média 6m" ficam vazios. Clique em <b>🔄 Atualizar</b>. Se persistir, a conexão do ERP com a VPS pode estar fora. (As metas já salvas continuam aparecendo.)</div>}
       {(!carreg || d) && <>
         {nivel === 'loja' && <NivelLoja API={API} gestao={gestao} lojas={lojas} d={d} comp={comp} repN={repN} canal={canal} />}
         {nivel === 'equipe' && <NivelEquipe API={API} gestao={gestao} lojas={lojas} loja={loja} d={d} comp={comp} repN={repN} canal={canal} />}
