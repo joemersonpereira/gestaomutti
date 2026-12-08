@@ -59,6 +59,7 @@ function GradeView({ API, alvo }) {
   const [grade, setGrade] = useState(null);
   const [al, setAl] = useState(null);
   const [carreg, setCarreg] = useState(false);
+  const [fLoja, setFLoja] = useState(''); // '' = cidade inteira; senão filtra a grade por loja
   const [menu, setMenu] = useState(null); // {pi, pessoa, dia}
   const corLoja = useMemo(() => { const m = {}; (grade?.lojas || []).forEach((l, i) => { m[l.id] = LOJA_CORES[i % LOJA_CORES.length]; }); return m; }, [grade]);
 
@@ -76,11 +77,13 @@ function GradeView({ API, alvo }) {
   const ajustar = (body) => { API.put('/escala-trabalho/grade/ajuste', { ...alvo, ...body }).then(() => { setMenu(null); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
 
   // Importar FOLGAS já liberadas (planilha xlsx) e travar na grade. Upload → preview → confirmar.
-  const [imp, setImp] = useState(null); // { arquivo, preview, busy }
+  // resolXara: { nomePlanilha: colaborador_id } — escolha do usuário p/ nomes de xará (reprevisa ao escolher).
+  const [imp, setImp] = useState(null); // { arquivo, preview, busy, resol }
   const lerArq = (file) => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(file); });
-  const enviarImp = (arquivo, aplicar) => API.post('/escala-trabalho/importar-folgas', { cidade: alvo.cidade, anoBaseDez: alvo.ano, arquivo, preview: !aplicar });
-  const onArquivoImp = async (file) => { setImp({ busy: true }); try { const arquivo = await lerArq(file); const r = await enviarImp(arquivo, false); setImp({ arquivo, preview: r.data, busy: false }); } catch (e) { alert(e.response?.data?.erro || 'Erro ao ler a planilha'); setImp(null); } };
-  const confirmarImp = () => { setImp(x => ({ ...x, busy: true })); enviarImp(imp.arquivo, true).then(r => { alert(`✅ ${r.data.aplicadas} folga(s) travada(s) — ${r.data.meses.map(m => MESES[m.mes] + '/' + m.ano + ': ' + m.aplicadas).join(' · ')}.`); setImp(null); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao travar'); setImp(x => ({ ...x, busy: false })); }); };
+  const enviarImp = (arquivo, aplicar, resolucoes) => API.post('/escala-trabalho/importar-folgas', { cidade: alvo.cidade, anoBaseDez: alvo.ano, arquivo, preview: !aplicar, resolucoes });
+  const onArquivoImp = async (file) => { setImp({ busy: true }); try { const arquivo = await lerArq(file); const r = await enviarImp(arquivo, false); setImp({ arquivo, preview: r.data, busy: false, resol: {} }); } catch (e) { alert(e.response?.data?.erro || 'Erro ao ler a planilha'); setImp(null); } };
+  const resolverXara = (nomePlan, id) => { setImp(x => { const resol = { ...(x.resol || {}), [nomePlan]: id }; if (!id) delete resol[nomePlan]; return { ...x, resol, busy: true }; }); setTimeout(() => setImp(x => { if (!x) return x; const resol = x.resol || {}; enviarImp(x.arquivo, false, resol).then(r => setImp(y => y ? { ...y, preview: r.data, busy: false } : y)).catch(() => setImp(y => y ? { ...y, busy: false } : y)); return x; }), 0); };
+  const confirmarImp = () => { setImp(x => ({ ...x, busy: true })); enviarImp(imp.arquivo, true, imp.resol || {}).then(r => { alert(`✅ ${r.data.aplicadas} folga(s) travada(s) — ${r.data.meses.map(m => MESES[m.mes] + '/' + m.ano + ': ' + m.aplicadas).join(' · ')}.`); setImp(null); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao travar'); setImp(x => ({ ...x, busy: false })); }); };
 
   const gravesN = al ? al.alertas.filter(a => a.grave).length : 0;
   const turnosN = al ? ((al.alertas.find(a => a.tipo === 'turno_descoberto') || {}).itens || []).length : 0;
@@ -96,6 +99,12 @@ function GradeView({ API, alvo }) {
         <label style={{ ...UI.btn, cursor: 'pointer' }} title="Sobe a planilha de folgas já liberada e trava essas folgas (o substituto o gerador resolve no 5x2)">📥 Importar folgas (planilha)
           <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArquivoImp(f); }} />
         </label>
+        {grade && grade.lojas && grade.lojas.length > 1 && <label style={UI.fld}>Ver por loja
+          <select style={UI.inp} value={fLoja} onChange={e => setFLoja(e.target.value)}>
+            <option value="">🏙️ Cidade inteira</option>
+            {grade.lojas.map(l => <option key={l.id} value={l.id}>{l.apelido || l.nome}</option>)}
+          </select>
+        </label>}
         <div style={{ flex: 1 }} />
         {grade && <span style={{ fontSize: 11.5, color: CORES.suave }}>Gerado em {String(grade.gerado_em || '').replace('T', ' ').slice(0, 16)} · ajustes manuais mantidos</span>}
       </div>
@@ -113,7 +122,19 @@ function GradeView({ API, alvo }) {
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Prévia da importação — {imp.preview.cidade} (aba "{imp.preview.aba}")</div>
           <div style={{ fontSize: 13, marginBottom: 6 }}><b>{imp.preview.total}</b> folga(s) de <b>{imp.preview.pessoas}</b> pessoa(s) serão travadas.</div>
           {imp.preview.naoCasou && imp.preview.naoCasou.length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', marginBottom: 4 }}>⚠️ Não casaram (ficam de fora): <b>{imp.preview.naoCasou.join(', ')}</b> — se forem novatas/apelidos, cadastre e reimporte.</div>}
-          {imp.preview.ambiguos && Object.keys(imp.preview.ambiguos).length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', marginBottom: 4 }}>⚠️ Ambíguos (xará, ficam de fora): {Object.entries(imp.preview.ambiguos).map(([k, v]) => `${k} (${v.length})`).join(', ')}.</div>}
+          {imp.preview.ambiguos && Object.keys(imp.preview.ambiguos).length > 0 && <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', marginBottom: 6 }}>
+            <div style={{ fontSize: 12.5, color: '#92400e', fontWeight: 700, marginBottom: 6 }}>⚠️ Xará — tem mais de uma pessoa com esse nome. Escolha quem é (pelo sobrenome) que já entra:</div>
+            {Object.entries(imp.preview.ambiguos).map(([k, v]) => (
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12.5, minWidth: 110 }}>Na planilha: <b>{k}</b></span>
+                <select style={{ ...UI.inp, padding: '4px 7px', fontSize: 12, minWidth: 220 }} value={(imp.resol && imp.resol[k]) || ''} disabled={imp.busy} onChange={e => resolverXara(k, e.target.value)}>
+                  <option value="">— deixar de fora —</option>
+                  {v.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+                {imp.resol && imp.resol[k] && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }}>✓ vai entrar</span>}
+              </div>
+            ))}
+          </div>}
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
             <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={confirmarImp} disabled={imp.busy}>{imp.busy ? '⏳ Travando…' : '✅ Confirmar e travar folgas'}</button>
             <button style={UI.btn} onClick={() => setImp(null)}>Cancelar</button>
@@ -124,7 +145,7 @@ function GradeView({ API, alvo }) {
 
       {!grade && <div style={UI.card}><div style={{ color: CORES.suave, fontSize: 13 }}>Nenhuma escala gerada para {alvo.cidade} · {MESES[alvo.mes]}/{alvo.ano}. Configure lojas e pessoas na aba Cadastros e clique em <b>Gerar escala</b>.</div></div>}
 
-      {grade && <GradeTabela grade={grade} corLoja={corLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
+      {grade && <GradeTabela grade={grade} corLoja={corLoja} fLoja={fLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
       {grade && al && <Alertas al={al} />}
       {grade && al && al.abonos && al.abonos.lista.length > 0 && <Abonos abonos={al.abonos} />}
 
@@ -133,8 +154,17 @@ function GradeView({ API, alvo }) {
   );
 }
 
-function GradeTabela({ grade, corLoja, onCelula, coberturas = {}, onCobertura }) {
+function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, onCobertura }) {
   const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
+  // filtro "ver por loja": mostra quem é BASE na loja ou TRABALHA nela em algum dia (volante que cobre aparece)
+  const pessoas = fLoja ? (grade.cel || []).filter(p => p.lojaBase === fLoja || (p.dias || []).some(c => c.loja === fLoja)) : (grade.cel || []);
+  // horário/vínculo da pessoa, mostrado embaixo do nome (fixo = horário; volante/estagiário = disponibilidade)
+  const horTxt = (p) => {
+    if (p.horario) return '🕐 ' + p.horario;
+    if (p.volante) return '🔁 volante' + (p.disponibilidade ? ' · ' + p.disponibilidade : '');
+    if (p.estagiario) return '🎓 estag.' + (p.disponibilidade ? ' · ' + p.disponibilidade : '');
+    return '';
+  };
   const cel = (c) => {
     if (c.t === 'folga') return { txt: 'F', bg: '#f1f5f9', fg: '#94a3b8' };
     if (c.t === 'fe') return { txt: 'Fé', bg: '#dbeafe', fg: '#1d4ed8' };
@@ -158,11 +188,15 @@ function GradeTabela({ grade, corLoja, onCelula, coberturas = {}, onCobertura })
           </tr>
         </thead>
         <tbody>
-          {grade.cel.map((p, pi) => (
+          {pessoas.length === 0 && <tr><td colSpan={grade.dias.length + 1} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém aparece nesta loja neste mês.</td></tr>}
+          {pessoas.map((p, pi) => { const hor = horTxt(p); return (
             <tr key={p.id}>
-              <td style={{ ...UI.td, position: 'sticky', left: 0, background: '#fff', zIndex: 1, fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome + (p.volante ? ' (volante)' : '')}>
-                {p.nome.length > 20 ? p.nome.slice(0, 19) + '…' : p.nome}
-                {p.funcao && <span style={{ fontSize: 9, color: CORES.fraco, marginLeft: 4 }}>{p.funcao.slice(0, 4)}</span>}
+              <td style={{ ...UI.td, position: 'sticky', left: 0, background: '#fff', zIndex: 1, fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome + (p.volante ? ' (volante)' : '') + (hor ? ' · ' + hor : '')}>
+                <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {p.nome.length > 22 ? p.nome.slice(0, 21) + '…' : p.nome}
+                  {p.funcao && <span style={{ fontSize: 9, color: CORES.fraco, marginLeft: 4 }}>{p.funcao.slice(0, 4)}</span>}
+                </div>
+                {hor && <div style={{ fontSize: 9, color: CORES.suave, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{hor}</div>}
               </td>
               {p.dias.map((c, di) => { const s = cel(c); return (
                 <td key={di} onClick={() => onCelula(pi, p, c)} title={c.manual ? 'ajuste manual' : ''}
@@ -173,7 +207,7 @@ function GradeTabela({ grade, corLoja, onCelula, coberturas = {}, onCobertura })
                 </td>
               ); })}
             </tr>
-          ))}
+          ); })}
           {onCobertura && <tr>
             <td style={{ ...UI.td, position: 'sticky', left: 0, background: '#fff', zIndex: 1, fontWeight: 600, whiteSpace: 'nowrap', borderTop: '2px solid #e5e7eb' }} title="Quem cobriu a entrega naquele dia (ex.: moto-taxi na folga do entregador)">🏍️ Cobertura</td>
             {grade.dias.map((d, di) => { const t = coberturas[d.iso]; return (
@@ -398,6 +432,14 @@ function CadPessoas({ API, cidade, opc }) {
   };
   const upd = (id, k, v) => setPessoas(ps => ps.map(p => p.colaborador_id === id ? { ...p, [k]: v, _dirty: true } : p));
   const sujosN = pessoas.filter(p => p._dirty).length;
+
+  // Importar HORÁRIOS da planilha (Entrada/Saída semanal) como BASE nas pessoas. Upload → prévia → confirmar.
+  const [impH, setImpH] = useState(null); // { arquivo, preview, busy, resol }
+  const lerArqH = (file) => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result)); fr.readAsDataURL(file); });
+  const enviarImpH = (arquivo, aplicar, resol) => API.post('/escala-trabalho/importar-horarios', { arquivo, preview: !aplicar, resolucoes: resol });
+  const onArqH = async (file) => { setImpH({ busy: true }); try { const arquivo = await lerArqH(file); const r = await enviarImpH(arquivo, false, {}); setImpH({ arquivo, preview: r.data, busy: false, resol: {} }); } catch (e) { alert(e.response?.data?.erro || 'Erro ao ler a planilha'); setImpH(null); } };
+  const resolverXaraH = (nomePlan, id) => { setImpH(x => { const resol = { ...(x.resol || {}), [nomePlan]: id }; if (!id) delete resol[nomePlan]; return { ...x, resol, busy: true }; }); setTimeout(() => setImpH(x => { if (!x) return x; enviarImpH(x.arquivo, false, x.resol || {}).then(r => setImpH(y => y ? { ...y, preview: r.data, busy: false } : y)).catch(() => setImpH(y => y ? { ...y, busy: false } : y)); return x; }), 0); };
+  const confirmarImpH = () => { setImpH(x => ({ ...x, busy: true })); enviarImpH(impH.arquivo, true, impH.resol || {}).then(r => { alert(`✅ ${r.data.aplicadas} horário(s) gravado(s) nas pessoas.`); setImpH(null); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao gravar'); setImpH(x => ({ ...x, busy: false })); }); };
   // jornada ALVO/dia = carga ÷ dias do regime (5x2=42h→8h24; estagiário 30h/6x1→5h). hh:mm p/ mostrar.
   const cargaGlobal = Number(regra.carga_semanal_horas) || 42;
   const alvoDia = (p) => { const regime = p.regime || regra.regime || '5x2'; const dias = regime === '6x1' ? 6 : 5; const carga = (p.carga_semanal_horas != null ? Number(p.carga_semanal_horas) : (p.estagiario ? 30 : cargaGlobal)); return Math.round((carga / dias) * 100) / 100; };
@@ -434,12 +476,57 @@ function CadPessoas({ API, cidade, opc }) {
             <button key={k} onClick={() => setModo(k)} style={{ border: 'none', cursor: 'pointer', padding: '7px 12px', fontSize: 12, fontWeight: 700, background: modo === k ? CORES.marca : '#fff', color: modo === k ? '#fff' : CORES.suave }}>{lbl}</button>
           ))}
         </div>
+        <label style={{ ...UI.btn, cursor: 'pointer', padding: '8px 12px', fontWeight: 700 }} title="Sobe a planilha de horário semanal (Entrada/Saída) e traz o horário como BASE nas pessoas. Reconhece volante (Folguista), estagiário, Cx Entrega e Sup.Entrega.">📥 Importar horários
+          <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArqH(f); }} />
+        </label>
         <button onClick={salvarTodos} disabled={!sujosN || salvandoTudo}
           title={sujosN ? `Salvar ${sujosN} alteração(ões) pendente(s)` : 'Nada pendente'}
           style={{ ...UI.btn, padding: '8px 14px', fontWeight: 700, ...(sujosN ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>
           {salvandoTudo ? '⏳ Salvando…' : (sujosN ? `💾 Salvar tudo (${sujosN})` : '✓ Tudo salvo')}
         </button>
       </div>
+
+      {impH && <div style={{ ...UI.card, border: `1px solid ${CORES.marca}`, marginBottom: 12 }}>
+        {impH.busy && !impH.preview ? <div style={{ color: CORES.suave }}>⏳ Lendo a planilha…</div> : impH.preview && <div>
+          <div style={{ fontWeight: 700, marginBottom: 4 }}>Prévia da importação de horários</div>
+          <div style={{ fontSize: 12.5, marginBottom: 8 }}>Abas lidas: {(impH.preview.abas || []).map(a => `${a.aba} (${a.pessoas})`).join(' · ') || '—'} · <b>{impH.preview.total}</b> pessoa(s) com horário reconhecido.</div>
+          <div style={{ maxHeight: 260, overflowY: 'auto', border: `1px solid ${CORES.borda}`, borderRadius: 8, marginBottom: 8 }}>
+            <table style={{ ...UI.tabela, fontSize: 11.5 }}>
+              <thead><tr>
+                <th style={{ ...UI.th, position: 'sticky', top: 0, background: CORES.fundoTh }}>Pessoa</th>
+                <th style={{ ...UI.th, position: 'sticky', top: 0, background: CORES.fundoTh }}>Papel</th>
+                <th style={{ ...UI.th, position: 'sticky', top: 0, background: CORES.fundoTh }}>Horário / disponibilidade</th>
+                <th style={{ ...UI.th, position: 'sticky', top: 0, background: CORES.fundoTh }}>Da planilha</th>
+              </tr></thead>
+              <tbody>{(impH.preview.casados || []).map(c => <tr key={c.id}>
+                <td style={{ ...UI.td, fontWeight: 600 }}>{c.nome}</td>
+                <td style={UI.td}>{c.estagiario && '🎓 '}{c.volante && '🔁 '}{c.tambemOnline && '🖥️ '}{c.tambemCaixa && '🧾 '}{c.papel}</td>
+                <td style={{ ...UI.td, color: c.estagiario ? '#b45309' : CORES.texto }}>{c.horario || c.disponibilidade}{c.estagiario ? ' (disp.)' : ''}</td>
+                <td style={{ ...UI.td, color: CORES.fraco }}>{c.planilha} · {c.aba}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+          {impH.preview.naoCasou && impH.preview.naoCasou.length > 0 && <div style={{ fontSize: 12, color: '#b45309', marginBottom: 6 }}>⚠️ Não casaram (ficam de fora): <b>{impH.preview.naoCasou.join(', ')}</b> — novatos/apelidos: cadastre e reimporte, ou me diga quem é.</div>}
+          {impH.preview.ambiguos && Object.keys(impH.preview.ambiguos).length > 0 && <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', marginBottom: 8 }}>
+            <div style={{ fontSize: 12.5, color: '#92400e', fontWeight: 700, marginBottom: 6 }}>⚠️ Xará — escolha quem é (pelo sobrenome) que já entra:</div>
+            {Object.entries(impH.preview.ambiguos).map(([k, v]) => (
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12.5, minWidth: 110 }}>Na planilha: <b>{k}</b></span>
+                <select style={{ ...UI.inp, padding: '4px 7px', fontSize: 12, minWidth: 240 }} value={(impH.resol && impH.resol[k]) || ''} disabled={impH.busy} onChange={e => resolverXaraH(k, e.target.value)}>
+                  <option value="">— deixar de fora —</option>
+                  {v.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+                {impH.resol && impH.resol[k] && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }}>✓ vai entrar</span>}
+              </div>
+            ))}
+          </div>}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={confirmarImpH} disabled={impH.busy}>{impH.busy ? '⏳ Gravando…' : `✅ Confirmar e gravar ${impH.preview.total} horário(s)`}</button>
+            <button style={UI.btn} onClick={() => setImpH(null)}>Cancelar</button>
+          </div>
+          <div style={{ fontSize: 11, color: CORES.suave, marginTop: 6 }}>Grava só o <b>horário</b> (fixo) ou a <b>disponibilidade</b> (estagiário) e liga os marcadores Volante/Estag/Online/Caixa quando a planilha indica. Não mexe em loja base nem turma.</div>
+        </div>}
+      </div>}
 
       {lista.length === 0 && <div style={{ fontSize: 13, color: CORES.suave, padding: '8px 2px' }}>Nenhuma pessoa encontrada.</div>}
 
@@ -483,6 +570,7 @@ function CadPessoas({ API, cidade, opc }) {
                       <td style={td}>
                         <input style={{ ...tdInp, minWidth: 150 }} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(p.colaborador_id, 'horario_semana', e.target.value)} />
                         {alvo != null && <div style={{ fontSize: 9.5, color: j == null ? CORES.fraco : (okH ? '#15803d' : '#b45309') }}>alvo {hhmm(alvo)}{j != null ? ` · tem ${hhmm(j)} ${okH ? '✓' : '⚠️'}` : ''}</div>}
+                        {(p.volante || p.estagiario) && <input style={{ ...tdInp, minWidth: 150, marginTop: 3, background: '#fffbeb' }} value={p.disponibilidade || ''} placeholder="disponível: 07-12 / 14-19" title="Janela(s) em que pode COBRIR (volante/estagiário). O gerador usa p/ escolher substituto." onChange={e => upd(p.colaborador_id, 'disponibilidade', e.target.value)} />}
                       </td>
                       <td style={td}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
@@ -548,6 +636,9 @@ function CadPessoas({ API, cidade, opc }) {
                 <input style={selInp} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(p.colaborador_id, 'horario_semana', e.target.value)} />
               </Fld>
               {alvo != null && <div style={{ fontSize: 10.5, marginTop: 3, color: j == null ? CORES.suave : (ok ? '#15803d' : '#b45309') }}>alvo {hhmm(alvo)}/dia{j != null ? ` · tem ${hhmm(j)} ${ok ? '✓' : '⚠️'}` : ''}</div>}
+              {(p.volante || p.estagiario) && <div style={{ marginTop: 8 }}><Fld lbl="Disponibilidade (p/ cobrir)">
+                <input style={{ ...selInp, background: '#fffbeb' }} value={p.disponibilidade || ''} placeholder="disponível: 07-12 / 14-19" title="Janela(s) em que pode COBRIR. O gerador usa p/ escolher substituto compatível." onChange={e => upd(p.colaborador_id, 'disponibilidade', e.target.value)} />
+              </Fld></div>}
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10, borderTop: `1px solid ${CORES.borda}`, paddingTop: 10 }}>
                 <Pill on={!!p.volante} onClick={() => upd(p.colaborador_id, 'volante', !p.volante)} title="Volante: sem loja base fixa">Volante</Pill>

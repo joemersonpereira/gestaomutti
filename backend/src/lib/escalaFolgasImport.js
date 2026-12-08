@@ -41,22 +41,26 @@ function casar(nomePlan, colabs) {
   const aliased = norm(nomePlan) in ALIAS;
   const alvo = ALIAS[norm(nomePlan)] || norm(nomePlan);
   const q = norm(alvo), parts = q.split(' ');
-  let c = colabs.filter(x => norm(x.nome).startsWith(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: c.map(x => x.nome) };
-  c = colabs.filter(x => norm(x.nome).includes(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: c.map(x => x.nome) };
+  const cand = arr => arr.map(x => ({ id: x.id, nome: x.nome })); // xará: devolve id+nome p/ o usuário escolher na tela
+  let c = colabs.filter(x => norm(x.nome).startsWith(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: cand(c) };
+  c = colabs.filter(x => norm(x.nome).includes(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: cand(c) };
   if (aliased) return null; // de-para explícito não achou → fica de fora (ex.: novata ainda não cadastrada)
   // nome livre: primeiro nome + (se informado) inicial do 2º nome
   const fn = parts[0];
   let p = colabs.filter(x => norm(x.nome).split(' ')[0] === fn);
   if (parts.length > 1) { const ini = parts[1]; const p2 = p.filter(x => { const w = norm(x.nome).split(' '); return w[1] && w[1].startsWith(ini); }); if (p2.length === 1) return p2[0]; }
   if (p.length === 1) return p[0];
-  if (p.length > 1) return { ambiguo: p.map(x => x.nome) };
+  if (p.length > 1) return { ambiguo: p.map(x => ({ id: x.id, nome: x.nome })) };
   return null;
 }
 
 // Parseia o xlsx (buffer) → folgas por data + relatório de casamento. anoBaseDez = ano do mês de dezembro.
 // cidade: restringe o casamento aos colaboradores daquela cidade (loja), pra não travar a pessoa errada
 // (xará de outra loja). Sem cidade, usa todos.
-function parse(empresaId, buffer, { anoBaseDez, cidade } = {}) {
+// resolucoes: { nomePlan: colaborador_id } — escolha do usuário p/ os nomes ambíguos (xará). Quando presente,
+// a folga do nome ambíguo é aplicada à pessoa escolhida em vez de ficar de fora.
+function parse(empresaId, buffer, { anoBaseDez, cidade, resolucoes } = {}) {
+  const resol = resolucoes || {};
   const wb = XLSX.read(buffer, { type: 'buffer' });
   const aba = wb.SheetNames.find(n => /folga/i.test(n)) || wb.SheetNames[0];
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[aba], { header: 1, raw: false, defval: '' });
@@ -82,7 +86,12 @@ function parse(empresaId, buffer, { anoBaseDez, cidade } = {}) {
         if (!(nomePlan in cache)) cache[nomePlan] = casar(nomePlan, colabs);
         const r = cache[nomePlan];
         if (!r) naoCasou.add(nomePlan);
-        else if (r.ambiguo) ambiguos[nomePlan] = r.ambiguo;
+        else if (r.ambiguo) {
+          const esc = resol[nomePlan];                        // o usuário escolheu quem é o xará?
+          const cand = (esc != null && esc !== '') ? r.ambiguo.find(x => String(x.id) === String(esc)) : null;
+          if (cand) folgas.push({ iso, colaborador_id: cand.id, nome: cand.nome, planilha: nomePlan });
+          else ambiguos[nomePlan] = r.ambiguo;                // sem escolha → fica de fora e vai p/ a tela resolver
+        }
         else folgas.push({ iso, colaborador_id: r.id, nome: r.nome, planilha: nomePlan });
       }
     }

@@ -63,6 +63,9 @@ function carregar(empresaId, cidade, ano, mes) {
     regime: p.regime || null, podeDomingo: !!p.pode_domingo, estagiario: !!p.estagiario,
     // Escala v3: estagiário VOLANTE (cobre_efetivo) — experiente, PODE assumir vaga de efetivo (conta na necessidade/função).
     cobreEfetivo: !!p.cobre_efetivo,
+    // Escala v4: disponibilidade de horário (volante/estagiário) — janela(s) em que a pessoa pode cobrir.
+    // Usada p/ escolher substituto compatível com o turno; vazio = sem restrição.
+    disponibilidade: p.disponibilidade || '',
   }));
   const dias = montarDias(ano, mes);
   // férias → mapa colaborador→Set(dias)

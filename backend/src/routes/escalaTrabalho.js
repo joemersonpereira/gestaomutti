@@ -57,7 +57,13 @@ router.post('/gerar', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
 }));
 router.get('/grade', (req, res) => ok(res, () => {
   const a = alvo(req); const g = gen.carregarGrade(emp(req), a.cidade, a.ano, a.mes);
-  return g ? { temGrade: true, gerado_em: g.gerado_em, ...g.payload } : { temGrade: false };
+  if (!g) return { temGrade: false };
+  // enriquece cada pessoa com HORÁRIO/DISPONIBILIDADE atuais do cadastro (sem precisar regerar a escala):
+  // assim o grid mostra o horário da pessoa ao lado do nome e distingue volante/estagiário.
+  const pes = {}; try { esc.listarPessoas(emp(req), a.cidade).forEach(p => { pes[p.colaborador_id] = p; }); } catch { /* ignore */ }
+  const cel = (g.payload.cel || []).map(c => { const p = pes[c.id] || {};
+    return { ...c, horario: p.horario_semana || '', disponibilidade: p.disponibilidade || '', estagiario: !!p.estagiario }; });
+  return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };
 }));
 router.get('/alertas', (req, res) => ok(res, () => { const a = alvo(req); return al.alertas(emp(req), a.cidade, a.ano, a.mes); }));
 router.put('/grade/ajuste', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
@@ -78,13 +84,27 @@ router.post('/importar-folgas', exigePerfil(...GESTAO), (req, res) => ok(res, ()
   if (!cidade) throw new Error('Informe a cidade.');
   if (!b.arquivo) throw new Error('Envie a planilha (.xlsx).');
   const buffer = Buffer.from(String(b.arquivo).replace(/^data:[^,]+,/, ''), 'base64');
-  const r = imp.parse(emp(req), buffer, { anoBaseDez, cidade });
+  const r = imp.parse(emp(req), buffer, { anoBaseDez, cidade, resolucoes: b.resolucoes });
   if (b.preview) return { preview: true, cidade, aba: r.aba, total: r.folgas.length, pessoas: r.pessoasCasadas.length, pessoasCasadas: r.pessoasCasadas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
   const porMes = {}; // "ano-mes" → { colaborador_id: Set(iso) }
   for (const f of r.folgas) { const [ano, mes] = f.iso.split('-'); const k = ano + '-' + mes; (porMes[k] = porMes[k] || {}); (porMes[k][f.colaborador_id] = porMes[k][f.colaborador_id] || new Set()).add(f.iso); }
   let aplicadas = 0; const meses = [];
   for (const k of Object.keys(porMes)) { const [ano, mes] = k.split('-').map(Number); const r2 = gen.importarFolgas(emp(req), cidade, ano, mes, porMes[k]); aplicadas += r2.aplicadas; meses.push({ ano, mes, aplicadas: r2.aplicadas, pessoas: r2.pessoas }); }
   return { ok: true, cidade, aplicadas, meses, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
+}));
+
+// Importar HORÁRIO SEMANAL FIXO (planilha xlsx) como BASE nas pessoas. preview=1 só mostra o casamento;
+// sem preview, grava horario_semana (+ volante/estagiário quando a planilha indicar). resolucoes: escolha dos xará.
+router.post('/importar-horarios', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const imp = require('../lib/escalaHorarioImport');
+  const b = req.body || {};
+  if (!b.arquivo) throw new Error('Envie a planilha (.xlsx).');
+  const buffer = Buffer.from(String(b.arquivo).replace(/^data:[^,]+,/, ''), 'base64');
+  const r = imp.parse(emp(req), buffer, { resolucoes: b.resolucoes });
+  if (b.preview) return { preview: true, abas: r.abas, total: r.casados.length, casados: r.casados, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
+  const casados = Array.isArray(b.casados) && b.casados.length ? b.casados : r.casados; // o front pode reenviar a lista revisada
+  const ap = imp.aplicar(emp(req), casados);
+  return { ok: true, aplicadas: ap.aplicadas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
 }));
 
 module.exports = router;
