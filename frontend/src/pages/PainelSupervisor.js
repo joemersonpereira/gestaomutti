@@ -64,7 +64,8 @@ export default function PainelSupervisor() {
       {aba === 'cadernos' && <AbaCadernos API={API} brl={brl} />}
       {aba === 'checklist' && <AbaChecklist API={API} mes={mes} ano={ano} />}
       {aba === 'campanhas' && <AbaCampanhas API={API} mes={mes} ano={ano} />}
-      {!['rede', 'metas', 'cadernos', 'checklist', 'campanhas'].includes(aba) && <EmBreve nome={{ cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor', fechamento: '🏁 Fechamento do supervisor' }[aba]} />}
+      {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
+      {!['rede', 'metas', 'cadernos', 'checklist', 'campanhas', 'fechamento'].includes(aba) && <EmBreve nome={{ cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor' }[aba]} />}
 
       {aba === 'rede' && <>
       {!d && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando rede…</div>}
@@ -428,6 +429,61 @@ function AbaCampanhas({ API, mes, ano }) {
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+// 🏁 Fechamento do Supervisor — consolida por loja (LEITURA): meta/super + nota dos pilares +
+// indicadores alimentados pelos validadores + equipe na meta. Diário; fecha o mês sozinho.
+function AbaFechamento({ API, mes, ano, brl }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState(false);
+  const [aberta, setAberta] = useState(null);
+  useEffect(() => {
+    setD(null); setErro(false);
+    API.get('/painel/supervisor-fechamento', { params: { mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
+  }, [API, mes, ano]);
+  const chip = it => {
+    const cor = it.ok == null ? ['#f1f5f9', '#94a3b8'] : it.ok ? ['#e9f7ef', '#1E874B'] : ['#fdecea', '#C0392B'];
+    const v = it.texto != null ? it.texto : (it.valor != null ? it.valor + (it.sufixo || '') : '—');
+    return <span key={it.k} style={{ background: cor[0], color: cor[1], borderRadius: 7, padding: '3px 9px', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>{it.ok == null ? '·' : it.ok ? '✓' : '✗'} {it.nome}: {v}</span>;
+  };
+  if (erro) return <div style={s.card}>Não foi possível montar o fechamento.</div>;
+  if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Montando fechamento da rede…</div>;
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+        <KPI n={d.resumo.fechadas} label="Lojas fechadas (ok)" cor="#1E874B" />
+        <KPI n={d.resumo.pendentes} label="Lojas com pendência" cor="#C0392B" />
+        <KPI n={`${d.resumo.media_nota}/100`} label="Nota média da rede" cor="#185FA5" />
+      </div>
+      {d.lojas.map(l => {
+        const aberto = aberta === l.loja_id;
+        const cor = l.fechado ? '#1E874B' : '#C0392B';
+        return (
+          <div key={l.loja_id} style={{ ...s.card, borderLeft: '4px solid ' + cor }}>
+            <div onClick={() => setAberta(aberto ? null : l.loja_id)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700 }}>{l.fechado ? '✅ ' : '⚠️ '}{l.loja} <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 500 }}>{l.cidade}</span></div>
+                <div style={{ fontSize: 12.5, color: '#64748b' }}>💰 {brl(l.vendido)}{l.meta > 0 ? <> · {l.pct}% da meta</> : ' · sem meta'} · premiação {l.premio_pct}%{l.pendencias.length ? <> · <b style={{ color: '#C0392B' }}>{l.pendencias.length} pendência(s)</b></> : ' · tudo ok'}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ fontSize: 26, fontWeight: 800, color: corNota(l.nota_geral) }}>{l.nota_geral}</span>
+                <span style={{ fontSize: 12, color: '#2E5C9E', fontWeight: 600 }}>{aberto ? '▲' : '▼'}</span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>{l.itens.map(chip)}</div>
+            {aberto && (
+              <div style={{ marginTop: 10, borderTop: '1px solid #f0f0f0', paddingTop: 8 }}>
+                {l.pendencias.length
+                  ? <div style={{ fontSize: 12.5, color: '#C0392B' }}><b>Pendências:</b> {l.pendencias.join(' · ')}</div>
+                  : <div style={{ fontSize: 12.5, color: '#1E874B' }}>Loja fechada sem pendências. 🎉</div>}
+                <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>Indicadores alimentados pelos validadores (checklist, campanhas, ações) + metas da loja/equipe. Mesmo dado da visão do gerente.</div>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

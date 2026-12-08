@@ -1073,5 +1073,51 @@ router.post('/sup-validacao', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor
   } catch (e) { res.status(400).json({ erro: e.message }); }
 });
 
+// ── Supervisão › Fechamento (Joe 2026-12-08) — LEITURA que consolida por loja ──
+// Junta: meta/super (supMetas), nota dos pilares + indicadores-chave (calcularGerente, que já
+// recebe as validações do supervisor), equipe na meta. Diário; no fim do mês já sai pronto.
+router.get('/supervisor-fechamento', async (req, res) => {
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const emp = req.usuario.empresa_id;
+  const lojas = db.prepare('SELECT id, nome, cidade FROM lojas WHERE empresa_id=? AND ativa=1 AND erp_unidadenegocio_id IS NOT NULL ORDER BY cidade, nome').all(emp);
+  await Promise.all(lojas.map(l => vendasErp.prewarmLoja(l.id, mes, ano)));
+  await Promise.all(lojas.map(l => indErp.prewarmIndicadoresVendedores(l.id, mes, ano)));
+  let metas = { lojas: [] };
+  try { metas = await supMetas.acompanhamento(emp, mes, ano); } catch (e) { console.error('[fechamento/metas]', e.message); }
+  const metaDe = new Map((metas.lojas || []).map(x => [x.loja_id, x]));
+  const out = lojas.map(l => {
+    const r = calcularGerente(emp, l.id, mes, ano);
+    const ind = {}; r.pilares.forEach(p => (p.indicadores || []).forEach(i => { ind[i.id] = { nota: i.nota, ok: i.ok }; }));
+    const m = metaDe.get(l.id) || {};
+    const it = (k, nome, x) => ({ k, nome, ok: x && x.ok != null ? x.ok : null, valor: x && x.nota != null ? x.nota : null });
+    const itens = [
+      { k: 'meta', nome: 'Meta de vendas', ok: m.status === 'meta' || m.status === 'super', valor: m.pct != null ? m.pct : null, sufixo: '%' },
+      { k: 'super', nome: 'Super meta', ok: m.status === 'super', valor: null, texto: m.status === 'super' ? 'batida' : (m.super ? 'não' : '—') },
+      it('checklist', 'Checklist', ind.checklist),
+      it('campanhas_cumpridas', 'Campanhas', ind.campanhas_cumpridas),
+      it('acoes_arrumacao', 'Arrumação', ind.acoes_arrumacao),
+      it('engajamento_acoes', 'Engajamento', ind.engajamento_acoes),
+      it('tarefas_prazo', 'Tarefas no prazo', ind.tarefas_prazo),
+      { k: 'equipe', nome: 'Equipe na meta', ok: m.com_meta > 0 ? (m.abaixo || 0) === 0 : null, valor: null, texto: m.com_meta ? (m.abaixo ? `${m.abaixo} abaixo` : 'ok') : '—' },
+    ];
+    const pendencias = itens.filter(i => i.ok === false).map(i => i.nome);
+    return {
+      loja_id: l.id, loja: l.nome, cidade: l.cidade, nota_geral: r.nota_geral, premio_pct: r.premio_pct,
+      vendido: m.vendido || 0, meta: m.meta || 0, super_meta: m.super || 0, pct: m.pct != null ? m.pct : null, status: m.status || 'sem',
+      itens, pendencias, fechado: pendencias.length === 0 && r.nota_geral >= 75,
+    };
+  });
+  out.sort((a, b) => (b.nota_geral || 0) - (a.nota_geral || 0));
+  const resumo = {
+    lojas_total: out.length,
+    fechadas: out.filter(l => l.fechado).length,
+    pendentes: out.filter(l => !l.fechado).length,
+    media_nota: out.length ? Math.round(out.reduce((a, l) => a + (l.nota_geral || 0), 0) / out.length) : 0,
+  };
+  res.json({ mes, ano, lojas: out, resumo });
+});
+
 module.exports = router;
 module.exports.calcularGerente = calcularGerente;
