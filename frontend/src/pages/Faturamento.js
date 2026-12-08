@@ -865,7 +865,9 @@ function AcompanhaEquipe({ API, usuario, loja, canal, ini, fim, escopo, gestao }
           <tbody>{vs.map(v => (
             <tr key={v.usuarioId} style={{ borderTop: '1px solid #f1f3f5', background: v.bateuSuper ? '#faf7ff' : v.bateuMeta ? '#f3faf6' : '#fff' }}>
               <td style={{ ...c.td, fontWeight: 600 }}>{v.nome}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{brl0(v.venda)}</td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{brl0(v.venda)}
+                {(v.metaVenda != null || v.metaSuper != null) && <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>meta {v.metaVenda != null ? brl0(v.metaVenda) : '—'} · super {v.metaSuper != null ? brl0(v.metaSuper) : '—'}</div>}
+              </td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaVenda != null ? brl0(v.metaVenda) : '—'}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaSuper != null ? brl0(v.metaSuper) : '—'}</td>
               <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: v.bateuSuper ? '#7c3aed' : v.bateuMeta ? '#15803d' : v.pctMeta != null ? '#B7791F' : '#cbd5e1' }}>{v.pctMeta != null ? v.pctMeta + '%' : '—'}</td>
