@@ -114,7 +114,7 @@ function listarPessoas(empresaId, cidade) {
     SELECT c.id, c.nome, c.loja_id AS loja_colab, c.perfumista, c.is_estagiario, f.nome AS funcao_cadastro,
       p.loja_base_id, p.volante, p.funcao_escala, p.horario_semana, p.fecha_noite,
       p.domingo_quinzenal, p.tambem_caixa, p.ativo AS esc_ativo,
-      p.regime, p.carga_semanal_horas, p.pode_domingo, p.estagiario, p.cobre_efetivo, p.turma_id,
+      p.regime, p.carga_semanal_horas, p.pode_domingo, p.estagiario, p.cobre_efetivo, p.turma_id, p.tambem_online,
       lb.cidade AS cidade_base, lc.cidade AS cidade_colab
     FROM colaboradores c
     LEFT JOIN funcoes f ON f.id=c.funcao_id
@@ -135,7 +135,7 @@ function listarPessoas(empresaId, cidade) {
       funcao_escala: r.funcao_escala || (r.perfumista ? 'Perfumaria' : ''),
       horario_semana: r.horario_semana || '',
       fecha_noite: !!r.fecha_noite, domingo_quinzenal: !!r.domingo_quinzenal,
-      tambem_caixa: !!r.tambem_caixa, ativo: r.esc_ativo == null ? true : !!r.esc_ativo,
+      tambem_caixa: !!r.tambem_caixa, tambem_online: !!r.tambem_online, ativo: r.esc_ativo == null ? true : !!r.esc_ativo,
       estagiario: estag,
       regime: r.regime || (estag ? '6x1' : ''),               // estagiário default 6x1; '' = usa o global
       carga_semanal_horas: r.carga_semanal_horas != null ? Number(r.carga_semanal_horas) : (estag ? 30 : null),
@@ -154,19 +154,20 @@ function salvarPessoa(empresaId, colaboradorId, b) {
   const nNull = v => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v));
   db.prepare(`INSERT INTO esc_pessoa
     (colaborador_id, empresa_id, loja_base_id, volante, funcao_escala, horario_semana, fecha_noite,
-     domingo_quinzenal, tambem_caixa, ativo, regime, carga_semanal_horas, pode_domingo, estagiario, cobre_efetivo, turma_id, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+     domingo_quinzenal, tambem_caixa, ativo, regime, carga_semanal_horas, pode_domingo, estagiario, cobre_efetivo, turma_id, tambem_online, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(colaborador_id) DO UPDATE SET loja_base_id=excluded.loja_base_id, volante=excluded.volante,
       funcao_escala=excluded.funcao_escala, horario_semana=excluded.horario_semana,
       fecha_noite=excluded.fecha_noite, domingo_quinzenal=excluded.domingo_quinzenal,
       tambem_caixa=excluded.tambem_caixa, ativo=excluded.ativo, regime=excluded.regime,
       carga_semanal_horas=excluded.carga_semanal_horas, pode_domingo=excluded.pode_domingo,
-      estagiario=excluded.estagiario, cobre_efetivo=excluded.cobre_efetivo, turma_id=excluded.turma_id, atualizado_em=datetime('now')`)
+      estagiario=excluded.estagiario, cobre_efetivo=excluded.cobre_efetivo, turma_id=excluded.turma_id,
+      tambem_online=excluded.tambem_online, atualizado_em=datetime('now')`)
     .run(colaboradorId, empresaId, volante ? null : (b.loja_base_id || null), volante,
       S(b.funcao_escala), S(b.horario_semana), b.fecha_noite ? 1 : 0,
       b.domingo_quinzenal ? 1 : 0, b.tambem_caixa ? 1 : 0, b.ativo === false ? 0 : 1,
       (b.regime === '5x2' || b.regime === '6x1') ? b.regime : null, nNull(b.carga_semanal_horas),
-      b.pode_domingo ? 1 : 0, b.estagiario ? 1 : 0, b.cobre_efetivo ? 1 : 0, nNull(b.turma_id));
+      b.pode_domingo ? 1 : 0, b.estagiario ? 1 : 0, b.cobre_efetivo ? 1 : 0, nNull(b.turma_id), b.tambem_online ? 1 : 0);
   return { ok: true };
 }
 

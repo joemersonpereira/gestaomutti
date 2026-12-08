@@ -58,7 +58,7 @@ function carregar(empresaId, cidade, ano, mes) {
   const pessoas = pessoasAll.filter(p => p.volante || (p.loja_base_id && idsLoja.has(p.loja_base_id))).map(p => ({
     id: p.colaborador_id, nome: p.nome, lojaBase: p.loja_base_id, volante: p.volante,
     funcao: p.funcao_escala || '', fechaNoite: p.fecha_noite, domQuinzenal: p.domingo_quinzenal,
-    tambemCaixa: p.tambem_caixa, entrada: horaNum(p.horario_semana), horarioSemana: p.horario_semana || '',
+    tambemCaixa: p.tambem_caixa, tambemOnline: p.tambem_online, entrada: horaNum(p.horario_semana), horarioSemana: p.horario_semana || '',
     // Escala v2: regime próprio (null = global), pode trabalhar domingo, e estagiário (fora da necessidade CLT).
     regime: p.regime || null, podeDomingo: !!p.pode_domingo, estagiario: !!p.estagiario,
     // Escala v3: estagiário VOLANTE (cobre_efetivo) — experiente, PODE assumir vaga de efetivo (conta na necessidade/função).
@@ -153,7 +153,7 @@ function custoDia(ctx, cel, di) {
       if (p.funcao === 'Caixa' || p.tambemCaixa) caixa++;
       if (p.funcao === 'Perfumaria') perf++;
       if (p.funcao === 'Entregador') entreg++;
-      if (p.funcao === 'Online') online++;
+      if (p.funcao === 'Online' || p.tambemOnline) online++;
       if (p.fechaNoite) fecha++;
     }
     if (n < dem.nec) c += (dem.nec - n) * PESOS.faltaPessoa; else c += (n - dem.nec) * PESOS.excesso;

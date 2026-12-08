@@ -493,6 +493,7 @@ function CadPessoas({ API, cidade, opc }) {
                           <Pill small on={!!p.fecha_noite} onClick={() => upd(p.colaborador_id, 'fecha_noite', !p.fecha_noite)} title="Fecha a loja à noite">Noite</Pill>
                           <Pill small on={!!p.domingo_quinzenal} onClick={() => upd(p.colaborador_id, 'domingo_quinzenal', !p.domingo_quinzenal)} title="Domingo sim, domingo não">Quinz</Pill>
                           <Pill small on={!!p.tambem_caixa} onClick={() => upd(p.colaborador_id, 'tambem_caixa', !p.tambem_caixa)} title="Também opera o caixa">Caixa</Pill>
+                          <Pill small on={!!p.tambem_online} onClick={() => upd(p.colaborador_id, 'tambem_online', !p.tambem_online)} title="Também cobre o Online nos dias sem perfumaria (ex.: domingo)">Online</Pill>
                         </div>
                       </td>
                       <td style={{ ...td, textAlign: 'center' }}>
@@ -556,6 +557,7 @@ function CadPessoas({ API, cidade, opc }) {
                 <Pill on={!!p.fecha_noite} onClick={() => upd(p.colaborador_id, 'fecha_noite', !p.fecha_noite)} title="Fecha a loja à noite">Fecha noite</Pill>
                 <Pill on={!!p.domingo_quinzenal} onClick={() => upd(p.colaborador_id, 'domingo_quinzenal', !p.domingo_quinzenal)} title="Domingo sim, domingo não">Dom. quinzenal</Pill>
                 <Pill on={!!p.tambem_caixa} onClick={() => upd(p.colaborador_id, 'tambem_caixa', !p.tambem_caixa)} title="Também opera o caixa">Faz caixa</Pill>
+                <Pill on={!!p.tambem_online} onClick={() => upd(p.colaborador_id, 'tambem_online', !p.tambem_online)} title="Também cobre o Online nos dias sem perfumaria (ex.: domingo)">Faz online</Pill>
               </div>
             </div>
           );
