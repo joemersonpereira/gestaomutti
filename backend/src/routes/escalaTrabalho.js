@@ -107,4 +107,20 @@ router.post('/importar-horarios', exigePerfil(...GESTAO), (req, res) => ok(res, 
   return { ok: true, aplicadas: ap.aplicadas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
 }));
 
+// RODÍZIO DE DOMINGO (automático). Semeia UMA vez pela planilha; depois o gerador escala os domingos sozinho.
+// GET → estado atual do rodízio da cidade. POST preview=1 → casamento dos nomes; sem preview → grava.
+router.get('/domingos', (req, res) => ok(res, () => {
+  const dom = require('../lib/escalaDomingos');
+  if (!req.query.cidade) throw new Error('Informe a cidade.');
+  return dom.estado(emp(req), req.query.cidade);
+}));
+router.post('/domingos/semear', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const dom = require('../lib/escalaDomingos');
+  const b = req.body || {};
+  if (!b.cidade) throw new Error('Informe a cidade.');
+  if (!b.arquivo) throw new Error('Envie a planilha (.xlsx).');
+  const buffer = Buffer.from(String(b.arquivo).replace(/^data:[^,]+,/, ''), 'base64');
+  return dom.semear(emp(req), b.cidade, buffer, { resolucoes: b.resolucoes, aplicar: !b.preview });
+}));
+
 module.exports = router;

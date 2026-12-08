@@ -80,7 +80,24 @@ function carregar(empresaId, cidade, ano, mes) {
     const sit = {}; f.lojas.forEach(s => { sit[s.loja_id] = s.situacao; });
     feriados[f.data] = { tipo: f.tipo, nome: f.nome, sit };
   }
-  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados };
+  // DOMINGOS — rodízio semeado (automático): quem trabalha cada domingo (Set de colaborador_id por iso).
+  // Vazio quando a cidade ainda não tem rodízio; aí o domingo cai no fluxo normal do otimizador.
+  // FERIADOS — regra do Joe: quem trabalhou no ÚLTIMO DOMINGO trabalha o feriado na loja de PLANTÃO
+  // (os demais seguem a situação da sua loja + o rodízio justo do otimizador).
+  const domingos = {}, feriadoRoster = {};
+  try {
+    const dom = require('./escalaDomingos');
+    if (dom.getCfg(empresaId, cidade)) {
+      for (const d of dias) if (d.dow === 6) { const ids = dom.idsDoDomingo(empresaId, cidade, d.iso); if (ids && ids.size) domingos[d.iso] = ids; }
+      for (const d of dias) {
+        const fe = feriados[d.iso]; if (!fe) continue;
+        if (!Object.values(fe.sit).includes('plantao')) continue;   // só feriado COM loja de plantão
+        const { roster } = dom.rosterUltimoDomingo(empresaId, cidade, d.iso);
+        if (roster && roster.vagas.length) feriadoRoster[d.iso] = new Set(roster.vagas.map(v => String(v.colaborador_id)));
+      }
+    }
+  } catch { /* lib/rodízio ausente: ignora */ }
+  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, feriadoRoster };
 }
 
 // necessidade/horário efetivos de uma loja num dia (resolve feriado: normal/fechada/plantão).
@@ -109,9 +126,30 @@ function demandaDia(loja, dia, feriados) {
 
 // ---- estado: cel[pi][di] = {t, loja} ; t ∈ folga|trab|fe|fer|plantao ----------------------------
 function estadoInicial(ctx) {
-  const { pessoas, dias, lojas, ferias, feriados } = ctx;
+  const { pessoas, dias, lojas, ferias, feriados, domingos, feriadoRoster } = ctx;
+  // lojas ABERTAS em cada domingo — pra fixar o roster na loja certa (base se abrir; senão a de domingo).
+  const abreDom = {};
+  dias.forEach(d => { if (d.dow === 6) abreDom[d.iso] = Object.keys(lojas).filter(lid => demandaDia(lojas[lid], d, feriados).abre); });
   const cel = pessoas.map(p => dias.map(d => {
     if (ferias[p.id] && ferias[p.id].has(d.iso)) return { t: 'fe', loja: null, manual: false };
+    // FERIADO (regra): quem trabalhou no último domingo trabalha o feriado na loja de PLANTÃO. Os demais
+    // caem na regra normal abaixo (situação da própria loja + rodízio justo do otimizador).
+    const ferRost = feriadoRoster && feriadoRoster[d.iso];
+    if (ferRost && ferRost.has(String(p.id))) {
+      const fe = feriados[d.iso];
+      const plantaoLoja = Object.keys(lojas).find(lid => fe && fe.sit[lid] === 'plantao');
+      if (plantaoLoja) return { t: 'plantao', loja: plantaoLoja, manual: true, fer: true };
+    }
+    // DOMINGO com rodízio semeado: escala AUTOMÁTICA e travada — quem está no roster trabalha, o resto folga.
+    const rost = domingos && domingos[d.iso];
+    if (rost) {
+      if (rost.has(String(p.id))) {
+        const abertas = abreDom[d.iso] || [];
+        const loja = (p.lojaBase && abertas.includes(p.lojaBase)) ? p.lojaBase : (abertas[0] || p.lojaBase || null);
+        return { t: 'trab', loja, manual: true, dom: true };
+      }
+      return { t: 'folga', loja: null, manual: true, dom: true };
+    }
     const base = p.lojaBase || (p.volante ? Object.keys(lojas)[0] : null);
     const loja = base ? lojas[base] : null;
     if (!loja) return { t: 'folga', loja: null, manual: false };

@@ -85,6 +85,15 @@ function GradeView({ API, alvo }) {
   const resolverXara = (nomePlan, id) => { setImp(x => { const resol = { ...(x.resol || {}), [nomePlan]: id }; if (!id) delete resol[nomePlan]; return { ...x, resol, busy: true }; }); setTimeout(() => setImp(x => { if (!x) return x; const resol = x.resol || {}; enviarImp(x.arquivo, false, resol).then(r => setImp(y => y ? { ...y, preview: r.data, busy: false } : y)).catch(() => setImp(y => y ? { ...y, busy: false } : y)); return x; }), 0); };
   const confirmarImp = () => { setImp(x => ({ ...x, busy: true })); enviarImp(imp.arquivo, true, imp.resol || {}).then(r => { alert(`✅ ${r.data.aplicadas} folga(s) travada(s) — ${r.data.meses.map(m => MESES[m.mes] + '/' + m.ano + ': ' + m.aplicadas).join(' · ')}.`); setImp(null); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao travar'); setImp(x => ({ ...x, busy: false })); }); };
 
+  // RODÍZIO DE DOMINGO (semeia UMA vez; depois o sistema escala os domingos sozinho, sem planilha).
+  const [dom, setDom] = useState(null);     // { arquivo, preview, busy, resol }
+  const [domEstado, setDomEstado] = useState(null); // estado atual do rodízio da cidade
+  useEffect(() => { if (alvo.cidade) API.get('/escala-trabalho/domingos', { params: { cidade: alvo.cidade } }).then(r => setDomEstado(r.data)).catch(() => setDomEstado(null)); }, [API, alvo.cidade]);
+  const enviarDom = (arquivo, aplicar, resolucoes) => API.post('/escala-trabalho/domingos/semear', { cidade: alvo.cidade, arquivo, preview: !aplicar, resolucoes });
+  const onArqDom = async (file) => { setDom({ busy: true }); try { const arquivo = await lerArq(file); const r = await enviarDom(arquivo, false, {}); setDom({ arquivo, preview: r.data, busy: false, resol: {} }); } catch (e) { alert(e.response?.data?.erro || 'Erro ao ler a planilha'); setDom(null); } };
+  const resolverXaraDom = (nomePlan, id) => { setDom(x => { const resol = { ...(x.resol || {}), [nomePlan]: id }; if (!id) delete resol[nomePlan]; return { ...x, resol, busy: true }; }); setTimeout(() => setDom(x => { if (!x) return x; enviarDom(x.arquivo, false, x.resol || {}).then(r => setDom(y => y ? { ...y, preview: r.data, busy: false } : y)).catch(() => setDom(y => y ? { ...y, busy: false } : y)); return x; }), 0); };
+  const confirmarDom = () => { setDom(x => ({ ...x, busy: true })); enviarDom(dom.arquivo, true, dom.resol || {}).then(r => { alert(`✅ Rodízio de domingo semeado: ${r.data.casadas} vaga(s), ${r.data.pessoas} pessoa(s). Âncora ${r.data.dataAncora} (semana ${r.data.semanaAncora}, ciclo de ${r.data.cicloLen}). Agora o "Gerar escala" monta os domingos sozinho.`); setDom(null); API.get('/escala-trabalho/domingos', { params: { cidade: alvo.cidade } }).then(rr => setDomEstado(rr.data)).catch(() => {}); carregar(); }).catch(e => { alert(e.response?.data?.erro || 'Erro ao semear'); setDom(x => ({ ...x, busy: false })); }); };
+
   const gravesN = al ? al.alertas.filter(a => a.grave).length : 0;
   const turnosN = al ? ((al.alertas.find(a => a.tipo === 'turno_descoberto') || {}).itens || []).length : 0;
   const vagasN = al ? ((al.alertas.find(a => a.tipo === 'vagas_descobertas') ? Number((al.alertas.find(a => a.tipo === 'vagas_descobertas').msg.match(/\d+/) || [0])[0]) : 0)) : 0;
@@ -99,6 +108,10 @@ function GradeView({ API, alvo }) {
         <label style={{ ...UI.btn, cursor: 'pointer' }} title="Sobe a planilha de folgas já liberada e trava essas folgas (o substituto o gerador resolve no 5x2)">📥 Importar folgas (planilha)
           <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArquivoImp(f); }} />
         </label>
+        <label style={{ ...UI.btn, cursor: 'pointer' }} title="Semeia o RODÍZIO de domingo UMA vez pela planilha. Depois o sistema escala TODOS os domingos sozinho (sem planilha), girando o ciclo de 4 semanas.">🔁 Semear rodízio de domingo
+          <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArqDom(f); }} />
+        </label>
+        {domEstado && domEstado.semeado && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }} title={`Âncora ${domEstado.cfg.data_ancora} · semana ${domEstado.cfg.semana_ancora} · ciclo de ${domEstado.cfg.ciclo_len}`}>✓ domingos automáticos</span>}
         {grade && grade.lojas && grade.lojas.length > 1 && <label style={UI.fld}>Ver por loja
           <select style={UI.inp} value={fLoja} onChange={e => setFLoja(e.target.value)}>
             <option value="">🏙️ Cidade inteira</option>
@@ -140,6 +153,32 @@ function GradeView({ API, alvo }) {
             <button style={UI.btn} onClick={() => setImp(null)}>Cancelar</button>
           </div>
           <div style={{ fontSize: 11, color: CORES.suave, marginTop: 6 }}>As folgas entram como <b>ajuste manual</b> (cadeado) — o "Gerar escala" mantém elas e preenche o resto no 5x2.</div>
+        </div>}
+      </div>}
+
+      {dom && <div style={{ ...UI.card, border: `1px solid ${CORES.marca}`, marginBottom: 12 }}>
+        {dom.busy && !dom.preview ? <div style={{ color: CORES.suave }}>⏳ Lendo a planilha de domingos…</div> : dom.preview && <div>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>Rodízio de domingo — {alvo.cidade} (aba "{dom.preview.aba}")</div>
+          <div style={{ fontSize: 13, marginBottom: 6 }}><b>{dom.preview.casadas}</b> vaga(s) de <b>{dom.preview.pessoas}</b> pessoa(s) · ciclo de <b>{dom.preview.cicloLen}</b> semanas · âncora <b>{dom.preview.dataAncora}</b> (semana {dom.preview.semanaAncora}).</div>
+          <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 6 }}>Depois de semear, o sistema escala <b>todos os domingos sozinho</b> girando o ciclo — não precisa mais da planilha.</div>
+          {dom.preview.naoCasou && dom.preview.naoCasou.length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', marginBottom: 4 }}>⚠️ Não casaram (ficam de fora): <b>{dom.preview.naoCasou.join(', ')}</b> — novatos/apelidos: cadastre e re-semeie, ou me diga quem é.</div>}
+          {dom.preview.ambiguos && Object.keys(dom.preview.ambiguos).length > 0 && <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', marginBottom: 6 }}>
+            <div style={{ fontSize: 12.5, color: '#92400e', fontWeight: 700, marginBottom: 6 }}>⚠️ Xará — escolha quem é (pelo sobrenome):</div>
+            {Object.entries(dom.preview.ambiguos).map(([k, v]) => (
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12.5, minWidth: 110 }}>Na planilha: <b>{k}</b></span>
+                <select style={{ ...UI.inp, padding: '4px 7px', fontSize: 12, minWidth: 220 }} value={(dom.resol && dom.resol[k]) || ''} disabled={dom.busy} onChange={e => resolverXaraDom(k, e.target.value)}>
+                  <option value="">— deixar de fora —</option>
+                  {v.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+                {dom.resol && dom.resol[k] && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }}>✓ vai entrar</span>}
+              </div>
+            ))}
+          </div>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={confirmarDom} disabled={dom.busy}>{dom.busy ? '⏳ Semeando…' : '✅ Semear rodízio'}</button>
+            <button style={UI.btn} onClick={() => setDom(null)}>Cancelar</button>
+          </div>
         </div>}
       </div>}
 
