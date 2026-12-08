@@ -26,6 +26,8 @@ const DEFAULT_PILARES = [
   { id: 'organizacao', nome: 'Organização', cor: '#3C3489', peso: 15, indicadores: [
     { id: 'limpeza', nome: 'Limpeza mensal (≥90)', min: 90, fonte: 'live', acao: 'Limpeza abaixo do mínimo — verificar itens pendentes.' },
     { id: 'disciplina', nome: 'Disciplina operacional', min: 80, fonte: 'live', acao: 'Colaborador com 3+ faltas de reposição no mês — premiação base do gerente cai para 3%.' },
+    { id: 'acoes_arrumacao', nome: 'Ações — arrumação de loja', min: 85, fonte: 'live', acao: 'Arrumação da loja nas ações abaixo do esperado — alinhar com o gerente.' },
+    { id: 'engajamento_acoes', nome: 'Engajamento da equipe nas ações', min: 85, fonte: 'live', acao: 'Equipe pouco engajada nas ações — trabalhar motivação e participação.' },
   ] },
 ];
 

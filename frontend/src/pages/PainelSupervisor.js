@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import PainelGerente from './PainelGerente';
 import { usePeriodo, CampoPeriodo } from '../components/Periodo';
@@ -62,7 +62,9 @@ export default function PainelSupervisor() {
 
       {aba === 'metas' && <AbaMetas API={API} mes={mes} ano={ano} brl={brl} />}
       {aba === 'cadernos' && <AbaCadernos API={API} brl={brl} />}
-      {aba !== 'rede' && aba !== 'metas' && aba !== 'cadernos' && <EmBreve nome={{ cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor', checklist: '✅ Validador de checklist', campanhas: '📣 Validador de campanhas', fechamento: '🏁 Fechamento do supervisor' }[aba]} />}
+      {aba === 'checklist' && <AbaChecklist API={API} mes={mes} ano={ano} />}
+      {aba === 'campanhas' && <AbaCampanhas API={API} mes={mes} ano={ano} />}
+      {!['rede', 'metas', 'cadernos', 'checklist', 'campanhas'].includes(aba) && <EmBreve nome={{ cmv: '📊 CMV', meusetor: '🏆 Meu Setor do supervisor', fechamento: '🏁 Fechamento do supervisor' }[aba]} />}
 
       {aba === 'rede' && <>
       {!d && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando rede…</div>}
@@ -281,6 +283,150 @@ function GerirCadernos({ API, onFechar }) {
           <button onClick={() => onFechar(false)} style={{ ...s.tab }}>cancelar</button>
           <button onClick={salvar} disabled={salvando} style={{ ...s.tab, ...s.tabOn, opacity: salvando ? 0.6 : 1 }}>{salvando ? 'salvando…' : 'Salvar seleção'}</button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ✅ Validador de CHECKLIST — calendário diário por loja (marca executou/não executou).
+// Cada marca alimenta o indicador "checklist" do pilar Performance do gerente.
+function AbaChecklist({ API, mes, ano }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState(false);
+  const [ov, setOv] = useState({}); // overlay otimista local
+  const carregar = useCallback(() => {
+    setD(null); setErro(false); setOv({});
+    API.get('/painel/sup-validacao', { params: { tipo: 'checklist', mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
+  }, [API, mes, ano]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const pad = n => String(n).padStart(2, '0');
+  const dias = new Date(ano, mes, 0).getDate();
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const marcas = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.data}`] = x.valor; }); return m; }, [d]);
+  const valorDe = (loja, data) => { const k = `${loja}|${data}`; return k in ov ? ov[k] : marcas[k]; };
+  const ciclar = (loja, data) => {
+    if (data > hojeISO) return; // não marca dia futuro
+    const atual = valorDe(loja, data);
+    const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
+    setOv(o => ({ ...o, [`${loja}|${data}`]: prox }));
+    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'checklist', data }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'checklist', data, valor: prox }).catch(() => {});
+  };
+  if (erro) return <div style={s.card}>Não foi possível carregar o validador de checklist.</div>;
+  if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando calendário…</div>;
+  const diasArr = Array.from({ length: dias }, (_, i) => i + 1);
+  const cel = { width: 26, minWidth: 26, textAlign: 'center', fontSize: 11, padding: '3px 0', cursor: 'pointer', borderRight: '1px solid #f3f5f7', userSelect: 'none' };
+  return (
+    <div style={s.card}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+        <div style={{ fontWeight: 800, fontSize: 15 }}>✅ Validador de checklist</div>
+        <span style={{ fontSize: 11.5, color: '#94a3b8' }}>clique no dia: vazio → ✓ feito → ✗ não feito. Alimenta o indicador <b>Checklist</b> do gerente.</span>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ borderCollapse: 'collapse', fontSize: 11.5 }}>
+          <thead><tr style={{ color: '#7a8a8c' }}>
+            <th style={{ position: 'sticky', left: 0, background: '#fff', textAlign: 'left', padding: '4px 8px', minWidth: 150 }}>Loja</th>
+            {diasArr.map(dia => { const dow = new Date(ano, mes - 1, dia).getDay(); return <th key={dia} style={{ ...cel, fontWeight: 600, color: dow === 0 || dow === 6 ? '#b06a2e' : '#7a8a8c' }}>{dia}</th>; })}
+            <th style={{ padding: '4px 8px', textAlign: 'right', minWidth: 54 }}>% feito</th>
+          </tr></thead>
+          <tbody>{d.lojas.map(l => {
+            let feitos = 0, marcados = 0;
+            const cells = diasArr.map(dia => {
+              const data = `${ano}-${pad(mes)}-${pad(dia)}`;
+              const v = valorDe(l.id, data);
+              if (v !== undefined) { marcados++; if (v >= 100) feitos++; }
+              const futuro = data > hojeISO;
+              const ic = v === undefined ? '·' : v >= 100 ? '✓' : '✗';
+              const cor = v === undefined ? '#cbd5e1' : v >= 100 ? '#1E874B' : '#C0392B';
+              return <td key={dia} onClick={() => ciclar(l.id, data)} style={{ ...cel, color: cor, fontWeight: v !== undefined ? 800 : 400, cursor: futuro ? 'default' : 'pointer', opacity: futuro ? 0.35 : 1, background: v === 0 ? '#fdf3f2' : v >= 100 ? '#f1f9f5' : 'transparent' }}>{ic}</td>;
+            });
+            const pct = marcados ? Math.round(feitos / marcados * 100) : null;
+            return <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
+              <td style={{ position: 'sticky', left: 0, background: '#fff', padding: '4px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{l.nome}</td>
+              {cells}
+              <td style={{ padding: '4px 8px', textAlign: 'right', fontWeight: 800, color: pct == null ? '#cbd5e1' : pct >= 95 ? '#1E874B' : pct >= 80 ? '#BA7517' : '#C0392B' }}>{pct == null ? '—' : pct + '%'}</td>
+            </tr>;
+          })}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// 📣 Validador de CAMPANHAS (eventos do calendário de Marketing) + ações de loja (arrumação/
+// engajamento). Campanha → indicador "campanhas_cumpridas"; arrumação/engajamento → Organização.
+const RATING = [['Ótimo', 100, '#1E874B'], ['Bom', 85, '#3B8A3B'], ['Regular', 70, '#BA7517'], ['Fraco', 50, '#C0392B'], ['—', null, '#94a3b8']];
+function AbaCampanhas({ API, mes, ano }) {
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState(false);
+  const [acoes, setAcoes] = useState({ arrumacao: {}, engajamento: {} }); // {tipo:{loja_id:valor}}
+  const [ov, setOv] = useState({}); // overlay campanha: `${loja}|${eventoId}` -> valor|undefined
+  const pad = n => String(n).padStart(2, '0');
+  const dataMes = `${ano}-${pad(mes)}-01`;
+  const carregar = useCallback(() => {
+    setD(null); setErro(false); setOv({});
+    API.get('/painel/sup-validacao', { params: { tipo: 'campanha', mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
+    const ler = tipo => API.get('/painel/sup-validacao', { params: { tipo, mes, ano } }).then(r => {
+      const m = {}; (r.data.marcas || []).forEach(x => { m[x.loja_id] = x.valor; });
+      setAcoes(a => ({ ...a, [tipo]: m }));
+    }).catch(() => {});
+    ler('arrumacao'); ler('engajamento');
+  }, [API, mes, ano]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const marcasCamp = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}`] = x.valor; }); return m; }, [d]);
+  const campDe = (loja, ev) => { const k = `${loja}|${ev}`; return k in ov ? ov[k] : marcasCamp[k]; };
+  const toggleCamp = (loja, ev, nome) => {
+    const atual = campDe(loja, ev);
+    const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
+    setOv(o => ({ ...o, [`${loja}|${ev}`]: prox }));
+    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data: dataMes, ref_id: ev }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data: dataMes, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
+  };
+  const setAcao = (tipo, loja, valor) => {
+    setAcoes(a => ({ ...a, [tipo]: { ...a[tipo], [loja]: valor === null ? undefined : valor } }));
+    if (valor === null) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo, data: dataMes }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo, data: dataMes, valor }).catch(() => {});
+  };
+  if (erro) return <div style={s.card}>Não foi possível carregar o validador de campanhas.</div>;
+  if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando campanhas do mês…</div>;
+  const btn = (ativo, cor) => ({ fontSize: 10.5, fontWeight: 700, padding: '3px 7px', borderRadius: 7, cursor: 'pointer', border: `1px solid ${ativo ? cor : '#e2e8f0'}`, background: ativo ? cor : '#fff', color: ativo ? '#fff' : '#94a3b8' });
+  const lojaChip = (on, cor) => ({ fontSize: 11, fontWeight: 700, padding: '4px 9px', borderRadius: 14, cursor: 'pointer', border: `1px solid ${on === undefined ? '#d7e3dd' : cor}`, background: on === undefined ? '#fff' : on >= 100 ? '#e9f7ef' : '#fdecea', color: on === undefined ? '#8aa' : cor });
+  return (
+    <div>
+      <div style={s.card}>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>🧹 Ações da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· mês {pad(mes)}/{ano} — arrumação + engajamento (vão pro pilar Organização)</span></div>
+        <div style={{ overflowX: 'auto', marginTop: 8 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <thead><tr style={{ color: '#7a8a8c' }}>{['Loja', 'Arrumação da loja', 'Engajamento da equipe'].map((h, i) => <th key={i} style={{ textAlign: i ? 'left' : 'left', padding: '4px 8px', fontWeight: 700 }}>{h}</th>)}</tr></thead>
+            <tbody>{d.lojas.map(l => (
+              <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{l.nome}</td>
+                {['arrumacao', 'engajamento'].map(tp => (
+                  <td key={tp} style={{ padding: '6px 8px' }}>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {RATING.map(([lbl, val, cor]) => { const cur = acoes[tp][l.id]; const ativo = val === null ? (cur === undefined) : cur === val; return (
+                        <button key={lbl} onClick={() => setAcao(tp, l.id, val)} style={btn(ativo, cor)}>{lbl}</button>); })}
+                    </div>
+                  </td>
+                ))}
+              </tr>))}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div style={s.card}>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>📣 Execução de campanhas <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· do calendário de Marketing — marque quem executou (alimenta o indicador Campanhas)</span></div>
+        {!d.eventos.length && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>Nenhuma campanha/evento no calendário deste mês.</div>}
+        {d.eventos.map(ev => (
+          <div key={ev.id} style={{ borderTop: '1px solid #f1f3f5', padding: '10px 0' }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.nome} <span style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 500 }}>· {ev.tipo}{ev.recorrencia && ev.recorrencia !== 'unico' ? ` · ${ev.recorrencia}` : ev.data ? ` · ${ev.data}` : ''}</span></div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              {d.lojas.map(l => { const on = campDe(l.id, ev.id); return (
+                <button key={l.id} onClick={() => toggleCamp(l.id, ev.id, ev.nome)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
+                  {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

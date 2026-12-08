@@ -13,6 +13,7 @@ const encomendasSync = require('../lib/encomendasSync');
 const { erpQuery, habilitado } = require('../db/erp');
 const { unisEmpresa } = require('../lib/escopoCompras');
 const supMetas = require('../lib/supervisaoMetas');
+const supValid = require('../lib/supervisaoValidacao');
 
 // Setores da gestão = departamentos. `funcoes` = quem "é dono" do setor (vê o Meu Setor).
 // expPad = expectativas padrão (a direção edita em setor_config). Compartilhado por /diretoria e /meu-setor.
@@ -312,6 +313,16 @@ function calcularGerente(empresaId, lojaId, mes, ano) {
   // Notas manuais lançadas (indicadores de fonte 'manual') entram no painel do gerente.
   const notasManuais = db.prepare(`SELECT indicador_id, nota FROM indicador_nota_manual WHERE empresa_id=? AND loja_id=? AND mes=? AND ano=?`).all(empresaId, lojaId, mes, ano);
   notasManuais.forEach(n => { if (n.nota != null) live[n.indicador_id] = n.nota; });
+
+  // Validações do SUPERVISOR (checklist/campanhas/ações-arrumação/engajamento) alimentam os
+  // indicadores dos pilares. Combina com o que já existe (média); indicadores novos entram direto.
+  try {
+    const supV = supValid.notaLojaMes(empresaId, lojaId, mes, ano);
+    for (const k of Object.keys(supV)) {
+      const v = supV[k]; if (v == null) continue;
+      live[k] = live[k] != null ? Math.round((live[k] + v) / 2) : v;
+    }
+  } catch (e) { /* validação do supervisor é opcional */ }
 
   const pilares = getPilares(empresaId).map(p => ({
     id: p.id, nome: p.nome, cor: p.cor, peso: p.peso,
@@ -1035,6 +1046,31 @@ router.get('/sup-cadernos/venda', async (req, res) => {
     .sort((x, y) => y.valor - x.valor);
   const total = cadernos.reduce((t, c) => ({ valor: t.valor + c.valor, unidades: t.unidades + c.unidades }), { valor: 0, unidades: 0 });
   res.json({ cadernos, total, periodo: { de: desde, ate }, habilitado: habilitado() });
+});
+
+// ── Supervisão › Validadores (checklist/campanhas/ações) — Joe 2026-12-08 ─────
+// Alimentam os INDICADORES dos pilares (aparecem na visão do gerente + Fechamento).
+// GET lista lojas + (campanha) eventos do mês + marcas já feitas. POST marca/desmarca (gestão).
+router.get('/sup-validacao', (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const tipo = String(req.query.tipo || 'checklist');
+  if (!supValid.TIPOS.includes(tipo)) return res.status(400).json({ erro: 'tipo inválido.' });
+  const lojas = supValid.lojasAtivas(emp);
+  const marcas = supValid.marcasDoMes(emp, { mes, ano, tipo });
+  const eventos = tipo === 'campanha' ? supValid.eventosDoMes(emp, mes, ano) : [];
+  res.json({ mes, ano, tipo, lojas, eventos, marcas });
+});
+
+router.post('/sup-validacao', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  const emp = req.usuario.empresa_id;
+  try {
+    if (req.body.remover) supValid.desmarcar(emp, req.body);
+    else supValid.marcar(emp, req.usuario.id, req.body);
+    res.json({ mensagem: 'ok' });
+  } catch (e) { res.status(400).json({ erro: e.message }); }
 });
 
 module.exports = router;
