@@ -237,7 +237,8 @@ function DiaView({ grade, corLoja, diaSel }) {
   const lojasComGente = (grade.lojas || []).filter(l => (porLoja[l.id] || []).length);
   const totalTrab = Object.values(porLoja).reduce((s, a) => s + a.length, 0);
   const papel = (p) => p.funcao || (p.estagiario ? 'Estagiário' : (p.volante ? 'Volante' : ''));
-  const horaDe = (p) => p.horario || (p.disponibilidade ? 'disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'plantão' : '—'));
+  // grupo por horário (ou disponibilidade/plantão) — vira o subcabeçalho dentro de cada loja.
+  const grupoKey = (p) => p.horario || (p.disponibilidade ? 'Disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'Plantão' : 'Sem horário'));
   return (
     <div style={{ ...UI.card }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -248,27 +249,36 @@ function DiaView({ grade, corLoja, diaSel }) {
       </div>
       {lojasComGente.length === 0 && <div style={{ color: CORES.suave, fontSize: 13 }}>Ninguém trabalha neste dia (tudo fechado/folga).</div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-        {lojasComGente.map(l => { const cor = corLoja[l.id] || CORES.marca; const gente = porLoja[l.id] || []; return (
-          <div key={l.id} style={{ border: `1px solid ${CORES.bordaInp}`, borderRadius: 10, overflow: 'hidden' }}>
-            <div style={{ background: cor + '18', color: cor, fontWeight: 800, padding: '7px 10px', fontSize: 13, borderBottom: `2px solid ${cor}` }}>{l.apelido || l.nome} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></div>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-              <tbody>
-                {gente.map(p => (
-                  <tr key={p.id} style={{ borderTop: '1px solid #f1f3f5' }}>
-                    <td style={{ padding: '5px 8px', fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>
-                      {p._c.t === 'plantao' && <span title="plantão" style={{ color: '#b91c1c' }}>$ </span>}
-                      {String(p.nome).split(' ').slice(0, 2).join(' ')}
-                      {p.estagiario && <span style={{ fontSize: 9, color: '#7c3aed', marginLeft: 3 }}>🎓</span>}
-                      {p.volante && <span style={{ fontSize: 9, color: CORES.marca, marginLeft: 3 }}>🔁</span>}
-                    </td>
-                    <td style={{ padding: '5px 8px', color: CORES.suave, whiteSpace: 'nowrap' }}>{papel(p)}</td>
-                    <td style={{ padding: '5px 8px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', color: p.horario ? CORES.texto : CORES.fraco }}>{horaDe(p)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ); })}
+        {lojasComGente.map(l => {
+          const cor = corLoja[l.id] || CORES.marca; const gente = porLoja[l.id] || [];
+          // agrupa por HORÁRIO (Joe 2026-12-08: "agrupar as funções por horário"); sem horário cadastrado cai num grupo só.
+          const grupos = {}; gente.forEach(p => { const k = grupoKey(p); (grupos[k] = grupos[k] || []).push(p); });
+          const chaves = Object.keys(grupos).sort((a, b) => entradaNum(a) - entradaNum(b) || a.localeCompare(b));
+          return (
+            <div key={l.id} style={{ border: `1px solid ${CORES.bordaInp}`, borderRadius: 10, overflow: 'hidden' }}>
+              <div style={{ background: cor + '18', color: cor, fontWeight: 800, padding: '7px 10px', fontSize: 13, borderBottom: `2px solid ${cor}` }}>{l.apelido || l.nome} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></div>
+              {chaves.map(k => (
+                <div key={k}>
+                  <div style={{ background: '#f8fafc', color: CORES.suave, fontWeight: 700, fontSize: 11, padding: '4px 10px', borderTop: '1px solid #eef2f6' }}>🕐 {k} <span style={{ fontWeight: 500 }}>· {grupos[k].length}</span></div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <tbody>
+                      {grupos[k].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome))).map(p => (
+                        <tr key={p.id} style={{ borderTop: '1px solid #f4f6f8' }}>
+                          <td style={{ padding: '5px 8px 5px 14px', fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>
+                            {p._c.t === 'plantao' && <span title="plantão" style={{ color: '#b91c1c' }}>$ </span>}
+                            {String(p.nome).split(' ').slice(0, 2).join(' ')}
+                            {p.estagiario && <span style={{ fontSize: 9, color: '#7c3aed', marginLeft: 3 }}>🎓</span>}
+                            {p.volante && <span style={{ fontSize: 9, color: CORES.marca, marginLeft: 3 }}>🔁</span>}
+                          </td>
+                          <td style={{ padding: '5px 8px', color: CORES.suave, whiteSpace: 'nowrap', textAlign: 'right' }}>{papel(p)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          ); })}
       </div>
     </div>
   );
