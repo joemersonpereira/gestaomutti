@@ -12,25 +12,20 @@
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased}
   .app{max-width:540px;margin:0 auto;min-height:100vh;position:relative}
-  /* ---- HERO ---- */
-  .hero{background:linear-gradient(145deg,#12906a 0%,var(--accent) 42%,var(--accentd) 100%);color:#fff;padding:22px 18px 46px;border-radius:0 0 28px 28px;position:relative;overflow:hidden}
-  .hero:before{content:"";position:absolute;top:-70px;right:-50px;width:190px;height:190px;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%);pointer-events:none}
-  .hero:after{content:"";position:absolute;bottom:-40px;left:-30px;width:150px;height:150px;background:radial-gradient(circle,rgba(0,0,0,.10),transparent 70%);pointer-events:none}
-  .hbrand{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;opacity:.92;letter-spacing:.2px;position:relative;z-index:1}
-  .hcross{width:18px;height:18px;background:#fff;border-radius:5px;position:relative;flex:none}
-  .hcross:before,.hcross:after{content:"";position:absolute;background:var(--accent);border-radius:1px}
-  .hcross:before{width:9px;height:3px;top:7.5px;left:4.5px}.hcross:after{height:9px;width:3px;left:7.5px;top:4.5px}
-  .hrow{display:flex;align-items:center;gap:12px;margin-top:16px;position:relative;z-index:1}
-  .avatar{width:50px;height:50px;border-radius:16px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;flex:none;backdrop-filter:blur(2px)}
-  .hi{font-size:19px;font-weight:800;line-height:1.2}
-  .hsub{font-size:12.5px;opacity:.9;margin-top:3px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
-  .hchip{background:rgba(255,255,255,.2);border-radius:999px;padding:2px 10px;font-weight:700;font-size:11px}
-  .hsair{margin-left:auto;align-self:flex-start;background:rgba(255,255,255,.16);border:0;color:#fff;font-size:12px;font-weight:600;padding:7px 12px;border-radius:999px;cursor:pointer}
-  .htitle{font-size:22px;font-weight:800;position:relative;z-index:1}
-  .htsub{font-size:13px;opacity:.9;margin-top:2px;position:relative;z-index:1}
-  .hlogo{height:22px;display:block}
+  /* ---- HEADER CLARO ---- */
+  .hero{padding:16px 16px 2px}
+  .hbrand{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .hrow{display:flex;align-items:center;gap:12px;margin-top:15px}
+  .avatar{width:48px;height:48px;border-radius:15px;background:linear-gradient(135deg,#0E7C5A,#17a06b);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;flex:none;box-shadow:0 3px 9px rgba(14,124,90,.25)}
+  .hi{font-size:19px;font-weight:800;line-height:1.2;color:var(--fg)}
+  .hsub{font-size:12.5px;color:var(--soft);margin-top:3px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+  .hchip{background:var(--mint);color:var(--accent2);border-radius:999px;padding:2px 10px;font-weight:700;font-size:11px}
+  .hsair{margin-left:auto;align-self:center;background:#fff;border:1px solid var(--line);color:var(--soft);font-size:12.5px;font-weight:600;padding:8px 14px;border-radius:999px;cursor:pointer}
+  .htitle{font-size:23px;font-weight:800;color:var(--fg);margin-top:16px}
+  .htsub{font-size:13.5px;color:var(--soft);margin-top:3px}
+  .hlogo{height:30px;display:block}
   /* ---- BODY ---- */
-  .body{padding:0 14px 48px;margin-top:-28px;position:relative;z-index:2}
+  .body{padding:4px 14px 48px}
   .card{background:var(--surface);border-radius:20px;padding:17px;margin-top:14px;box-shadow:var(--sh);border:1px solid rgba(231,228,220,.7)}
   .card:first-child{margin-top:0}
   .ttl{display:flex;align-items:center;gap:9px;font-weight:800;font-size:14.5px;margin-bottom:12px}
@@ -115,8 +110,8 @@
   // ---------- LOGIN ----------
   function telaLogin(erro){
     app.innerHTML=''
-      +'<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div>'
-        +'<div class="htitle" style="margin-top:16px">Portal do Colaborador</div>'
+      +'<div class="hero"><div class="hbrand"><img src="logo-mutti-novo.png" alt="Grupo Mutti" class="hlogo"></div>'
+        +'<div class="htitle">Portal do Colaborador</div>'
         +'<div class="htsub">Tudo da sua loja num só lugar 📲</div></div>'
       +'<div class="body"><div class="card">'
         +'<p class="lead">Entre com o seu <b>CPF</b> para ver seus pontos e diferenças de caixa. Gerente: acompanhe os caixas e anexe depósitos e despesas da loja.</p>'
@@ -144,7 +139,7 @@
 
   function hero(){
     var papel=SES.papel==='gerente'?'Gerente':'Caixa';
-    return '<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div>'
+    return '<div class="hero"><div class="hbrand"><img src="logo-mutti-novo.png" alt="Grupo Mutti" class="hlogo"></div>'
       +'<div class="hrow"><div class="avatar">'+h(ini(SES.apelido||SES.nome))+'</div>'
         +'<div style="flex:1;min-width:0"><div class="hi">'+saud()+', '+h(prim(SES.apelido||SES.nome))+' 👋</div>'
           +'<div class="hsub"><span class="hchip">'+papel+'</span>'+(SES.loja?'<span>'+h(SES.loja)+'</span>':'')+'</div></div>'

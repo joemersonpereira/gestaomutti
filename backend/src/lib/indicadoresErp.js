@@ -172,10 +172,10 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
     }
 
     // PBM = aderência: itens que passaram por PBM ÷ itens elegíveis (embalagem em programa PBM).
-    // Exclui PEC (fidelidade, não é PBM). Farmácia Popular (349) só conta se a loja tiver.
-    const temFp = !!(db.prepare('SELECT tem_farmacia_popular FROM lojas WHERE id=?').get(lojaId) || {}).tem_farmacia_popular;
-    const semFpElig = temFp ? '' : 'AND pp.pbmid <> 349';
-    const semFpVia = temFp ? '' : 'AND iv.pbmid <> 349';
+    // Exclui PEC (fidelidade, não é PBM). Farmácia Popular (349) NUNCA conta — Joe 2026-12-08:
+    // tem loja sem FP e o cliente pode não se enquadrar (renda) → FP não pode penalizar o vendedor.
+    const semFpElig = 'AND pp.pbmid <> 349';
+    const semFpVia = 'AND iv.pbmid <> 349';
     colabs.forEach(c => { out[c.id] = out[c.id] || {}; }); // garante objeto
     const medCats = MEDICAMENTO_CATS.map(c => `'${c}'`).join(',');
     const pbmRows = await erpQuery(`
@@ -281,9 +281,10 @@ async function pbmItensNaoPassados(colabId, mes, ano) {
   const loja = db.prepare('SELECT erp_unidadenegocio_id, tem_farmacia_popular FROM lojas WHERE id=?').get(col.loja_id);
   const uni = loja && loja.erp_unidadenegocio_id;
   if (!uni) return [];
-  const temFp = !!loja.tem_farmacia_popular;
-  const semFpElig = temFp ? '' : 'AND pp.pbmid <> 349';
-  const naoViaFp = temFp ? '' : 'OR iv.pbmid = 349';
+  // Farmácia Popular (349) NUNCA entra na lista de "deixou de passar" — Joe 2026-12-08
+  // (loja pode não ter FP e o cliente pode não se enquadrar; só os demais PBM contam).
+  const semFpElig = 'AND pp.pbmid <> 349';
+  const naoViaFp = 'OR iv.pbmid = 349';
   try {
     const [ini, fim] = faixaMes(mes, ano);
     const medCats = MEDICAMENTO_CATS.map(c => `'${c}'`).join(',');

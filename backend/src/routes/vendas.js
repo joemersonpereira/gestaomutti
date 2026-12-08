@@ -231,10 +231,22 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
   // ── PBM que o vendedor deixou de passar (eleg − via, do ERP) ───────────────
   const pbmDet = indicadoresErp.pbmDeixouSync(loja_id, mes, ano, userId);
 
+  // ── Meta em R$ + ritmo diário + "deixando de ganhar" (Joe 2026-12-08) ──────
+  // Meta/super em R$, quanto falta vender e quanto PRECISA vender por dia útil restante.
+  const meta_rs = r2(foto.meta), super_rs = r2(foto.super_meta);
+  const falta_meta_rs = r2(foto.falta_meta), falta_super_rs = r2(Math.max(0, foto.super_meta - foto.vendido));
+  // "Deixando de ganhar" = quanto a MAIS daria no teto (5% + indicadores) vs. o previsto hoje.
+  const tetoNivel = escada_premiacao.niveis[escada_premiacao.niveis.length - 1] || null;
+  const premio_teto = tetoNivel ? tetoNivel.valor : premiacaoValor;
+  const deixa_de_ganhar = r2(Math.max(0, premio_teto - premiacaoValor));
+
   return {
     tem: true, mes, ano,
     pct_meta: foto.pct_meta, pct_super: foto.pct_super, nota_indicadores: foto.nota_indicadores,
     indicadores_trava_ok: foto.indicadores_trava_ok,
+    meta_rs, super_rs, falta_meta_rs, falta_super_rs,
+    meta_dia_rs: r2(foto.ritmo_meta_dia), super_dia_rs: r2(foto.ritmo_super_dia),
+    premio_teto, deixa_de_ganhar,
     premiacao_pct: foto.premiacao_pct, premiacao_valor: premiacaoValor,
     vitaminas_un: foto.vitaminas_unidades, vitaminas_valor: vitaminasValor,
     uv_valor: uvValor, total_previsto: total, indicadores,
