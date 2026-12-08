@@ -334,11 +334,12 @@ function LojaForm({ edit, setEdit, onSalvar, cidades = [] }) {
 }
 
 // Componentes em escopo de módulo (NÃO definir dentro do render: recria o input a cada tecla e perde o foco).
-function Pill({ on, onClick, title, children }) {
+function Pill({ on, onClick, title, children, small }) {
   return (
     <button type="button" onClick={onClick} title={title} style={{
       border: `1px solid ${on ? CORES.marca : CORES.bordaInp}`, background: on ? CORES.verdeClaro : '#fff',
-      color: on ? CORES.marcaEsc : CORES.suave, borderRadius: 999, padding: '4px 10px', fontSize: 11.5,
+      color: on ? CORES.marcaEsc : CORES.suave, borderRadius: 999,
+      padding: small ? '2px 7px' : '4px 10px', fontSize: small ? 10.5 : 11.5,
       fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap'
     }}>{on ? '✓ ' : ''}{children}</button>
   );
@@ -354,6 +355,7 @@ function CadPessoas({ API, cidade, opc }) {
   const [regra, setRegra] = useState({});
   const [busca, setBusca] = useState('');
   const [fLoja, setFLoja] = useState('');
+  const [modo, setModo] = useState('tabela'); // 'tabela' (cidade inteira, denso) | 'cards'
   const [salvando, setSalvando] = useState(() => new Set()); // ids em gravação
   const [salvandoTudo, setSalvandoTudo] = useState(false);
   const carregar = useCallback(() => {
@@ -427,6 +429,11 @@ function CadPessoas({ API, cidade, opc }) {
         </label>
         <div style={{ fontSize: 12, color: CORES.suave, fontWeight: 600, paddingBottom: 7 }}>{lista.length} de {pessoas.length} pessoa(s)</div>
         <div style={{ flex: 1 }} />
+        <div style={{ display: 'inline-flex', border: `1px solid ${CORES.borda}`, borderRadius: 999, overflow: 'hidden' }} title="Como ver a cidade">
+          {[['tabela', '▦ Tabela'], ['cards', '▭ Cards']].map(([k, lbl]) => (
+            <button key={k} onClick={() => setModo(k)} style={{ border: 'none', cursor: 'pointer', padding: '7px 12px', fontSize: 12, fontWeight: 700, background: modo === k ? CORES.marca : '#fff', color: modo === k ? '#fff' : CORES.suave }}>{lbl}</button>
+          ))}
+        </div>
         <button onClick={salvarTodos} disabled={!sujosN || salvandoTudo}
           title={sujosN ? `Salvar ${sujosN} alteração(ões) pendente(s)` : 'Nada pendente'}
           style={{ ...UI.btn, padding: '8px 14px', fontWeight: 700, ...(sujosN ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>
@@ -436,7 +443,71 @@ function CadPessoas({ API, cidade, opc }) {
 
       {lista.length === 0 && <div style={{ fontSize: 13, color: CORES.suave, padding: '8px 2px' }}>Nenhuma pessoa encontrada.</div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: 12 }}>
+      {modo === 'tabela' && lista.length > 0 && (() => {
+        const tdInp = { ...UI.inp, padding: '3px 5px', fontSize: 11.5, width: '100%' };
+        const th = { ...UI.th, padding: '6px 6px', whiteSpace: 'nowrap', position: 'sticky', top: 0, background: CORES.fundoTh, zIndex: 2 };
+        const td = { ...UI.td, padding: '4px 6px', verticalAlign: 'middle' };
+        return (
+          <div style={{ overflowX: 'auto', maxHeight: '70vh', overflowY: 'auto', border: `1px solid ${CORES.borda}`, borderRadius: 10 }}>
+            <table style={{ ...UI.tabela, fontSize: 11.5, minWidth: 1100 }}>
+              <thead>
+                <tr>
+                  <th style={{ ...th, left: 0, zIndex: 3, minWidth: 170 }}>Pessoa</th>
+                  <th style={th}>Loja base</th>
+                  <th style={th}>Função</th>
+                  <th style={th}>Turma</th>
+                  <th style={th}>Regime</th>
+                  <th style={{ ...th, textAlign: 'center' }} title="Horas por semana (vazio = global)">H/sem</th>
+                  <th style={th}>Horário da semana</th>
+                  <th style={th}>Marcadores</th>
+                  <th style={{ ...th, textAlign: 'center' }}>Salvar</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lista.map(p => {
+                  const alvo = alvoDia(p); const j = horasDia(p.horario_semana); const okH = alvo != null && j != null && Math.abs(j - alvo) <= 0.17;
+                  const ts = (p.volante ? [] : (turmasPorLoja[p.loja_base_id] || []));
+                  const sv = salvando.has(p.colaborador_id);
+                  const bg = p._flash ? '#f0fdf4' : (p._dirty ? '#fffbeb' : '#fff');
+                  return (
+                    <tr key={p.colaborador_id} style={{ background: bg }}>
+                      <td style={{ ...td, position: 'sticky', left: 0, background: bg, zIndex: 1, fontWeight: 600, minWidth: 170, maxWidth: 190, overflow: 'hidden' }} title={p.nome}>
+                        <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.nome}</div>
+                        <div style={{ fontSize: 10, color: CORES.fraco, fontWeight: 400 }}>{p.funcao_cadastro || '—'}</div>
+                      </td>
+                      <td style={td}><select style={{ ...tdInp, minWidth: 120 }} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></td>
+                      <td style={td}><select style={{ ...tdInp, minWidth: 100 }} value={p.funcao_escala || ''} onChange={e => upd(p.colaborador_id, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></td>
+                      <td style={td}><select style={{ ...tdInp, minWidth: 130 }} value={p.turma_id || ''} disabled={p.volante || !ts.length} title={p.volante ? 'Volante não tem turma fixa' : (!ts.length ? 'Cadastre turmas desta loja na aba Turmas' : '')} onChange={e => upd(p.colaborador_id, 'turma_id', e.target.value === '' ? null : Number(e.target.value))}><option value="">{p.volante ? '— (volante)' : (ts.length ? '— sem turma' : '— (cadastre)')}</option>{ts.map(t => <option key={t.id} value={t.id}>{t.nome} ({t.inicio}-{t.fim})</option>)}</select></td>
+                      <td style={td}><select style={{ ...tdInp, width: 78 }} value={p.regime || ''} onChange={e => upd(p.colaborador_id, 'regime', e.target.value)}><option value="">global</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></td>
+                      <td style={{ ...td, textAlign: 'center' }}><input type="number" step="0.5" style={{ ...tdInp, width: 60, textAlign: 'center' }} title="Horas/semana — vazio usa o global" value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder={String(cargaGlobal)} onChange={e => upd(p.colaborador_id, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></td>
+                      <td style={td}>
+                        <input style={{ ...tdInp, minWidth: 150 }} value={p.horario_semana || ''} placeholder="07:00-13:00 / 17-22" onChange={e => upd(p.colaborador_id, 'horario_semana', e.target.value)} />
+                        {alvo != null && <div style={{ fontSize: 9.5, color: j == null ? CORES.fraco : (okH ? '#15803d' : '#b45309') }}>alvo {hhmm(alvo)}{j != null ? ` · tem ${hhmm(j)} ${okH ? '✓' : '⚠️'}` : ''}</div>}
+                      </td>
+                      <td style={td}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                          <Pill small on={!!p.volante} onClick={() => upd(p.colaborador_id, 'volante', !p.volante)} title="Volante: sem loja base fixa">Vol</Pill>
+                          <Pill small on={!!p.estagiario} onClick={() => upd(p.colaborador_id, 'estagiario', !p.estagiario)} title="Estagiário (desmarque quando efetivar)">Estag</Pill>
+                          {p.estagiario && <Pill small on={!!p.cobre_efetivo} onClick={() => upd(p.colaborador_id, 'cobre_efetivo', !p.cobre_efetivo)} title="Estagiário volante: assume vaga de efetivo">E.vol</Pill>}
+                          <Pill small on={!!p.pode_domingo} onClick={() => upd(p.colaborador_id, 'pode_domingo', !p.pode_domingo)} title="Pode domingo">Dom</Pill>
+                          <Pill small on={!!p.fecha_noite} onClick={() => upd(p.colaborador_id, 'fecha_noite', !p.fecha_noite)} title="Fecha a loja à noite">Noite</Pill>
+                          <Pill small on={!!p.domingo_quinzenal} onClick={() => upd(p.colaborador_id, 'domingo_quinzenal', !p.domingo_quinzenal)} title="Domingo sim, domingo não">Quinz</Pill>
+                          <Pill small on={!!p.tambem_caixa} onClick={() => upd(p.colaborador_id, 'tambem_caixa', !p.tambem_caixa)} title="Também opera o caixa">Caixa</Pill>
+                        </div>
+                      </td>
+                      <td style={{ ...td, textAlign: 'center' }}>
+                        <button onClick={() => salvar(p)} disabled={sv || (!p._dirty && !p._flash)} title={p._dirty ? 'Salvar' : 'Sem alterações'} style={{ ...UI.btn, padding: '4px 9px', fontSize: 11, whiteSpace: 'nowrap', ...(p._flash ? { background: '#15803d', color: '#fff', borderColor: '#15803d' } : p._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{sv ? '⏳' : p._flash ? '✓' : p._dirty ? '✓ Salvar' : 'Salvo'}</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
+
+      {modo === 'cards' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))', gap: 12 }}>
         {lista.map(p => {
           const alvo = alvoDia(p); const j = horasDia(p.horario_semana); const ok = alvo != null && j != null && Math.abs(j - alvo) <= 0.17;
           return (
@@ -489,7 +560,7 @@ function CadPessoas({ API, cidade, opc }) {
             </div>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }
