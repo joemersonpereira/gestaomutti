@@ -12,6 +12,7 @@ const trivioPdv = require('../lib/trivioPdv');
 const encomendasSync = require('../lib/encomendasSync');
 const { erpQuery, habilitado } = require('../db/erp');
 const { unisEmpresa } = require('../lib/escopoCompras');
+const supMetas = require('../lib/supervisaoMetas');
 
 // Setores da gestão = departamentos. `funcoes` = quem "é dono" do setor (vê o Meu Setor).
 // expPad = expectativas padrão (a direção edita em setor_config). Compartilhado por /diretoria e /meu-setor.
@@ -979,6 +980,16 @@ router.get('/vendas-cmv-ano', async (req, res) => {
     const tot = meses.reduce((a, m) => ({ venda: a.venda + m.venda, cmv: a.cmv + m.cmv, resultado: a.resultado + m.resultado }), { venda: 0, cmv: 0, resultado: 0 });
     res.json({ erp: true, ano, meses, total: { ...tot, cmv_pct: tot.venda ? Math.round(tot.cmv / tot.venda * 1000) / 10 : null } });
   } catch (e) { res.status(502).json({ erro: e.message }); }
+});
+
+// Acompanhamento de metas da REDE (menu Supervisão › aba Metas & alertas): por loja e por
+// vendedor, destacando quem está ABAIXO. Reaproveita a lógica de modo do /metas/equipe.
+router.get('/supervisor-metas', async (req, res) => {
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  try { res.json(await supMetas.acompanhamento(req.usuario.empresa_id, mes, ano)); }
+  catch (e) { console.error('[painel/supervisor-metas]', e.message); res.status(500).json({ erro: e.message }); }
 });
 
 module.exports = router;
