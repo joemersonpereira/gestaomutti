@@ -28,11 +28,24 @@ function colIdx(headerRow) {
   H.forEach((x, i) => { if (x.includes('entrada')) ents.push(i); if (x.includes('saída') || x.includes('saida')) sais.push(i); });
   return { nome, e1: ents[0], s1: sais[0], e2: ents[1], s2: sais[1] };
 }
-// função vem da 1ª coluna quando é texto (ex.: "Balcao","Folguista","Estagio","Cx Entrega"); em Loja2/Ultra col 0 é número.
+// função: TODAS as colunas de texto ANTES do nome (planilha nova tem "Função" + "Domingo";
+// ex.: "Volante Balcao/Online"). Em Loja2/Ultra a col 0 é número (ignorada).
 function funcaoDaLinha(row, ci) {
-  const c0 = String(row[0] || '').trim();
-  if (c0 && !/^\d+$/.test(c0) && ci.nome !== 0) return c0;
-  return '';
+  let t = '';
+  for (let i = 0; i < ci.nome; i++) { const v = String(row[i] || '').trim(); if (v && !/^\d+([.,:]\d+)?$/.test(v)) t += ' ' + v; }
+  return t.trim();
+}
+
+// acha a data de referência (ano-mês) no topo da aba, p/ pular aba DESATUALIZADA (ex.: "Loja 2 +" = Out/2023).
+const MES3 = { jan: 1, feb: 2, fev: 2, mar: 3, apr: 4, abr: 4, may: 5, mai: 5, jun: 6, jul: 7, aug: 8, ago: 8, sep: 9, set: 9, oct: 10, out: 10, nov: 11, dec: 12, dez: 12 };
+function refAba(rows, hi) {
+  const lim = Math.min(hi >= 0 ? hi : 5, rows.length);
+  for (let i = 0; i <= lim; i++) for (const c of (rows[i] || [])) {
+    const s = String(c || '').trim(); if (!s) continue;
+    let m = s.match(/(\d{1,2})\/(\d{4})/); if (m && +m[1] >= 1 && +m[1] <= 12) return +m[2] * 100 + +m[1];
+    m = s.match(/\b([A-Za-z]{3})[-/ ](\d{2,4})\b/); if (m && MES3[m[1].toLowerCase()]) { let y = +m[2]; if (y < 100) y += 2000; return y * 100 + MES3[m[1].toLowerCase()]; }
+  }
+  return null;
 }
 
 function parse(empresaId, buffer, { resolucoes } = {}) {
@@ -40,12 +53,16 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
   const wb = XLSX.read(buffer, { type: 'buffer' });
   const colabs = db.prepare("SELECT id, nome FROM colaboradores WHERE empresa_id=? AND ativo=1").all(empresaId);
   const porPessoa = {};                 // id -> item
-  const naoCasou = new Set(), ambiguos = {}, abasLidas = [];
+  const naoCasou = new Set(), ambiguos = {}, abasLidas = [], puladas = [];
+  const agora = new Date(); const corte = agora.getFullYear() * 100 + (agora.getMonth() + 1) - 3; // 3 meses atrás
+  const ymTxt = ym => `${String(ym % 100).padStart(2, '0')}/${Math.floor(ym / 100)}`;
   for (const sn of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' });
     const hi = rows.findIndex(r => (r || []).some(c => /funcion/i.test(String(c))) && (r || []).some(c => /entrada/i.test(String(c))));
     if (hi < 0) continue;               // não é aba de horário semanal
     const ci = colIdx(rows[hi]); if (ci.nome < 0 || ci.e1 == null || ci.s1 == null) continue;
+    const ref = refAba(rows, hi);
+    if (ref != null && ref < corte) { puladas.push({ aba: sn, ref: ymTxt(ref) }); continue; } // aba desatualizada → ignora
     let nAba = 0;
     for (let i = hi + 1; i < rows.length; i++) {
       const r = rows[i] || []; const raw = String(r[ci.nome] || '').trim(); if (!raw || !temLetra(raw)) continue;
@@ -54,14 +71,21 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
       let faixa = `${e1}-${s1}`; if (e2 && s2 && e2 !== '00:00' && e1 !== '00:00') faixa += ` / ${e2}-${s2}`;
       else if ((e1 === '00:00' || !e1) && e2 && s2) faixa = `${e2}-${s2}`;
       const func = funcaoDaLinha(r, ci);
-      const ctx = (func + ' ' + raw).toLowerCase();
-      const ehVol = /folguista|volante/.test(ctx);
-      const ehSup = /sup\.?\s*entrega/.test(ctx);
+      const func0 = (() => { const v = String(r[0] || '').trim(); return (v && !/^\d/.test(v)) ? v : (ci.nome > 1 && !/^\d/.test(String(r[1] || '')) ? String(r[1] || '').trim() : ''); })(); // função PRIMÁRIA (col "Função") p/ rótulo
+      const ctx = (func + ' ' + raw).toLowerCase();       // todas as colunas de função + nome
+      const f0 = func0.toLowerCase();
+      if (/moto.?t[aá]xi/.test(f0)) continue;              // moto-táxi não é colaborador da escala (é cobertura da loja)
+      // ESTAGIÁRIO: só pela FUNÇÃO primária (Estágio/Suporte Online) ou prefixo no nome ("Estágio -", "Sup.Entrega -").
+      const ehSup = /sup\.?\s*entrega|suporte\s*online/.test(ctx);
+      const ehEst = /estag/.test(f0) || /^\s*est[aá]gio/i.test(raw) || ehSup;
+      // VOLANTE: função primária Volante/Folguista.
+      const ehVol = /folguista|volante/.test(f0);
+      // CAPACIDADES (qualquer coluna): cobre online / cobre caixa-entrega — NÃO definem estagiário.
+      const ehOnline = /online/.test(ctx) || ehSup;
       const ehCx = /cx\.?\s*entrega|caixa\s*entrega/.test(ctx);
-      const ehEst = /estag/.test(ctx) || ehSup || ehCx;
       for (const parte of raw.split('/')) {                 // "Milton/Geisa" = duas pessoas no mesmo horário
         const nomePlan = limpaNome(parte); if (nomePlan.length < 2 || !temLetra(nomePlan)) continue;
-        const res = casar(nomePlan, colabs);
+        const res = casar(nomePlan, colabs, { estrito: true });
         if (!res) { naoCasou.add(limpaNome(parte)); continue; }
         let alvo = res;
         if (res.ambiguo) {
@@ -73,16 +97,16 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
           id: alvo.id, nome: alvo.nome,
           horario: ehEst ? '' : faixa,                      // fixo grava no horário da semana
           disponibilidade: ehEst ? faixa : '',              // estagiário grava na disponibilidade
-          volante: ehVol, estagiario: ehEst, tambemOnline: ehSup, tambemCaixa: ehCx,
-          papel: ehSup ? 'Sup.Entrega (cobre online)' : ehCx ? 'Cx Entrega' : ehEst ? 'Estagiário' : ehVol ? 'Volante' : (func || 'Fixo'),
+          volante: ehVol, estagiario: ehEst, tambemOnline: ehOnline, tambemCaixa: ehCx,
+          papel: (func0 || 'Fixo') + (ehEst ? ' (estag.)' : '') + (ehOnline && !/online/i.test(func0) ? ' +online' : '') + (ehCx ? ' +cx' : ''),
           planilha: nomePlan, aba: sn,
         };
         nAba++;
       }
     }
-    if (nAba) abasLidas.push({ aba: sn, pessoas: nAba });
+    if (nAba) abasLidas.push({ aba: sn, pessoas: nAba, ref: refAba(rows, hi) != null ? ymTxt(refAba(rows, hi)) : null });
   }
-  return { casados: Object.values(porPessoa), naoCasou: [...naoCasou], ambiguos, abas: abasLidas };
+  return { casados: Object.values(porPessoa), naoCasou: [...naoCasou], ambiguos, abas: abasLidas, puladas };
 }
 
 // aplica horário/disponibilidade e marca volante/estagiário/tambem_online/tambem_caixa (só LIGA, nunca desliga).

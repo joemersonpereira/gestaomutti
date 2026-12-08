@@ -37,7 +37,10 @@ function nomesQueFolgam(cell) {
 // casa um nome da planilha com um colaborador ativo. Retorna {id, nome} | null | {ambiguo:[...]}.
 // Nome com DE-PARA explícito (ALIAS) casa SÓ pelo nome do mapa (estrito: startsWith→includes); não cai no
 // "primeiro nome" (senão pegaria a Maria errada). Nome livre tenta primeiro nome + inicial do 2º.
-function casar(nomePlan, colabs) {
+// opts.estrito: quando o nome da planilha traz sobrenome mas NENHUM candidato do mesmo 1º nome tem
+// sobrenome compatível, NÃO chuta (retorna null). Evita "Lucas Samy"→"Lucas Vinícius", "Julia Silveira"→
+// "Julia Oliveira" etc. no import de horários. Default (folgas) mantém o comportamento antigo.
+function casar(nomePlan, colabs, opts = {}) {
   const aliased = norm(nomePlan) in ALIAS;
   const alvo = ALIAS[norm(nomePlan)] || norm(nomePlan);
   const q = norm(alvo), parts = q.split(' ');
@@ -45,12 +48,18 @@ function casar(nomePlan, colabs) {
   let c = colabs.filter(x => norm(x.nome).startsWith(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: cand(c) };
   c = colabs.filter(x => norm(x.nome).includes(q)); if (c.length === 1) return c[0]; if (c.length > 1) return { ambiguo: cand(c) };
   if (aliased) return null; // de-para explícito não achou → fica de fora (ex.: novata ainda não cadastrada)
-  // nome livre: primeiro nome + (se informado) inicial do 2º nome
+  // nome livre: primeiro nome + (se informado) sobrenome(s)
   const fn = parts[0];
   let p = colabs.filter(x => norm(x.nome).split(' ')[0] === fn);
-  if (parts.length > 1) { const ini = parts[1]; const p2 = p.filter(x => { const w = norm(x.nome).split(' '); return w[1] && w[1].startsWith(ini); }); if (p2.length === 1) return p2[0]; }
+  if (parts.length > 1) {
+    const sobren = parts.slice(1);                       // 2º nome em diante da planilha
+    const p2 = p.filter(x => { const w = norm(x.nome).split(' ').slice(1); return sobren.some(s => w.some(t => t.startsWith(s))); });
+    if (p2.length === 1) return p2[0];
+    if (p2.length > 1) return { ambiguo: cand(p2) };
+    if (opts.estrito) return null;                       // sobrenome informado e nenhum bateu → não chuta
+  }
   if (p.length === 1) return p[0];
-  if (p.length > 1) return { ambiguo: p.map(x => ({ id: x.id, nome: x.nome })) };
+  if (p.length > 1) return { ambiguo: cand(p) };
   return null;
 }
 

@@ -101,7 +101,7 @@ router.post('/importar-horarios', exigePerfil(...GESTAO), (req, res) => ok(res, 
   if (!b.arquivo) throw new Error('Envie a planilha (.xlsx).');
   const buffer = Buffer.from(String(b.arquivo).replace(/^data:[^,]+,/, ''), 'base64');
   const r = imp.parse(emp(req), buffer, { resolucoes: b.resolucoes });
-  if (b.preview) return { preview: true, abas: r.abas, total: r.casados.length, casados: r.casados, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
+  if (b.preview) return { preview: true, abas: r.abas, puladas: r.puladas, total: r.casados.length, casados: r.casados, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
   const casados = Array.isArray(b.casados) && b.casados.length ? b.casados : r.casados; // o front pode reenviar a lista revisada
   const ap = imp.aplicar(emp(req), casados);
   return { ok: true, aplicadas: ap.aplicadas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };

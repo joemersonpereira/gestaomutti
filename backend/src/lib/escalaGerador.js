@@ -130,8 +130,10 @@ function aplicarManuais(cel, ctx, gradeAnterior) {
   const dIdx = {}; ctx.dias.forEach((d, i) => { dIdx[d.iso] = i; });
   for (const row of gradeAnterior.cel) {
     const pi = pIdx[row.id]; if (pi == null) continue;
+    const ferDe = ctx.ferias[row.id]; // dias de férias desta pessoa
     for (const c of row.dias || []) {
       const di = dIdx[c.iso]; if (di == null) continue;
+      if (ferDe && ferDe.has(c.iso)) continue;           // FÉRIAS sempre vence o ajuste manual anterior (não reagenda trabalho)
       if (c.manual) cel[pi][di] = { t: c.t, loja: c.loja || null, manual: true, dompago: !!c.dompago };
     }
   }

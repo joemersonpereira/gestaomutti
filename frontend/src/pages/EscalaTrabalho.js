@@ -489,7 +489,8 @@ function CadPessoas({ API, cidade, opc }) {
       {impH && <div style={{ ...UI.card, border: `1px solid ${CORES.marca}`, marginBottom: 12 }}>
         {impH.busy && !impH.preview ? <div style={{ color: CORES.suave }}>⏳ Lendo a planilha…</div> : impH.preview && <div>
           <div style={{ fontWeight: 700, marginBottom: 4 }}>Prévia da importação de horários</div>
-          <div style={{ fontSize: 12.5, marginBottom: 8 }}>Abas lidas: {(impH.preview.abas || []).map(a => `${a.aba} (${a.pessoas})`).join(' · ') || '—'} · <b>{impH.preview.total}</b> pessoa(s) com horário reconhecido.</div>
+          <div style={{ fontSize: 12.5, marginBottom: 4 }}>Abas lidas: {(impH.preview.abas || []).map(a => `${a.aba}${a.ref ? ' ' + a.ref : ''} (${a.pessoas})`).join(' · ') || '—'} · <b>{impH.preview.total}</b> pessoa(s) com horário reconhecido.</div>
+          {impH.preview.puladas && impH.preview.puladas.length > 0 && <div style={{ fontSize: 12, color: '#b45309', marginBottom: 8 }}>⏭️ Abas <b>ignoradas por estarem desatualizadas</b> (mais de 3 meses): {impH.preview.puladas.map(p => `${p.aba} (${p.ref})`).join(', ')}.</div>}
           <div style={{ maxHeight: 260, overflowY: 'auto', border: `1px solid ${CORES.borda}`, borderRadius: 8, marginBottom: 8 }}>
             <table style={{ ...UI.tabela, fontSize: 11.5 }}>
               <thead><tr>
