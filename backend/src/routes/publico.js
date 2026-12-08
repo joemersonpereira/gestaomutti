@@ -870,4 +870,89 @@ router.get('/colab/premio', async (req, res) => {
   } catch (e) { console.error('[publico/colab/premio]', e.message); res.status(500).json({ erro: 'Falha ao montar o acompanhamento.' }); }
 });
 
+// RANKING DAS CAMPANHAS (competições) — pódio ao vivo do ERP p/ a loja do colaborador (Joe 2026-12-08).
+// Mesma trava de ponto. Mostra só competições ATIVAS, vigentes, do público vendedor/ambos e da loja dele.
+// Por competição devolve o pódio (top 3), a lista (top 10) e a linha "eu" (colocação do próprio colaborador).
+const vendasErpColab = require('../lib/vendasErp');
+function saidaComp(r) {
+  let cfg = {}; try { cfg = r.premio_config ? JSON.parse(r.premio_config) : {}; } catch (e) { cfg = {}; }
+  return { ...r, premio_config: cfg, lojas_sel: r.lojas_sel ? r.lojas_sel.split(',').filter(Boolean) : [], min_para_valer: r.min_para_valer != null ? Number(r.min_para_valer) : null };
+}
+router.get('/colab/competicoes', async (req, res) => {
+  const sess = sessaoColab(req);
+  if (!sess) return res.status(401).json({ erro: 'Sessão expirada. Informe o CPF novamente.' });
+  const c = db.prepare('SELECT id, nome, loja_id, cpf, tangerino_id FROM colaboradores WHERE id=? AND empresa_id=? AND ativo=1').get(sess.colaborador_id, EMP);
+  if (!c) return res.status(403).json({ erro: 'Colaborador inativo.' });
+  const bloq = await gatePontoColab(c);
+  if (bloq) return res.status(423).json({ ponto_bloqueado: true, erro: bloq.erro });
+  const hoje = new Date().toISOString().slice(0, 10);
+  let rows = [];
+  try {
+    rows = db.prepare(`SELECT * FROM competicao WHERE empresa_id=? AND status='ativa'
+        AND (periodo_ini IS NULL OR periodo_ini <= ?) AND (periodo_fim IS NULL OR periodo_fim >= ?)
+        ORDER BY periodo_fim ASC`).all(EMP, hoje, hoje);
+  } catch (e) { return res.json({ ok: true, competicoes: [] }); } // tabela ainda não migrada
+  const comps = rows.map(saidaComp).filter(x => (x.publico === 'vendedor' || x.publico === 'ambos') && (!x.lojas_sel.length || x.lojas_sel.includes(c.loja_id)));
+  const fmt = i => ({ nome: i.nome, pos: i.pos, un: i.un, rs: i.rs, cresc: i.cresc, premio: i.premio, qualificou: i.qualificou, eu: i.colaborador_id === c.id });
+  const out = [];
+  for (const comp of comps) {
+    let rank; try { rank = await vendasErpColab.competicaoRanking(comp); } catch (e) { continue; }
+    let itens = [];
+    if (comp.escopo === 'rede') itens = rank.vendedor_rede || [];
+    else { const lj = (rank.vendedor_loja || []).find(l => l.loja_id === c.loja_id); itens = lj ? lj.itens : []; }
+    const euRow = itens.find(i => i.colaborador_id === c.id) || null;
+    out.push({
+      id: comp.id, nome: comp.nome, periodo_ini: comp.periodo_ini, periodo_fim: comp.periodo_fim,
+      medida: comp.medida, premio_modelo: comp.premio_modelo, escopo: comp.escopo,
+      vinculo_label: comp.vinculo_label || null, total: itens.length,
+      podio: itens.slice(0, 3).map(fmt), lista: itens.slice(0, 10).map(fmt),
+      eu: euRow ? fmt(euRow) : null, erro: rank.erro || null,
+    });
+  }
+  res.json({ ok: true, competicoes: out });
+});
+
+// PBM que o vendedor DEIXOU DE PASSAR + justificativas (Joe 2026-12-08). Mesma trava de ponto.
+// GET: lista os itens elegíveis não passados no PBM, motivos cadastrados e a justificativa já dada.
+// POST: o vendedor registra/atualiza a justificativa de um item (motivo + texto).
+const indErpColab = require('../lib/indicadoresErp');
+async function colabPbmGate(req, res) { // resolve colaborador + trava; devolve c ou null (já respondeu)
+  const sess = sessaoColab(req);
+  if (!sess) { res.status(401).json({ erro: 'Sessão expirada. Informe o CPF novamente.' }); return null; }
+  const c = db.prepare('SELECT id, nome, loja_id, cpf, tangerino_id FROM colaboradores WHERE id=? AND empresa_id=? AND ativo=1').get(sess.colaborador_id, EMP);
+  if (!c) { res.status(403).json({ erro: 'Colaborador inativo.' }); return null; }
+  const bloq = await gatePontoColab(c);
+  if (bloq) { res.status(423).json({ ponto_bloqueado: true, erro: bloq.erro }); return null; }
+  return c;
+}
+router.get('/colab/pbm', async (req, res) => {
+  const c = await colabPbmGate(req, res); if (!c) return;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  try {
+    const itens = await indErpColab.pbmItensNaoPassados(c.id, mes, ano);
+    const motivos = db.prepare('SELECT id, rotulo FROM pbm_justificativa_motivo WHERE empresa_id=? AND ativo=1 ORDER BY ordem, id').all(EMP);
+    const jrows = db.prepare('SELECT erp_itemvenda_id, motivo_id, texto FROM pbm_justificativa WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=?').all(EMP, c.id, mes, ano);
+    const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { motivo_id: j.motivo_id, texto: j.texto }; });
+    res.json({ ok: true, mes, ano, itens: itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null })), motivos, total_valor: itens.reduce((a, i) => a + i.valor, 0), justificados: jrows.length });
+  } catch (e) { console.error('[publico/colab/pbm]', e.message); res.status(500).json({ erro: 'Falha ao buscar os itens de PBM.' }); }
+});
+router.post('/colab/pbm-justificar', async (req, res) => {
+  const c = await colabPbmGate(req, res); if (!c) return;
+  const b = req.body || {};
+  if (!b.itemid) return res.status(400).json({ erro: 'itemid obrigatório' });
+  const mes = parseInt(b.mes), ano = parseInt(b.ano);
+  db.prepare(`INSERT INTO pbm_justificativa
+      (empresa_id, colaborador_id, mes, ano, erp_itemvenda_id, erp_venda_id, erp_embalagem_id, produto, valor, motivo_id, texto, criado_por, criado_em)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?, datetime('now'))
+     ON CONFLICT(empresa_id, erp_itemvenda_id) DO UPDATE SET
+       motivo_id=excluded.motivo_id, texto=excluded.texto, criado_por=excluded.criado_por, criado_em=datetime('now'),
+       mes=excluded.mes, ano=excluded.ano, colaborador_id=excluded.colaborador_id`)
+    .run(EMP, c.id, mes, ano, String(b.itemid), b.vendaid ? String(b.vendaid) : null,
+      b.embalagemid ? String(b.embalagemid) : null, b.produto || null,
+      b.valor != null ? Number(b.valor) : null, b.motivo_id ? Number(b.motivo_id) : null, b.texto || null, c.nome || null);
+  res.json({ ok: true });
+});
+
 module.exports = router;

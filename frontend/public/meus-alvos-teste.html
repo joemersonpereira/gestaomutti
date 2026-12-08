@@ -1,0 +1,384 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Meus Alvos — DEMO</title>
+<style>
+  :root{
+    --bg:#eef0ed;--surface:#fff;--line:#e7e4dc;--fg:#152420;--soft:#6a7772;--soft2:#8b968f;
+    --accent:#0E7C5A;--accent2:#0b6349;--accentd:#0a553f;
+    --bad:#C0392B;--badbg:#fdecea;--warn:#B7791F;--warnbg:#fcf3e2;--ok:#15803d;--okbg:#e7f6ee;
+    --mint:#e8f6f0;--sky:#eaf2fb;--lilac:#f0edfb;--sun:#fdf4e3;
+    --gold:#E7A80B;--silver:#6aa9d8;--bronze:#d98bb0;
+    --sh:0 6px 18px rgba(16,40,32,.07);--sh2:0 2px 8px rgba(16,40,32,.05)
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .app{max-width:540px;margin:0 auto;min-height:100vh}
+  /* HERO */
+  .hero{background:linear-gradient(145deg,#12906a 0%,var(--accent) 42%,var(--accentd) 100%);color:#fff;padding:22px 18px 46px;border-radius:0 0 28px 28px;position:relative;overflow:hidden}
+  .hero:before{content:"";position:absolute;top:-70px;right:-50px;width:190px;height:190px;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%)}
+  .hero:after{content:"";position:absolute;bottom:-40px;left:-30px;width:150px;height:150px;background:radial-gradient(circle,rgba(0,0,0,.10),transparent 70%)}
+  .hbrand{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;opacity:.92;letter-spacing:.2px;position:relative;z-index:1}
+  .hcross{width:18px;height:18px;background:#fff;border-radius:5px;position:relative;flex:none}
+  .hcross:before,.hcross:after{content:"";position:absolute;background:var(--accent);border-radius:1px}
+  .hcross:before{width:9px;height:3px;top:7.5px;left:4.5px}.hcross:after{height:9px;width:3px;left:7.5px;top:4.5px}
+  .hrow{display:flex;align-items:center;gap:12px;margin-top:16px;position:relative;z-index:1}
+  .avatar{width:50px;height:50px;border-radius:16px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;flex:none}
+  .hi{font-size:19px;font-weight:800;line-height:1.2}
+  .hsub{font-size:12.5px;opacity:.9;margin-top:3px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+  .hchip{background:rgba(255,255,255,.2);border-radius:999px;padding:2px 10px;font-weight:700;font-size:11px}
+  .hsair{margin-left:auto;align-self:flex-start;background:rgba(255,255,255,.16);border:0;color:#fff;font-size:12px;font-weight:600;padding:7px 12px;border-radius:999px;cursor:pointer}
+  .htitle{font-size:22px;font-weight:800;position:relative;z-index:1;margin-top:16px}
+  .htsub{font-size:13px;opacity:.9;margin-top:2px;position:relative;z-index:1}
+  .hlogo{height:22px;display:block}
+  /* PBM justificativas */
+  .pbm .it{border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin-top:9px;background:#fbfbf9}
+  .pbm .ith{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+  .pbm .pn{font-weight:700;font-size:13px;line-height:1.25}
+  .pbm .pv{color:var(--bad);font-weight:800;font-size:13px;white-space:nowrap}
+  .pbm .pd{font-size:11px;color:var(--soft2);margin-top:1px}
+  .pbm select,.pbm textarea{width:100%;margin-top:8px;padding:9px 11px;border:1.5px solid var(--line);border-radius:11px;font-size:14px;background:#fff;font-family:inherit}
+  .pbm textarea{min-height:38px;resize:vertical}
+  .pbm .jbtn{margin-top:8px;background:var(--accent);color:#fff;border:0;border-radius:11px;padding:9px 16px;font-weight:700;font-size:13px;cursor:pointer}
+  .pbm .done{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:12px;color:var(--ok);background:var(--okbg);border-radius:10px;padding:8px 10px}
+  .pbm .ed{margin-left:auto;background:none;border:0;color:var(--accent);font-size:12px;cursor:pointer;text-decoration:underline}
+  /* BODY */
+  .body{padding:0 14px 48px;margin-top:-28px;position:relative;z-index:2}
+  .card{background:var(--surface);border-radius:20px;padding:17px;margin-top:14px;box-shadow:var(--sh);border:1px solid rgba(231,228,220,.7)}
+  .card:first-child{margin-top:0}
+  .ttl{display:flex;align-items:center;gap:9px;font-weight:800;font-size:14.5px;margin-bottom:12px}
+  .ic{width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+  .ttl .sub{margin-left:auto;font-weight:400;color:var(--soft2);font-size:11.5px}
+  .lead{margin:0 0 14px;color:var(--soft);font-size:14px}
+  label{display:block;font-size:12.5px;color:var(--soft);margin-bottom:12px}
+  label b{display:block;color:var(--fg);font-weight:700;margin-bottom:5px;font-size:13px}
+  input{width:100%;padding:13px 14px;border:1.5px solid var(--line);border-radius:13px;font-size:16px;background:#fbfbf9}
+  input:focus{outline:0;border-color:var(--accent);background:#fff}
+  .btn{width:100%;background:var(--accent);color:#fff;border:0;border-radius:14px;padding:15px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(14,124,90,.28)}
+  .btn:active{transform:translateY(1px)}.btn:disabled{opacity:.6;box-shadow:none}
+  .btn.sec{background:#fff;color:var(--accent);border:1.5px solid var(--accent);box-shadow:none}
+  .msg{margin-top:11px;color:var(--bad);font-size:13.5px;min-height:18px;text-align:center}
+  .foot{text-align:center;color:var(--soft2);font-size:11px;margin-top:20px}
+  /* premiação */
+  .premio{font-size:44px;font-weight:800;color:var(--accent);line-height:1.04;letter-spacing:-.5px}
+  .muted{color:var(--soft);font-size:12.5px}
+  .tiles{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+  .tile{flex:1;min-width:94px;border-radius:15px;padding:11px 13px;background:var(--mint);border:1px solid #cfe9df}
+  .tile .v{font-size:17px;font-weight:800;color:var(--accent2)}.tile .l{font-size:10.5px;color:var(--soft);margin-top:2px}
+  .ladder{display:flex;gap:8px;margin-top:14px}
+  .lvl{flex:1;text-align:center;border:1.5px solid var(--line);border-radius:14px;padding:10px 4px;font-size:11px;color:var(--soft);background:#fbfbf9}
+  .lvl.on{border-color:var(--accent);background:var(--mint);color:var(--accent2);font-weight:700;box-shadow:0 3px 9px rgba(14,124,90,.14)}
+  .lvl .p{font-size:18px;font-weight:800;color:var(--fg)}.lvl.on .p{color:var(--accent2)}
+  /* metas bar */
+  .mln{display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px}
+  .bar{height:12px;border-radius:7px;background:#edece5;overflow:hidden}
+  .bar>i{display:block;height:100%;background:linear-gradient(90deg,#12a06f,var(--accent));border-radius:7px;transition:width .4s}
+  /* indicadores */
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  .ind{border:1px solid var(--line);border-radius:14px;padding:11px 12px;background:#fbfbf9}
+  .ind .l{font-size:11.5px;color:#43514c}.ind .n{font-size:20px;font-weight:800}.ind .f{font-size:10px;color:#9aa6a1;margin-top:1px}
+  .trava{font-size:12.5px;margin-bottom:12px;padding:10px 12px;border-radius:12px;font-weight:600}
+  .trava.ok{background:var(--okbg);color:var(--ok)}.trava.no{background:var(--badbg);color:var(--bad)}
+  /* conduta */
+  .occ{background:#fdf6f5;border:1px solid #f1dcd7;border-radius:12px;padding:4px 12px;margin-top:2px}
+  .o{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:#5f514e;padding:8px 0;border-bottom:1px solid #f3e3df}
+  .o:last-child{border-bottom:0}.ded{font-weight:800;color:var(--bad);white-space:nowrap}
+  .vazio{color:var(--soft);font-size:13.5px;padding:14px 4px;text-align:center}
+  /* ===== PÓDIO DA CAMPANHA ===== */
+  .camp{background:linear-gradient(160deg,#fffdf7,#fff);border:1px solid #f0e6c8}
+  .camphd{display:flex;align-items:center;gap:9px;margin-bottom:4px}
+  .campnm{font-weight:800;font-size:15px;line-height:1.2}
+  .campmeta{font-size:11.5px;color:var(--soft);margin:2px 0 14px}
+  .podium{display:flex;align-items:flex-end;justify-content:center;gap:9px;margin:6px 0 4px}
+  .pcol{flex:1;max-width:33%;display:flex;flex-direction:column;align-items:center;min-width:0}
+  .pav{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;color:#fff;margin-bottom:5px;box-shadow:0 3px 8px rgba(0,0,0,.15)}
+  .pav.a1{background:var(--gold)}.pav.a2{background:var(--silver)}.pav.a3{background:var(--bronze)}
+  .pname{font-size:11.5px;font-weight:700;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.2}
+  .pname.eu{color:var(--accent)}
+  .pval{font-size:11px;color:var(--soft);margin-bottom:6px;font-weight:600}
+  .ppre{font-size:10.5px;color:var(--accent2);font-weight:800;margin-bottom:4px}
+  .pbar{width:100%;border-radius:12px 12px 0 0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:8px;color:#fff}
+  .pbar.a1{background:linear-gradient(180deg,#f3bf32,var(--gold));height:92px}
+  .pbar.a2{background:linear-gradient(180deg,#8cc0e6,var(--silver));height:70px}
+  .pbar.a3{background:linear-gradient(180deg,#e9aac8,var(--bronze));height:56px}
+  .pbar .med{font-size:20px;line-height:1}.pbar .pos{font-size:12px;font-weight:800;margin-top:2px}
+  .eurow{display:flex;align-items:center;gap:10px;background:var(--mint);border:1px solid #cfe9df;border-radius:14px;padding:11px 13px;margin-top:12px}
+  .eurow .bg{width:34px;height:34px;border-radius:11px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;flex:none}
+  .eurow .pn{font-weight:800;font-size:14px;color:var(--accent2)}
+  .eurow .ps{font-size:11.5px;color:var(--soft)}
+  .eurow .vl{margin-left:auto;text-align:right}
+  .eurow .vl .v{font-weight:800;font-size:15px;color:var(--accent2)}.eurow .vl .l{font-size:10.5px;color:var(--soft)}
+  .ranklist{margin-top:12px;border-top:1px solid #f0ece0;padding-top:4px}
+  .rl{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:13px;border-bottom:1px solid #f4efe3}
+  .rl:last-child{border-bottom:0}
+  .rl .rk{width:22px;text-align:center;font-weight:800;color:var(--soft2);font-size:12px;flex:none}
+  .rl.eu{background:var(--mint);border-radius:10px;padding:8px 8px;border-bottom:0}
+  .rl.eu .nm{color:var(--accent2);font-weight:800}
+  .rl .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rl .vl{font-weight:700;color:var(--fg);white-space:nowrap}
+  .rl .pr{color:var(--accent2);font-weight:800;font-size:11.5px;margin-left:6px;white-space:nowrap}
+</style></head><body>
+<div class="app" id="app"></div>
+<script>
+(function(){
+  "use strict";
+  var app=document.getElementById('app'); var SES=null;
+  function h(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function brl(v){v=Number(v)||0;return v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});}
+  function cor(n){return n==null?'#999':n>=90?'#15803d':n>=75?'#B7791F':'#C0392B';}
+  function saud(){var hh=new Date().getHours();return hh<12?'Bom dia':hh<18?'Boa tarde':'Boa noite';}
+  function prim(nm){return (nm||'').trim().split(/\s+/)[0]||'';}
+  function ini(nm){nm=(nm||'').trim();if(!nm)return '?';var p=nm.split(/\s+/);return (p[0][0]+(p.length>1?p[p.length-1][0]:'')).toUpperCase();}
+  function api(path,opts){opts=opts||{};opts.headers=opts.headers||{};if(SES)opts.headers['x-colab']=SES.token;if(opts.body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body);}return fetch('/api/publico'+path,opts).then(function(r){return r.json().then(function(j){if(!r.ok)throw (j&&j.erro)||'Erro';return j;});});}
+  var MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+
+  // ---------- LOGIN ----------
+  function telaLogin(erro){
+    app.innerHTML=''
+      +'<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div>'
+        +'<div class="htitle">Meus Alvos</div>'
+        +'<div class="htsub">Você faz a Mutti acontecer 💚</div></div>'
+      +'<div class="body"><div class="card">'
+        +'<p class="lead">Digite o seu <b>CPF</b> para ver o seu acompanhamento do mês — sem senha.</p>'
+        +'<label><b>Seu CPF</b><input id="cpf" inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"></label>'
+        +'<button class="btn" id="ent">Entrar</button>'
+        +'<div class="msg" id="msg">'+h(erro||'')+'</div></div>'
+        +'<div class="foot">🔒 Acesso só com o seu CPF · Grupo Mutti</div></div>';
+    var inp=document.getElementById('cpf');
+    inp.oninput=function(){var d=inp.value.replace(/\D/g,'').slice(0,11);inp.value=d.replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})\.(\d{3})(\d)/,'$1.$2.$3').replace(/(\d{3})\.(\d{3})\.(\d{3})(\d)/,'$1.$2.$3-$4');};
+    inp.onkeydown=function(e){if(e.key==='Enter')entrar();};
+    document.getElementById('ent').onclick=entrar; inp.focus();
+  }
+  function entrar(){
+    var cpf=(document.getElementById('cpf').value||'').replace(/\D/g,'');
+    var msg=document.getElementById('msg'), btn=document.getElementById('ent');
+    if(cpf.length!==11){msg.textContent='Digite os 11 dígitos do CPF.';return;}
+    btn.disabled=true;msg.textContent='Entrando…';
+    api('/colab/acesso',{method:'POST',body:{cpf:cpf}}).then(function(s){
+      SES=s; try{sessionStorage.setItem('colab_ses',JSON.stringify(s));}catch(e){} carregar();
+    }).catch(function(e){btn.disabled=false;msg.textContent=e;});
+  }
+  function sair(){SES=null;try{sessionStorage.removeItem('colab_ses');}catch(e){}telaLogin();}
+
+  function hero(d){
+    return '<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div>'
+      +'<div class="hrow"><div class="avatar">'+h(ini(d.nome||d.primeiro_nome))+'</div>'
+        +'<div style="flex:1;min-width:0"><div class="hi">'+saud()+', '+h(prim(d.nome||d.primeiro_nome))+' 👋</div>'
+          +'<div class="hsub"><span class="hchip">Meus Alvos</span><span>'+MES[((d.mes||1)-1)]+'/'+(d.ano||'')+'</span></div></div>'
+        +'<button class="hsair" id="sair">Sair</button></div></div>';
+  }
+
+  function carregar(){
+    app.innerHTML='<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div><div class="htitle">Meus Alvos</div></div>'
+      +'<div class="body"><div class="card vazio">Carregando seu acompanhamento…</div></div>';
+    api('/colab/premio').then(function(d){ render(d); carregarCampanhas(); carregarPbm(); }).catch(function(e){
+      app.innerHTML='<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div><div class="htitle">Meus Alvos</div></div>'
+        +'<div class="body"><div class="card"><div class="msg">'+h(e)+'</div>'
+        +'<button class="btn" id="v" style="margin-top:12px">Tentar de novo</button>'
+        +'<button class="btn sec" id="tc" style="margin-top:9px">Trocar CPF</button></div></div>';
+      document.getElementById('v').onclick=carregar;
+      document.getElementById('tc').onclick=sair;
+    });
+  }
+
+  function render(d){
+    if(!d.tem){
+      app.innerHTML=hero(d)+'<div class="body"><div class="card vazio">O acompanhamento de metas e premiação é dos vendedores. Se você vende e não aparece aqui, fale com o seu gerente.</div></div>';
+      document.getElementById('sair').onclick=sair; return;
+    }
+    // premiação
+    var ep=d.escada_premiacao||{niveis:[]};
+    var ladder=(ep.niveis||[]).map(function(n){return '<div class="lvl'+(n.atual?' on':'')+'"><div class="p">'+n.pct+'%</div>'+h((n.rotulo||'').replace(/\s\d+%$/,''))+'</div>';}).join('');
+    var premio='<div class="card"><div class="ttl"><span class="ic" style="background:var(--sun)">🏆</span>Sua premiação prevista</div>'
+      +'<div class="premio">'+brl(d.total_previsto)+'</div>'
+      +'<div class="muted">premiação de vendas em <b>'+d.premiacao_pct+'%</b>'+(d.eh_perfumista?' · 💄 perfumista':'')+'</div>'
+      +'<div class="tiles">'
+        +'<div class="tile"><div class="v">'+brl(d.premiacao_valor)+'</div><div class="l">vendas</div></div>'
+        +'<div class="tile"><div class="v">'+brl(d.vitaminas_valor)+'</div><div class="l">vitaminas ('+(d.vitaminas_un||0)+' un)</div></div>'
+        +(d.uv_valor?'<div class="tile"><div class="v">'+brl(d.uv_valor)+'</div><div class="l">unid. vendidas</div></div>':'')
+      +'</div>'
+      +(ladder?'<div class="ladder">'+ladder+'</div>':'')
+      +(ep.proximo?'<div class="muted" style="margin-top:10px">⬆ Pro próximo nível ('+ep.proximo.pct+'%) você ganharia <b>'+brl(ep.proximo.ganho_extra)+'</b> a mais.</div>':'')
+      +'</div>';
+    // metas
+    var pm=Math.min(100,Math.max(0,d.pct_meta||0));
+    var metas='<div class="card"><div class="ttl"><span class="ic" style="background:var(--mint)">🎯</span>Sua meta de vendas</div>'
+      +'<div class="mln"><span>Meta</span><span><b>'+(d.pct_meta||0)+'%</b></span></div>'
+      +'<div class="bar"><i style="width:'+pm+'%"></i></div>'
+      +'<div class="mln" style="color:var(--soft);font-size:12px;margin-top:8px"><span>Super meta</span><span>'+(d.pct_super||0)+'%</span></div>'
+      +'</div>';
+    // indicadores
+    var inds=(d.indicadores||[]).map(function(i){
+      return '<div class="ind"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="l">'+h(i.label)+'</span>'
+        +'<span class="n" style="color:'+cor(i.nota)+'">'+(i.nota==null?'—':i.nota)+'</span></div>'
+        +'<div class="f">'+(i.meta!=null?'feito '+(i.realizado||0)+' / meta '+i.meta:'sem meta')+'</div></div>';
+    }).join('');
+    var trava=d.indicadores_trava_ok===false
+      ? '<div class="trava no">⚠ Falta bater um indicador — por isso a premiação está no piso. Veja qual está vermelho.</div>'
+      : '<div class="trava ok">✓ Seus indicadores estão ok para liberar 4% / 5%.</div>';
+    var indCard='<div class="card"><div class="ttl"><span class="ic" style="background:var(--sky)">📊</span>Seus indicadores</div>'+trava+'<div class="grid">'+inds+'</div></div>';
+    // conduta
+    var occ='';
+    if(d.conduta_ocorrencias && d.conduta_ocorrencias.length){
+      var rows=d.conduta_ocorrencias.map(function(o){return '<div class="o"><span>'+o.data.slice(8,10)+'/'+o.data.slice(5,7)+' · '+h(o.motivo)+(o.obs?' — '+h(o.obs):'')+'</span><span class="ded">−'+o.deducao+'</span></div>';}).join('');
+      occ='<div class="card"><div class="ttl"><span class="ic" style="background:var(--badbg)">🧭</span>Ocorrências de conduta<span class="sub">'+d.conduta_ocorrencias.length+'</span></div>'
+        +'<div class="occ">'+rows+'</div><div class="muted" style="margin-top:8px">Registradas pelo supervisor. Fale com ele se discordar.</div></div>';
+    }
+    app.innerHTML=hero(d)+'<div class="body">'
+      +'<div id="campanhas"></div>'
+      +premio+metas+indCard+'<div id="pbm"></div>'+occ
+      +'<div class="foot">Grupo Mutti · Meus Alvos</div></div>';
+    document.getElementById('sair').onclick=sair;
+  }
+
+  // ---------- CAMPANHAS / PÓDIO ----------
+  function valComp(c,i){
+    if(c.medida==='valor') return brl(i.rs);
+    if(c.medida==='crescimento') return i.cresc==null?'—':(i.cresc>0?'+':'')+i.cresc+'%';
+    return (i.un||0)+' un';
+  }
+  function pcol(c,p,cls,medal){
+    if(!p) return '<div class="pcol"></div>';
+    return '<div class="pcol">'
+      +(p.premio?'<div class="ppre">+'+brl(p.premio)+'</div>':'')
+      +'<div class="pav '+cls+'">'+h(ini(p.nome))+'</div>'
+      +'<div class="pname'+(p.eu?' eu':'')+'">'+h(prim(p.nome))+(p.eu?' (você)':'')+'</div>'
+      +'<div class="pval">'+valComp(c,p)+'</div>'
+      +'<div class="pbar '+cls+'"><span class="med">'+medal+'</span><span class="pos">'+p.pos+'º</span></div></div>';
+  }
+  function cardCampanha(c){
+    var by={}; (c.podio||[]).forEach(function(p){by[p.pos]=p;});
+    var podium='<div class="podium">'+pcol(c,by[2],'a2','🥈')+pcol(c,by[1],'a1','🥇')+pcol(c,by[3],'a3','🥉')+'</div>';
+    // linha "você" (se fora do pódio)
+    var eurow='';
+    if(c.eu){
+      if(c.eu.pos>3){
+        eurow='<div class="eurow"><div class="bg">'+c.eu.pos+'º</div>'
+          +'<div style="flex:1;min-width:0"><div class="pn">Você está em '+c.eu.pos+'º de '+c.total+'</div>'
+          +'<div class="ps">'+(c.eu.qualificou?'Dentro da faixa de prêmio 🎁':'Siga subindo! 💪')+'</div></div>'
+          +'<div class="vl"><div class="v">'+valComp(c,c.eu)+'</div><div class="l">'+(c.eu.premio?'+'+brl(c.eu.premio):'seu total')+'</div></div></div>';
+      }
+    } else if(c.total){
+      eurow='<div class="muted" style="margin-top:10px;text-align:center">Você ainda não pontuou nessa campanha. Bora! 🚀</div>';
+    }
+    // lista top 10 (só se tiver mais que 3)
+    var lista='';
+    if((c.lista||[]).length>3){
+      lista='<div class="ranklist">'+c.lista.map(function(i){
+        return '<div class="rl'+(i.eu?' eu':'')+'"><span class="rk">'+i.pos+'º</span>'
+          +'<span class="nm">'+h(prim(i.nome))+(i.eu?' (você)':'')+'</span>'
+          +'<span class="vl">'+valComp(c,i)+'</span>'+(i.premio?'<span class="pr">+'+brl(i.premio)+'</span>':'')+'</div>';
+      }).join('')+'</div>';
+    }
+    var fim=c.periodo_fim?(' · termina '+c.periodo_fim.slice(8,10)+'/'+c.periodo_fim.slice(5,7)):'';
+    var med={valor:'por venda (R$)',unidades:'por unidades',crescimento:'por crescimento %'}[c.medida]||'';
+    var corpo=(c.total? podium+eurow+lista : '<div class="vazio">Ninguém pontuou ainda nessa campanha. Seja o primeiro! 🚀</div>');
+    if(c.erro && !c.total) corpo='<div class="vazio">'+h(c.erro)+'</div>';
+    return '<div class="card camp"><div class="camphd"><span class="ic" style="background:#fdf0cf">🏁</span><span class="campnm">'+h(c.nome)+'</span></div>'
+      +'<div class="campmeta">'+h(c.vinculo_label||med)+(c.escopo==='rede'?' · rede':' · sua loja')+fim+'</div>'
+      +corpo+'</div>';
+  }
+  function carregarCampanhas(){
+    var box=document.getElementById('campanhas'); if(!box) return;
+    api('/colab/competicoes').then(function(r){
+      var cs=(r.competicoes||[]);
+      if(!cs.length){box.innerHTML='';return;}
+      box.innerHTML='<div style="font-weight:800;font-size:13px;color:var(--soft);margin:2px 2px 0;display:flex;align-items:center;gap:6px">🔥 Campanhas rolando</div>'
+        +cs.map(cardCampanha).join('');
+    }).catch(function(){ box.innerHTML=''; });
+  }
+
+  // ---------- PBM (deixou de passar + justificar) ----------
+  var PBM=null;
+  function carregarPbm(){
+    var box=document.getElementById('pbm'); if(!box) return;
+    api('/colab/pbm').then(function(r){ PBM=r; if(!r.itens||!r.itens.length){box.innerHTML='';return;} renderPbm(); })
+      .catch(function(){ box.innerHTML=''; });
+  }
+  function renderPbm(){
+    var box=document.getElementById('pbm'); if(!box||!PBM) return;
+    var motivos=PBM.motivos||[];
+    var faltam=PBM.itens.filter(function(i){return !i.justificativa;}).length;
+    var its=PBM.itens.map(function(i,idx){
+      var dt=i.data?i.data.slice(8,10)+'/'+i.data.slice(5,7):'';
+      var body;
+      if(i.justificativa){
+        var mo=motivos.filter(function(m){return m.id==i.justificativa.motivo_id;})[0];
+        var mnome=(mo&&mo.rotulo)||'Justificado';
+        body='<div class="done">✓ <span>'+h(mnome)+(i.justificativa.texto?' — '+h(i.justificativa.texto):'')+'</span><button class="ed" data-ed="'+idx+'">editar</button></div>';
+      } else {
+        var opts='<option value="">Por que não passou?</option>'+motivos.map(function(m){return '<option value="'+m.id+'">'+h(m.rotulo)+'</option>';}).join('');
+        body='<select data-sel="'+idx+'">'+opts+'</select>'
+          +'<textarea data-txt="'+idx+'" placeholder="Observação (opcional)"></textarea>'
+          +'<button class="jbtn" data-save="'+idx+'">Salvar justificativa</button>';
+      }
+      return '<div class="it"><div class="ith"><span class="pn">'+h(i.produto)+'</span><span class="pv">'+brl(i.valor)+'</span></div>'
+        +'<div class="pd">'+dt+' · '+(i.quantidade||1)+' un</div>'+body+'</div>';
+    }).join('');
+    box.innerHTML='<div class="card pbm"><div class="ttl"><span class="ic" style="background:var(--badbg)">💊</span>PBM que deixou de passar<span class="sub">'+faltam+' a justificar</span></div>'
+      +'<div class="muted" style="margin-bottom:2px">Itens que tinham PBM e saíram sem. Explique o motivo — isso protege o seu indicador.</div>'
+      +its+'</div>';
+    box.querySelectorAll('[data-save]').forEach(function(b){b.onclick=function(){salvarPbm(+b.getAttribute('data-save'),b);};});
+    box.querySelectorAll('[data-ed]').forEach(function(b){b.onclick=function(){PBM.itens[+b.getAttribute('data-ed')].justificativa=null;renderPbm();};});
+  }
+  function salvarPbm(idx,btn){
+    var i=PBM.itens[idx];
+    var sel=document.querySelector('[data-sel="'+idx+'"]');
+    var txt=document.querySelector('[data-txt="'+idx+'"]');
+    var motivo=sel?sel.value:'';
+    if(!motivo){ if(sel){sel.style.borderColor='var(--bad)';} return; }
+    btn.disabled=true;btn.textContent='Salvando…';
+    api('/colab/pbm-justificar',{method:'POST',body:{mes:PBM.mes,ano:PBM.ano,itemid:i.itemid,vendaid:i.vendaid,embalagemid:i.embalagemid,produto:i.produto,valor:i.valor,motivo_id:Number(motivo),texto:txt?txt.value:''}})
+      .then(function(){ i.justificativa={motivo_id:Number(motivo),texto:txt?txt.value:''}; renderPbm(); })
+      .catch(function(e){ btn.disabled=false;btn.textContent='Salvar justificativa'; alert(e); });
+  }
+
+
+  // ===================== DADOS FICTÍCIOS (DEMONSTRAÇÃO) =====================
+  var MOCK_D={tem:true,nome:'Mariana Alves Ferreira',primeiro_nome:'Mariana',mes:12,ano:2026,
+    total_previsto:1842.50,premiacao_pct:3,premiacao_valor:708.00,vitaminas_valor:385.00,vitaminas_un:55,uv_valor:277.50,eh_perfumista:false,
+    escada_premiacao:{niveis:[{pct:3,rotulo:'Piso 3%',atual:true},{pct:4,rotulo:'Meta 4%',atual:false},{pct:5,rotulo:'Super 5%',atual:false}],
+      proximo:{pct:4,ganho_extra:236.00}},
+    pct_meta:112,pct_super:103,
+    indicadores:[{label:'Identificação',nota:88,meta:80,realizado:88},{label:'Vitaminas',nota:100,meta:40,realizado:55},
+      {label:'PBM',nota:76,meta:85,realizado:76},{label:'Campanhas',nota:95,meta:50,realizado:62},{label:'Conduta',nota:85,meta:100,realizado:85}],
+    indicadores_trava_ok:false,
+    conduta_ocorrencias:[{data:'2026-12-03',motivo:'Atraso / fora do horário',obs:'15 min',deducao:10},
+      {data:'2026-12-06',motivo:'Tarefa/aviso atrasado',obs:'checklist da tarde',deducao:5}]};
+  var MOCK_COMPS=[
+    {id:'c1',nome:'Desafio Vitaminas de Dezembro',vinculo_label:'Vitaminas & Suplementos',escopo:'loja',medida:'unidades',periodo_fim:'2026-12-31',total:9,
+      podio:[{pos:1,nome:'Carla Souza',un:142,premio:300,eu:false,qualificou:true},
+             {pos:2,nome:'Mariana Alves Ferreira',un:128,premio:200,eu:true,qualificou:true},
+             {pos:3,nome:'Pedro Henrique Lima',un:97,premio:100,eu:false,qualificou:true}],
+      lista:[{pos:1,nome:'Carla Souza',un:142,premio:300,eu:false},{pos:2,nome:'Mariana Alves Ferreira',un:128,premio:200,eu:true},
+             {pos:3,nome:'Pedro Henrique Lima',un:97,premio:100,eu:false},{pos:4,nome:'Ana Beatriz',un:74,premio:0,eu:false},
+             {pos:5,nome:'Lucas Martins',un:61,premio:0,eu:false}],
+      eu:{pos:2,un:128,premio:200,eu:true,qualificou:true}},
+    {id:'c2',nome:'Corrida Dermocosméticos',vinculo_label:'La Roche-Posay',escopo:'rede',medida:'valor',periodo_fim:'2026-12-20',total:34,
+      podio:[{pos:1,nome:'Rafael Dias',rs:8450,premio:500,eu:false,qualificou:true},
+             {pos:2,nome:'Juliana Reis',rs:7980,premio:300,eu:false,qualificou:true},
+             {pos:3,nome:'Bruno Castro',rs:7120,premio:150,eu:false,qualificou:true}],
+      lista:[{pos:1,nome:'Rafael Dias',rs:8450,premio:500,eu:false},{pos:2,nome:'Juliana Reis',rs:7980,premio:300,eu:false},
+             {pos:3,nome:'Bruno Castro',rs:7120,premio:150,eu:false},{pos:4,nome:'Camila Nunes',rs:6540,premio:0,eu:false},
+             {pos:5,nome:'Diego Alves',rs:5890,premio:0,eu:false},{pos:6,nome:'Fernanda Rocha',rs:4760,premio:0,eu:false},
+             {pos:7,nome:'Mariana Alves Ferreira',rs:4210,premio:0,eu:true}],
+      eu:{pos:7,rs:4210,premio:0,eu:true,qualificou:true}}];
+  var MOCK_PBM={mes:12,ano:2026,total_valor:62.90,justificados:1,
+    motivos:[{id:1,rotulo:'Cliente com pressa'},{id:2,rotulo:'Cliente recusou o cadastro'},{id:3,rotulo:'Sistema/PBM fora do ar'},{id:4,rotulo:'Preço melhor sem PBM'}],
+    itens:[{itemid:'1',produto:'LOSARTANA POTÁSSICA 50MG C/30',data:'2026-12-04',quantidade:1,valor:18.90,justificativa:null},
+           {itemid:'2',produto:'SINVASTATINA 20MG C/30',data:'2026-12-05',quantidade:2,valor:31.60,justificativa:{motivo_id:2,texto:'Cliente não quis se cadastrar'}},
+           {itemid:'3',produto:'METFORMINA 850MG C/30',data:'2026-12-06',quantidade:1,valor:12.40,justificativa:null}]};
+  function demo(){
+    SES={token:'demo'};
+    render(MOCK_D);
+    var box=document.getElementById('campanhas');
+    if(box){box.innerHTML='<div style="font-weight:800;font-size:13px;color:var(--soft);margin:2px 2px 0;display:flex;align-items:center;gap:6px">🔥 Campanhas rolando</div>'+MOCK_COMPS.map(cardCampanha).join('');}
+    PBM=MOCK_PBM; renderPbm();
+    var b=document.querySelector('.body');
+    if(b){var n=document.createElement('div');n.innerHTML='<div style="background:#fff3cd;border:1px solid #f0e0a0;color:#8a6d1b;border-radius:12px;padding:10px 12px;font-size:12.5px;font-weight:600;margin-bottom:2px">🧪 Página de demonstração — dados fictícios, só para visualizar o layout.</div>';b.insertBefore(n.firstChild,b.firstChild);}
+  }
+  sair=demo;
+  salvarPbm=function(idx){var i=PBM.itens[idx];var sel=document.querySelector('[data-sel="'+idx+'"]');var txt=document.querySelector('[data-txt="'+idx+'"]');var m=sel?sel.value:'';if(!m){if(sel)sel.style.borderColor='var(--bad)';return;}i.justificativa={motivo_id:Number(m),texto:txt?txt.value:''};renderPbm();};
+  demo();
+
+})();
+</script>
+</body></html>

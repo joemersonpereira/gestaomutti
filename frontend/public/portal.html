@@ -1,47 +1,104 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="pt-BR"><head><meta charset="utf8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Portal do Colaborador — Mutti</title>
 <style>
-  :root{--bg:#f5f3ef;--surface:#fff;--line:#ddd8cf;--fg:#1c2a2e;--soft:#5d6b6e;--accent:#0E7C5A;--falta:#c0392b;--sobra:#B7791F}
-  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,sans-serif;line-height:1.5}
-  .wrap{max-width:640px;margin:0 auto;padding:20px 14px 60px}
-  h1{font-size:21px;text-align:center;margin:8px 0 2px}
-  .sub{text-align:center;color:var(--soft);font-size:13px;margin-bottom:6px}
-  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:14px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
-  label{display:block;font-size:13px;color:var(--soft);margin-bottom:12px}
-  label b{display:block;color:var(--fg);font-weight:600;margin-bottom:3px}
-  input,select{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:9px;font-size:16px}
-  .btn{width:100%;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:14px;font-size:16px;font-weight:700;cursor:pointer;margin-top:4px}
-  .btn.sec{background:#fff;color:var(--accent);border:1px solid var(--accent)}
-  .msg{margin-top:10px;color:#b45309;font-size:14px;min-height:18px}
-  .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-  .top .nome{font-weight:800;font-size:17px}
-  .chip{font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;background:#eef6f3;color:var(--accent)}
-  .sair{margin-left:auto;background:none;border:0;color:var(--soft);font-size:13px;cursor:pointer;text-decoration:underline}
-  .saldo{font-size:40px;font-weight:800;color:var(--accent);line-height:1.1}
-  .ttl{font-weight:700;font-size:14px;margin-bottom:8px}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid #f0ece4}
-  th{color:var(--soft);font-weight:600;font-size:11.5px}
-  .r{text-align:right}.falta{color:var(--falta);font-weight:700}.sobra{color:var(--sobra);font-weight:700}
-  .pts.pos{color:var(--accent);font-weight:700}.pts.neg{color:var(--falta);font-weight:700}
-  .resumo{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-  .box{flex:1;min-width:120px;background:#faf8f4;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-  .box .v{font-size:19px;font-weight:800}.box .l{font-size:11px;color:var(--soft)}
-  .vazio{color:var(--soft);font-size:13px;padding:10px 2px}
-  .status{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px}
-  .st-ok{background:#e7f6ee;color:#15803d}.st-nao{background:#fdeee0;color:#b45309}.st-sem{background:#f1f1f1;color:#777}
-  .up{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 2px}
-  .up .tbtn{flex:1;min-width:110px;background:#fff;border:1px solid var(--accent);color:var(--accent);border-radius:9px;padding:11px;font-weight:700;font-size:13.5px;cursor:pointer;text-align:center}
-  .anx{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #f0ece4;font-size:13px}
-  .anx .del{margin-left:auto;background:none;border:0;color:var(--falta);cursor:pointer;font-size:14px}
-  .tg{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;background:#eef6f3;color:var(--accent)}
-  @media(max-width:480px){.saldo{font-size:34px}}
+  :root{
+    --bg:#eef0ed;--surface:#fff;--line:#e7e4dc;--fg:#152420;--soft:#6a7772;--soft2:#8b968f;
+    --accent:#0E7C5A;--accent2:#0b6349;--accentd:#0a553f;
+    --falta:#C0392B;--faltabg:#fdecea;--sobra:#B7791F;--sobrabg:#fcf3e2;
+    --ok:#15803d;--okbg:#e7f6ee;--naobg:#fdf0e1;--nao:#b45309;
+    --mint:#e8f6f0;--sky:#eaf2fb;--lilac:#f0edfb;--sun:#fdf4e3;
+    --sh:0 6px 18px rgba(16,40,32,.07);--sh2:0 2px 8px rgba(16,40,32,.05)
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased}
+  .app{max-width:540px;margin:0 auto;min-height:100vh;position:relative}
+  /* ---- HERO ---- */
+  .hero{background:linear-gradient(145deg,#12906a 0%,var(--accent) 42%,var(--accentd) 100%);color:#fff;padding:22px 18px 46px;border-radius:0 0 28px 28px;position:relative;overflow:hidden}
+  .hero:before{content:"";position:absolute;top:-70px;right:-50px;width:190px;height:190px;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%);pointer-events:none}
+  .hero:after{content:"";position:absolute;bottom:-40px;left:-30px;width:150px;height:150px;background:radial-gradient(circle,rgba(0,0,0,.10),transparent 70%);pointer-events:none}
+  .hbrand{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;opacity:.92;letter-spacing:.2px;position:relative;z-index:1}
+  .hcross{width:18px;height:18px;background:#fff;border-radius:5px;position:relative;flex:none}
+  .hcross:before,.hcross:after{content:"";position:absolute;background:var(--accent);border-radius:1px}
+  .hcross:before{width:9px;height:3px;top:7.5px;left:4.5px}.hcross:after{height:9px;width:3px;left:7.5px;top:4.5px}
+  .hrow{display:flex;align-items:center;gap:12px;margin-top:16px;position:relative;z-index:1}
+  .avatar{width:50px;height:50px;border-radius:16px;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.28);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;flex:none;backdrop-filter:blur(2px)}
+  .hi{font-size:19px;font-weight:800;line-height:1.2}
+  .hsub{font-size:12.5px;opacity:.9;margin-top:3px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+  .hchip{background:rgba(255,255,255,.2);border-radius:999px;padding:2px 10px;font-weight:700;font-size:11px}
+  .hsair{margin-left:auto;align-self:flex-start;background:rgba(255,255,255,.16);border:0;color:#fff;font-size:12px;font-weight:600;padding:7px 12px;border-radius:999px;cursor:pointer}
+  .htitle{font-size:22px;font-weight:800;position:relative;z-index:1}
+  .htsub{font-size:13px;opacity:.9;margin-top:2px;position:relative;z-index:1}
+  .hlogo{height:22px;display:block}
+  /* ---- BODY ---- */
+  .body{padding:0 14px 48px;margin-top:-28px;position:relative;z-index:2}
+  .card{background:var(--surface);border-radius:20px;padding:17px;margin-top:14px;box-shadow:var(--sh);border:1px solid rgba(231,228,220,.7)}
+  .card:first-child{margin-top:0}
+  .ttl{display:flex;align-items:center;gap:9px;font-weight:800;font-size:14.5px;margin-bottom:12px}
+  .ic{width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:15px;flex:none}
+  .ttl .sub{margin-left:auto;font-weight:400;color:var(--soft2);font-size:11.5px}
+  /* login */
+  .lead{margin:0 0 14px;color:var(--soft);font-size:14px}
+  label{display:block;font-size:12.5px;color:var(--soft);margin-bottom:12px}
+  label b{display:block;color:var(--fg);font-weight:700;margin-bottom:5px;font-size:13px}
+  input,select{width:100%;padding:13px 14px;border:1.5px solid var(--line);border-radius:13px;font-size:16px;background:#fbfbf9;transition:border-color .15s}
+  input:focus,select:focus{outline:0;border-color:var(--accent);background:#fff}
+  .btn{width:100%;background:var(--accent);color:#fff;border:0;border-radius:14px;padding:15px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(14,124,90,.28);transition:transform .08s,box-shadow .15s}
+  .btn:active{transform:translateY(1px)}
+  .btn:disabled{opacity:.6;box-shadow:none}
+  .msg{margin-top:11px;color:var(--nao);font-size:13.5px;min-height:18px}
+  /* pontos / saldo */
+  .saldo{font-size:44px;font-weight:800;color:var(--accent);line-height:1.05;letter-spacing:-.5px}
+  .saldo small{font-size:15px;color:var(--soft);font-weight:700}
+  /* stat tiles */
+  .tiles{display:flex;gap:10px;margin-bottom:12px}
+  .tile{flex:1;border-radius:15px;padding:12px 13px;border:1px solid transparent}
+  .tile .v{font-size:21px;font-weight:800;line-height:1.1}
+  .tile .l{font-size:11px;font-weight:600;opacity:.85;margin-top:2px}
+  .t-falta{background:var(--faltabg);color:var(--falta);border-color:#f6d9d4}
+  .t-sobra{background:var(--sobrabg);color:var(--sobra);border-color:#f3e3c4}
+  .t-mint{background:var(--mint);color:var(--accent2);border-color:#cfe9df}
+  /* tables */
+  .tb{width:100%;border-collapse:collapse;font-size:13px}
+  .tb th,.tb td{text-align:left;padding:9px 6px;border-bottom:1px solid #f1eee7}
+  .tb th{color:var(--soft2);font-weight:700;font-size:10.5px;text-transform:uppercase;letter-spacing:.3px}
+  .tb tr:last-child td{border-bottom:0}
+  .r{text-align:right}
+  .falta{color:var(--falta);font-weight:700}.sobra{color:var(--sobra);font-weight:700}
+  .pts.pos{color:var(--accent);font-weight:800}.pts.neg{color:var(--falta);font-weight:800}
+  .vazio{color:var(--soft);font-size:13.5px;padding:14px 4px;text-align:center}
+  .vazio.big{padding:22px 10px}
+  /* status pills */
+  .pill{font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;display:inline-block}
+  .p-ok{background:var(--okbg);color:var(--ok)}.p-nao{background:var(--naobg);color:var(--nao)}.p-sem{background:#eef0f0;color:#788}
+  .p-fech{background:#eceff2;color:#5a6672}.p-abre{background:var(--okbg);color:var(--ok)}
+  /* operador row */
+  .orow{display:flex;align-items:center;gap:11px;padding:11px 2px;border-bottom:1px solid #f1eee7}
+  .orow:last-child{border-bottom:0}
+  .oav{width:34px;height:34px;border-radius:11px;background:var(--sky);color:#2b6cb0;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;flex:none}
+  .oinfo{flex:1;min-width:0}
+  .oname{font-weight:700;font-size:14px}
+  .ometa{font-size:11.5px;color:var(--soft);margin-top:1px;display:flex;gap:6px;align-items:center}
+  /* upload tiles */
+  .up{display:flex;gap:9px;margin:2px 0 13px}
+  .tbtn{flex:1;border:0;border-radius:15px;padding:14px 8px;font-weight:800;font-size:13px;cursor:pointer;text-align:center;display:flex;flex-direction:column;align-items:center;gap:5px;transition:transform .08s}
+  .tbtn:active{transform:translateY(1px)}
+  .tbtn .e{font-size:19px}
+  .tb-dep{background:var(--mint);color:var(--accent2)}
+  .tb-des{background:var(--sun);color:var(--sobra)}
+  .tb-rec{background:var(--lilac);color:#6b4ea8}
+  .anx{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid #f1eee7;font-size:13.5px}
+  .anx:last-of-type{border-bottom:0}
+  .tg{font-size:10.5px;font-weight:800;padding:3px 9px;border-radius:7px;flex:none}
+  .tg-dep{background:var(--mint);color:var(--accent2)}.tg-des{background:var(--sun);color:var(--sobra)}.tg-rec{background:var(--lilac);color:#6b4ea8}
+  .anx .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .anx .vr{color:var(--accent);font-size:12px;font-weight:700;text-decoration:none}
+  .anx .del{background:none;border:0;color:var(--falta);cursor:pointer;font-size:15px;padding:2px 4px}
+  .datebar{display:flex;align-items:center;gap:10px;background:#fff;border-radius:16px;padding:10px 14px;margin-top:14px;box-shadow:var(--sh2);border:1px solid rgba(231,228,220,.7)}
+  .datebar b{font-size:13px;white-space:nowrap}
+  .datebar input{border:0;background:transparent;padding:4px 0;font-weight:700;font-size:15px;color:var(--accent)}
+  .foot{text-align:center;color:var(--soft2);font-size:11px;margin-top:20px}
 </style></head><body>
-<div class="wrap">
-  <h1>🏥 Portal do Colaborador</h1>
-  <div class="sub">Grupo Mutti</div>
-  <div id="app"></div>
-</div>
+<div class="app" id="app"></div>
 <script>
 (function(){
   "use strict";
@@ -50,15 +107,23 @@
   function h(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
   function brl(v){v=Number(v)||0;return v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});}
   function dbr(d){return d?String(d).slice(0,10).split('-').reverse().join('/'):'';}
+  function saud(){var hh=new Date().getHours();return hh<12?'Bom dia':hh<18?'Boa tarde':'Boa noite';}
+  function ini(nm){nm=(nm||'').trim();if(!nm)return '?';var p=nm.split(/\s+/);return (p[0][0]+(p.length>1?p[p.length-1][0]:'')).toUpperCase();}
+  function prim(nm){return (nm||'').trim().split(/\s+/)[0]||'';}
   function api(path,opts){opts=opts||{};opts.headers=opts.headers||{};if(SES)opts.headers['x-portal']=SES.token;if(opts.body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body);}return fetch('/api/portal'+path,opts).then(function(r){return r.json().then(function(j){if(!r.ok)throw (j&&j.erro)||'Erro';return j;});});}
 
-  // ---- tela de entrada (CPF) ----
+  // ---------- LOGIN ----------
   function telaLogin(erro){
-    app.innerHTML='<div class="card">'
-      +'<p style="margin-top:0">Entre com o seu <b>CPF</b> para ver seus pontos e suas diferenças de caixa. Gerente: acompanhe os caixas e anexe depósitos/despesas da loja.</p>'
-      +'<label><b>CPF</b><input id="cpf" inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"></label>'
-      +'<button class="btn" id="ent">Entrar</button>'
-      +'<div class="msg" id="msg">'+h(erro||'')+'</div></div>';
+    app.innerHTML=''
+      +'<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div>'
+        +'<div class="htitle" style="margin-top:16px">Portal do Colaborador</div>'
+        +'<div class="htsub">Tudo da sua loja num só lugar 📲</div></div>'
+      +'<div class="body"><div class="card">'
+        +'<p class="lead">Entre com o seu <b>CPF</b> para ver seus pontos e diferenças de caixa. Gerente: acompanhe os caixas e anexe depósitos e despesas da loja.</p>'
+        +'<label><b>Seu CPF</b><input id="cpf" inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"></label>'
+        +'<button class="btn" id="ent">Entrar</button>'
+        +'<div class="msg" id="msg">'+h(erro||'')+'</div></div>'
+        +'<div class="foot">🔒 Acesso só com o seu CPF · Grupo Mutti</div></div>';
     var inp=document.getElementById('cpf');
     inp.oninput=function(){var d=inp.value.replace(/\D/g,'').slice(0,11);inp.value=d.replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})\.(\d{3})(\d)/,'$1.$2.$3').replace(/(\d{3})\.(\d{3})\.(\d{3})(\d)/,'$1.$2.$3-$4');};
     inp.onkeydown=function(e){if(e.key==='Enter')entrar();};
@@ -76,80 +141,95 @@
     }).catch(function(e){btn.disabled=false;msg.textContent=e;});
   }
   function sair(){SES=null;try{sessionStorage.removeItem('portal_ses');}catch(e){}telaLogin();}
-  function topo(extra){
-    return '<div class="card"><div class="top"><span class="nome">'+h(SES.apelido||SES.nome)+'</span>'
-      +'<span class="chip">'+(SES.papel==='gerente'?'Gerente':'Caixa')+'</span>'
-      +(SES.loja?'<span style="color:var(--soft);font-size:13px">'+h(SES.loja)+'</span>':'')
-      +'<button class="sair" id="sair">sair</button></div>'+(extra||'')+'</div>';
+
+  function hero(){
+    var papel=SES.papel==='gerente'?'Gerente':'Caixa';
+    return '<div class="hero"><div class="hbrand"><img src="logo-mutti-white.svg" alt="Grupo Mutti" class="hlogo"></div>'
+      +'<div class="hrow"><div class="avatar">'+h(ini(SES.apelido||SES.nome))+'</div>'
+        +'<div style="flex:1;min-width:0"><div class="hi">'+saud()+', '+h(prim(SES.apelido||SES.nome))+' 👋</div>'
+          +'<div class="hsub"><span class="hchip">'+papel+'</span>'+(SES.loja?'<span>'+h(SES.loja)+'</span>':'')+'</div></div>'
+        +'<button class="hsair" id="sair">Sair</button></div></div>';
   }
 
-  // ---- CAIXA: pontos + diferenças ----
+  // ---------- CAIXA ----------
   function telaCaixa(){
-    app.innerHTML=topo('<div class="vazio">Carregando…</div>');
+    app.innerHTML=hero()+'<div class="body"><div class="card vazio big">Carregando…</div></div>';
     document.getElementById('sair').onclick=sair;
-    api('/meu-resumo').then(function(d){renderCaixa(d);}).catch(function(e){app.innerHTML=topo('<div class="msg">'+h(e)+'</div>');document.getElementById('sair').onclick=sair;});
+    api('/meu-resumo').then(renderCaixa).catch(function(e){
+      app.innerHTML=hero()+'<div class="body"><div class="card"><div class="msg">'+h(e)+'</div></div></div>';
+      document.getElementById('sair').onclick=sair;
+    });
   }
   function renderCaixa(d){
     var p=d.pontos||{saldo:0,lancamentos:[]};
-    var ptsRows=(p.lancamentos||[]).map(function(l){return '<tr><td>'+dbr(l.criado_em)+'</td><td>'+h(l.descricao||l.tipo)+'</td>'
+    var ptsRows=(p.lancamentos||[]).slice(0,30).map(function(l){return '<tr><td>'+dbr(l.criado_em)+'</td><td>'+h(l.descricao||l.tipo)+'</td>'
       +'<td class="r pts '+(l.pontos>=0?'pos':'neg')+'">'+(l.pontos>=0?'+':'')+l.pontos+'</td></tr>';}).join('');
     var dif=d.diferencas||[]; var rd=d.resumoDif||{};
-    var difRows=dif.map(function(x){return '<tr><td>'+dbr(x.data)+'</td><td class="'+(x.tipo==='falta'?'falta':'sobra')+'">'+(x.tipo==='falta'?'Falta':'Sobra')+'</td>'
-      +'<td class="r '+(x.tipo==='falta'?'falta':'sobra')+'">'+brl(x.valor)+'</td><td>'+h(x.observacao||'')+'</td></tr>';}).join('');
-    app.innerHTML=topo('')
-      +'<div class="card"><div class="ttl">⭐ Meus pontos</div>'
-        +'<div class="saldo">'+(Number(p.saldo)||0).toLocaleString('pt-BR')+' <span style="font-size:15px;color:var(--soft);font-weight:600">pts</span></div>'
-        +(ptsRows?'<table style="margin-top:10px"><thead><tr><th>Data</th><th>Lançamento</th><th class="r">Pontos</th></tr></thead><tbody>'+ptsRows+'</tbody></table>':'<div class="vazio">Sem lançamentos de pontos ainda.</div>')
+    var difRows=dif.map(function(x){return '<tr><td>'+dbr(x.data)+'</td><td><span class="pill '+(x.tipo==='falta'?'p-nao':'p-sem')+'">'+(x.tipo==='falta'?'Falta':'Sobra')+'</span></td>'
+      +'<td class="r '+(x.tipo==='falta'?'falta':'sobra')+'">'+brl(x.valor)+'</td><td style="color:var(--soft)">'+h(x.observacao||'')+'</td></tr>';}).join('');
+    var difBody = !d.erpVinculado
+        ? '<div class="vazio">Não consegui vincular seu usuário no sistema de caixa agora. Fale com o RH se isso persistir.</div>'
+        : (dif.length
+          ? '<div class="tiles"><div class="tile t-falta"><div class="v">'+brl(rd.valorFalta)+'</div><div class="l">'+rd.faltas+' falta(s)</div></div>'
+            +'<div class="tile t-sobra"><div class="v">'+brl(rd.valorSobra)+'</div><div class="l">'+rd.sobras+' sobra(s)</div></div></div>'
+            +'<table class="tb"><thead><tr><th>Data</th><th>Tipo</th><th class="r">Valor</th><th>Obs.</th></tr></thead><tbody>'+difRows+'</tbody></table>'
+          : '<div class="vazio big">🎉 Nenhuma diferença de caixa no período.<br>Mandou bem!</div>');
+    app.innerHTML=hero()+'<div class="body">'
+      +'<div class="card"><div class="ttl"><span class="ic" style="background:var(--sun)">⭐</span>Meus pontos</div>'
+        +'<div class="saldo">'+(Number(p.saldo)||0).toLocaleString('pt-BR')+' <small>pts</small></div>'
+        +(ptsRows?'<table class="tb" style="margin-top:12px"><thead><tr><th>Data</th><th>Lançamento</th><th class="r">Pontos</th></tr></thead><tbody>'+ptsRows+'</tbody></table>':'<div class="vazio">Sem lançamentos de pontos ainda.</div>')
       +'</div>'
-      +'<div class="card"><div class="ttl">💵 Minhas diferenças de caixa <span style="font-weight:400;color:var(--soft);font-size:12px">(últimos 90 dias)</span></div>'
-        +(d.erpVinculado? (dif.length?
-          '<div class="resumo"><div class="box"><div class="v falta">'+brl(rd.valorFalta)+'</div><div class="l">'+rd.faltas+' falta(s)</div></div>'
-          +'<div class="box"><div class="v sobra">'+brl(rd.valorSobra)+'</div><div class="l">'+rd.sobras+' sobra(s)</div></div></div>'
-          +'<table><thead><tr><th>Data</th><th>Tipo</th><th class="r">Valor</th><th>Obs.</th></tr></thead><tbody>'+difRows+'</tbody></table>'
-          :'<div class="vazio">🎉 Nenhuma diferença de caixa no período. Mandou bem!</div>')
-          :'<div class="vazio">Não consegui vincular seu usuário no sistema de caixa agora. Fale com o RH se isso persistir.</div>')
-      +'</div>';
+      +'<div class="card"><div class="ttl"><span class="ic" style="background:var(--faltabg)">💵</span>Diferenças de caixa<span class="sub">últimos 90 dias</span></div>'
+        +difBody+'</div>'
+      +'<div class="foot">Grupo Mutti · Portal do Colaborador</div></div>';
     document.getElementById('sair').onclick=sair;
   }
 
-  // ---- GERENTE: caixas da loja + anexos ----
+  // ---------- GERENTE ----------
   function telaGerente(){
-    app.innerHTML=topo('<label style="margin:8px 0 0"><b>Dia</b><input type="date" id="data" value="'+dataSel+'"></label>')+'<div id="g"><div class="card vazio">Carregando…</div></div>';
+    app.innerHTML=hero()
+      +'<div class="body"><div class="datebar"><b>📅 Dia</b><input type="date" id="data" value="'+dataSel+'"></div>'
+      +'<div id="g"><div class="card vazio big">Carregando…</div></div>'
+      +'<div class="foot">Grupo Mutti · Portal do Colaborador</div></div>';
     document.getElementById('sair').onclick=sair;
     document.getElementById('data').onchange=function(e){dataSel=e.target.value||hoje();carregarGerente();};
     carregarGerente();
   }
   function carregarGerente(){
-    var g=document.getElementById('g'); g.innerHTML='<div class="card vazio">Carregando…</div>';
-    api('/caixas?data='+encodeURIComponent(dataSel)).then(function(d){renderGerente(d);}).catch(function(e){g.innerHTML='<div class="card msg">'+h(e)+'</div>';});
+    var g=document.getElementById('g'); g.innerHTML='<div class="card vazio big">Carregando…</div>';
+    api('/caixas?data='+encodeURIComponent(dataSel)).then(renderGerente).catch(function(e){g.innerHTML='<div class="card"><div class="msg">'+h(e)+'</div></div>';});
   }
   function renderGerente(d){
     var g=document.getElementById('g');
     var ses=d.sessoes||[];
     var sesRows=ses.map(function(s){
-      var cls=s.status==='ok'?'st-ok':s.status==='nao_informado'?'st-nao':'st-sem';
+      var cls=s.status==='ok'?'p-ok':s.status==='nao_informado'?'p-nao':'p-sem';
       var rot=s.status==='ok'?'conferido':s.status==='nao_informado'?'não informado':'sem vínculo';
       var hora=s.inicio?new Date(s.inicio).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
-      var fech=s.fechado?'<span class="status st-ok" style="background:#eef1f4;color:#555">fechado</span>':'<span class="status st-nao">aberto</span>';
-      return '<tr><td>'+h(s.operador||s.colaboradorNome||'—')+'</td><td>'+hora+' '+fech+'</td>'
-        +'<td><span class="status '+cls+'">'+rot+'</span></td></tr>';
+      var fech=s.fechado?'<span class="pill p-fech">fechado</span>':'<span class="pill p-abre">aberto</span>';
+      var nm=s.operador||s.colaboradorNome||'—';
+      return '<div class="orow"><div class="oav">'+h(ini(nm))+'</div>'
+        +'<div class="oinfo"><div class="oname">'+h(nm)+'</div>'
+          +'<div class="ometa">'+(hora?'abriu '+hora+' · ':'')+fech+'</div></div>'
+        +'<span class="pill '+cls+'">'+rot+'</span></div>';
     }).join('');
     var anx=d.anexos||[];
-    var anxRows=anx.map(function(a){return '<div class="anx"><span class="tg">'+({deposito:'depósito',despesa:'despesa',recarga:'recarga'}[a.tipo]||a.tipo)+'</span>'
-      +'<span>'+h(a.descricao||a.nome||'')+(a.valor!=null?' · '+brl(a.valor):'')+'</span>'
-      +(a.tem_foto?'<a href="/api/portal/anexo/'+a.id+'/arquivo?portal='+SES.token+'" target="_blank" style="color:var(--accent);font-size:12px">ver</a>':'')
+    var tgcls={deposito:'tg-dep',despesa:'tg-des',recarga:'tg-rec'};
+    var tglbl={deposito:'depósito',despesa:'despesa',recarga:'recarga'};
+    var anxRows=anx.map(function(a){return '<div class="anx"><span class="tg '+(tgcls[a.tipo]||'tg-dep')+'">'+(tglbl[a.tipo]||a.tipo)+'</span>'
+      +'<span class="nm">'+h(a.descricao||a.nome||'')+(a.valor!=null?' · '+brl(a.valor):'')+'</span>'
+      +(a.tem_foto?'<a class="vr" href="/api/portal/anexo/'+a.id+'/arquivo?portal='+SES.token+'" target="_blank">ver</a>':'')
       +'<button class="del" data-id="'+a.id+'">🗑</button></div>';}).join('');
     var r=d.resumo||{};
-    g.innerHTML='<div class="card"><div class="ttl">🧾 Caixas do dia '+dbr(d.data)+'</div>'
-      +(ses.length?'<table><thead><tr><th>Operador</th><th>Abertura</th><th>Situação</th></tr></thead><tbody>'+sesRows+'</tbody></table>'
-        :'<div class="vazio">Nenhuma sessão de caixa encontrada nesse dia.</div>')
-      +(r&&r.sessoes!=null?'<div style="font-size:12px;color:var(--soft);margin-top:8px">'+r.sessoes+' sessão(ões) · '+r.ok+' conferidas · '+r.naoInformado+' não informadas</div>':'')
+    g.innerHTML='<div class="card"><div class="ttl"><span class="ic" style="background:var(--sky)">🧾</span>Caixas do dia<span class="sub">'+dbr(d.data)+'</span></div>'
+      +(ses.length?sesRows:'<div class="vazio big">Nenhuma sessão de caixa nesse dia.</div>')
+      +(r&&r.sessoes!=null?'<div style="font-size:12px;color:var(--soft);margin-top:11px;padding-top:11px;border-top:1px solid #f1eee7">'+r.sessoes+' sessão(ões) · '+r.ok+' conferidas · '+r.naoInformado+' não informadas</div>':'')
       +'</div>'
-      +'<div class="card"><div class="ttl">📎 Depósitos e despesas da loja — '+dbr(d.data)+'</div>'
+      +'<div class="card"><div class="ttl"><span class="ic" style="background:var(--mint)">📎</span>Depósitos e despesas<span class="sub">'+dbr(d.data)+'</span></div>'
       +'<div class="up">'
-        +'<div class="tbtn" data-tp="deposito">+ Depósito</div>'
-        +'<div class="tbtn" data-tp="despesa">+ Despesa</div>'
-        +'<div class="tbtn" data-tp="recarga">+ Recarga</div>'
+        +'<button class="tbtn tb-dep" data-tp="deposito"><span class="e">🏦</span>Depósito</button>'
+        +'<button class="tbtn tb-des" data-tp="despesa"><span class="e">🧾</span>Despesa</button>'
+        +'<button class="tbtn tb-rec" data-tp="recarga"><span class="e">🔌</span>Recarga</button>'
       +'</div>'
       +(anx.length?anxRows:'<div class="vazio">Nada anexado nesse dia ainda.</div>')
       +'<div class="msg" id="gmsg"></div></div>';
@@ -178,7 +258,7 @@
     api('/anexo/'+id,{method:'DELETE'}).then(function(){carregarGerente();}).catch(function(e){alert(e);});
   }
 
-  // retoma sessão se já entrou neste navegador
+  // retoma sessão
   try{var sv=sessionStorage.getItem('portal_ses');if(sv){SES=JSON.parse(sv);SES.papel==='gerente'?telaGerente():telaCaixa();}else telaLogin();}catch(e){telaLogin();}
 })();
 </script>
