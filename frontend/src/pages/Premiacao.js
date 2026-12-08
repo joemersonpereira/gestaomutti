@@ -799,15 +799,28 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
     await API.post('/metas/replicar-equipe', { loja_id: lojaId, de_mes: deMes, de_ano: deAno, mes, ano });
     setMsg(`✅ Copiado de ${String(deMes).padStart(2, '0')}/${deAno}.`); carregar();
   }
+  // perfumista = tem meta própria nos grupos dela; fica FORA do rateio geral (a venda dos grupos
+  // dela já conta na meta dela). Senão, a fatia dos grupos dela contaria 2x (nela + nos demais).
+  const ehPerf = v => (edits[v.colaborador_id]?.modo || v.modo) === 'perfumista';
   function dividir() {
     if (!lista.length) { setMsg('Inclua pessoas primeiro.'); return; }
     const metaL = Number(dados.loja_meta) || 0, superL = Number(dados.loja_super) || 0;
     if (!metaL) { setMsg('Esta loja não tem meta cadastrada no período (lance na aba Campanhas).'); return; }
-    const n = lista.length;
-    const m = Math.round(metaL / n), su = Math.round(superL / n);
+    // Fixa as perfumistas na meta já lançada e tira esse valor do bolo antes de ratear.
+    const perfs = lista.filter(ehPerf);
+    const demais = lista.filter(v => !ehPerf(v));
+    if (!demais.length) { setMsg('Só há perfumista(s) na lista — a meta delas já está lançada, nada a ratear entre os demais.'); return; }
+    const somaPerfMeta = perfs.reduce((s, v) => s + (Number(edits[v.colaborador_id]?.valor_meta) || 0), 0);
+    const somaPerfSuper = perfs.reduce((s, v) => s + (Number(edits[v.colaborador_id]?.valor_super_meta) || 0), 0);
+    const restMeta = Math.max(0, metaL - somaPerfMeta);
+    const restSuper = Math.max(0, superL - somaPerfSuper);
+    const n = demais.length;
+    const m = Math.round(restMeta / n), su = Math.round(restSuper / n);
     const e = { ...edits };
-    lista.forEach(v => { const prev = e[v.colaborador_id] || {}; e[v.colaborador_id] = { ...prev, modo: prev.modo || 'geral', valor_meta: String(m), valor_super_meta: superL ? String(su) : (prev.valor_super_meta ?? '') }; });
-    setEdits(e); setMsg(`Dividido R$ ${metaL.toLocaleString('pt-BR')} entre ${n}. Ajuste à vontade e salve (não precisa bater com o total). Quem estiver "por grupo" não é alterado.`);
+    demais.forEach(v => { const prev = e[v.colaborador_id] || {}; e[v.colaborador_id] = { ...prev, modo: prev.modo || 'geral', valor_meta: String(m), valor_super_meta: restSuper ? String(su) : (prev.valor_super_meta ?? '') }; });
+    setEdits(e);
+    const extra = perfs.length ? ` · ${perfs.length} perfumista(s) fixada(s) (R$ ${somaPerfMeta.toLocaleString('pt-BR')} fora do bolo)` : '';
+    setMsg(`Rateado R$ ${restMeta.toLocaleString('pt-BR')} entre ${n}${extra}. Ajuste à vontade e salve (não precisa bater com o total). A meta da perfumista não é sobrescrita.`);
   }
   async function sugerirHistorico() {
     if (!lista.length) { setMsg('Inclua pessoas primeiro.'); return; }
@@ -816,6 +829,7 @@ function EquipeMetas({ API, usuario, lojas, mes, ano, setMes, setAno }) {
       const map = {}; (r.data.vendedores || []).forEach(v => { map[v.colaborador_id] = v; });
       const e = { ...edits }; let n = 0;
       lista.forEach(v => {
+        if (ehPerf(v)) return; // perfumista fica com a meta própria já lançada
         const sug = map[v.colaborador_id];
         if (sug && sug.sugestao > 0) {
           const prev = e[v.colaborador_id] || {};

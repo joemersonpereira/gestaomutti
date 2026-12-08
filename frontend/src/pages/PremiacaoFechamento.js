@@ -289,7 +289,7 @@ export default function PremiacaoFechamento() {
                         {l.inativo && <span style={{ ...s.tag, ...s.tagWarn }}>inativo</span>}
                       </div>
                     </td>
-                    <td style={s.tdR}>{l.premiacao_venda ? brl(l.premiacao_venda) : '—'}</td>
+                    <td style={s.tdR}>{l.premiacao_venda ? brl(l.premiacao_venda) : (l.gestao && l.loja_premiacao_venda ? <span style={s.lojaCtx} title="Venda da loja (contexto — não é prêmio individual)">{brl(l.loja_premiacao_venda)}</span> : '—')}</td>
                     <td style={s.tdC}>
                       {l.premiacao_venda > 0 && !l.sem_cadastro ? (
                         <select style={s.selMini} disabled={fechado} value={l.premiacao_pct ?? ''} onChange={e => salvarLinha(l, { premiacao_pct: e.target.value === '' ? null : Number(e.target.value) })}>
@@ -298,10 +298,10 @@ export default function PremiacaoFechamento() {
                       ) : '—'}
                     </td>
                     <td style={{ ...s.tdR, fontWeight: 700, color: l.premiacao_valor ? '#0E7C5A' : '#bbb' }}>{l.premiacao_valor ? brl(l.premiacao_valor) : '—'}</td>
-                    <td style={s.tdR} title={l.perfumaria_venda ? `${brl(l.perfumaria_venda)} × ${l.perfumaria_pct}%` : ''}>{l.perfumaria_valor ? brl(l.perfumaria_valor) : '—'}</td>
-                    <td style={s.tdR} title={l.vitaminas_qtd ? `${l.vitaminas_qtd} un × ${brl(l.vitaminas_un)}` : ''}>{l.vitaminas_valor ? brl(l.vitaminas_valor) : '—'}</td>
-                    <td style={s.tdR} title={l.unidades_qtd ? `${l.unidades_qtd} un` : ''}>{l.unidades_valor ? brl(l.unidades_valor) : '—'}</td>
-                    <td style={s.tdR} title={l.kits_qtd ? `${l.kits_qtd} kits` : ''}>{l.kits_valor ? brl(l.kits_valor) : (l.kits_qtd ? l.kits_qtd + 'un' : '—')}</td>
+                    <td style={s.tdR} title={l.perfumaria_venda ? `${brl(l.perfumaria_venda)} × ${l.perfumaria_pct}%` : ''}>{l.perfumaria_valor ? brl(l.perfumaria_valor) : (l.gestao && l.loja_perfumaria_valor ? <span style={s.lojaCtx} title="Perfumaria da loja (contexto)">{brl(l.loja_perfumaria_valor)}</span> : '—')}</td>
+                    <td style={s.tdR} title={l.vitaminas_qtd ? `${l.vitaminas_qtd} un × ${brl(l.vitaminas_un)}` : ''}>{l.vitaminas_valor ? brl(l.vitaminas_valor) : (l.gestao && l.loja_vitaminas_valor ? <span style={s.lojaCtx} title="Vitaminas da loja (contexto)">{brl(l.loja_vitaminas_valor)}</span> : '—')}</td>
+                    <td style={s.tdR} title={l.unidades_qtd ? `${l.unidades_qtd} un` : ''}>{l.unidades_valor ? brl(l.unidades_valor) : (l.gestao && l.loja_unidades_valor ? <span style={s.lojaCtx} title="Unidades da loja (contexto)">{brl(l.loja_unidades_valor)}</span> : '—')}</td>
+                    <td style={s.tdR} title={l.kits_qtd ? `${l.kits_qtd} kits` : ''}>{l.kits_valor ? brl(l.kits_valor) : (l.gestao && l.loja_kits_valor ? <span style={s.lojaCtx} title="Kits da loja (contexto)">{brl(l.loja_kits_valor)}</span> : (l.kits_qtd ? l.kits_qtd + 'un' : '—'))}</td>
                     <td style={s.tdC}>
                       {l.gestao && !l.sem_cadastro ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
@@ -480,6 +480,7 @@ const s = {
   td: { padding: '7px 8px', verticalAlign: 'top' },
   tdR: { padding: '7px 8px', textAlign: 'right', whiteSpace: 'nowrap', verticalAlign: 'middle' },
   tdC: { padding: '7px 8px', textAlign: 'center', verticalAlign: 'middle' },
+  lojaCtx: { color: '#9aa4b2', fontStyle: 'italic', fontSize: 11.5 },
   tag: { fontSize: 9, padding: '1px 6px', borderRadius: 5, background: '#eef2f1', color: '#5d6b6e' },
   tagPink: { background: '#FBEAF3', color: '#9E3B7A' }, tagGreen: { background: '#E7F4EF', color: '#0C5A43' },
   tagAmber: { background: '#FBF3E2', color: '#8A5A12' }, tagWarn: { background: '#FBE7E2', color: '#A3372A' },

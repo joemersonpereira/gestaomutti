@@ -365,6 +365,30 @@ async function listar(empresaId, { mes, ano }) {
     if (c.premiacao_gestao && c.ativo && !colabUsado.has(c.id)) montar(c.nome_norm, c.nome, null, c);
   }
 
+  // Gerentes/gestão puxam a VENDA e os indicadores SOMADOS da própria loja (contexto da meta da
+  // loja — o gerente é pago pela Gestão por bater a meta, não pela venda individual, que ele não
+  // tem). São campos SÓ DE EXIBIÇÃO (loja_*): NÃO entram em bruto/líquido, pra não pagar % em
+  // cima da venda da loja inteira. Soma as linhas de VENDA (não-gestão) da mesma loja; vale também
+  // no mês FECHADO (as linhas dos vendedores vêm do snapshot congelado).
+  const aggLoja = new Map();
+  for (const l of linhas) {
+    if (l.gestao) continue;
+    const k = norm(l.loja_nome || '');
+    if (!k) continue;
+    const a = aggLoja.get(k) || { premiacao_venda: 0, perfumaria_venda: 0, vitaminas_qtd: 0, unidades_qtd: 0, kits_qtd: 0, premiacao_valor: 0, perfumaria_valor: 0, vitaminas_valor: 0, unidades_valor: 0, kits_valor: 0 };
+    for (const c of ['premiacao_venda', 'perfumaria_venda', 'vitaminas_qtd', 'unidades_qtd', 'kits_qtd', 'premiacao_valor', 'perfumaria_valor', 'vitaminas_valor', 'unidades_valor', 'kits_valor']) a[c] += l[c] || 0;
+    aggLoja.set(k, a);
+  }
+  for (const l of linhas) {
+    if (!l.gestao) continue;
+    const a = aggLoja.get(norm(l.loja_nome || ''));
+    if (!a) continue;
+    l.loja_premiacao_venda = round(a.premiacao_venda); l.loja_perfumaria_venda = round(a.perfumaria_venda);
+    l.loja_vitaminas_qtd = a.vitaminas_qtd; l.loja_unidades_qtd = a.unidades_qtd; l.loja_kits_qtd = a.kits_qtd;
+    l.loja_premiacao_valor = round(a.premiacao_valor); l.loja_perfumaria_valor = round(a.perfumaria_valor);
+    l.loja_vitaminas_valor = round(a.vitaminas_valor); l.loja_unidades_valor = round(a.unidades_valor); l.loja_kits_valor = round(a.kits_valor);
+  }
+
   linhas.sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
   const soma = campo => round(linhas.reduce((s, l) => s + (l[campo] || 0), 0));
   const resumo = {
