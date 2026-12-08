@@ -56,7 +56,7 @@ export default function PainelSupervisor() {
       </div>
 
       <div style={s.tabs}>
-        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cadernos', '📒 Cadernos'], ['cmv', '📊 CMV'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
+        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cadernos', '📒 Cadernos'], ['cmv', '📊 CMV'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
           <button key={k} onClick={() => setAba(k)} style={{ ...s.tab, ...(aba === k ? s.tabOn : {}) }}>{lbl}</button>
         ))}
       </div>
@@ -65,6 +65,7 @@ export default function PainelSupervisor() {
       {aba === 'cadernos' && <AbaCadernos API={API} brl={brl} />}
       {aba === 'checklist' && <AbaChecklist API={API} mes={mes} ano={ano} />}
       {aba === 'campanhas' && <AbaCampanhas API={API} mes={mes} ano={ano} />}
+      {aba === 'conduta' && <AbaConduta API={API} mes={mes} ano={ano} />}
       {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
       {aba === 'cmv' && <AbaCmv API={API} brl={brl} />}
       {aba === 'meusetor' && <div style={s.card}><MeuSetor embutido /></div>}
@@ -438,6 +439,121 @@ function AbaCampanhas({ API, mes, ano }) {
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// 🧭 Conduta — o SUPERVISOR lança as ocorrências (atraso/horário, tarefa atrasada, etc.).
+// Conduta começa em 100 no mês e cada lançamento baixa pela dedução do motivo; é o 5º
+// indicador da trava dos 5% do vendedor. Já conta na hora (sem ciência, sem RH);
+// excluir um lançamento = deixa de contar. Motivos e deduções são cadastráveis.
+function AbaConduta({ API, mes, ano }) {
+  const pad = n => String(n).padStart(2, '0');
+  const hoje = new Date();
+  const ehMesAtual = hoje.getFullYear() === ano && hoje.getMonth() + 1 === mes;
+  const [loja, setLoja] = useState('');
+  const [data, setData] = useState(`${ano}-${pad(mes)}-${pad(ehMesAtual ? hoje.getDate() : 1)}`);
+  const [motivo, setMotivo] = useState('');
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState(false);
+  const [cad, setCad] = useState(false);
+  const [novo, setNovo] = useState({ motivo: '', deducao: 10 });
+  useEffect(() => { setData(`${ano}-${pad(mes)}-${pad(ehMesAtual ? hoje.getDate() : 1)}`); }, [mes, ano]); // eslint-disable-line
+  const carregar = useCallback(() => {
+    setErro(false);
+    API.get('/painel/sup-conduta', { params: { mes, ano, loja } })
+      .then(r => { setD(r.data); setMotivo(m => m || (r.data.motivos[0] ? String(r.data.motivos[0].id) : '')); })
+      .catch(() => setErro(true));
+  }, [API, mes, ano, loja]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const lancar = colab => {
+    if (!motivo) return alert('Selecione um motivo.');
+    API.post('/painel/sup-conduta', { loja_id: loja, colaborador_id: colab, motivo_id: Number(motivo), data })
+      .then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Falha ao lançar.'));
+  };
+  const excluir = id => { if (!window.confirm('Excluir este lançamento? A partir daí ele deixa de contar na conduta.')) return; API.delete('/painel/sup-conduta/' + id).then(() => carregar()).catch(() => {}); };
+  const salvarMotivo = () => {
+    if (!novo.motivo.trim()) return;
+    API.post('/painel/sup-conduta/motivos', novo).then(r => { setD(x => ({ ...x, motivos: r.data.motivos })); setNovo({ motivo: '', deducao: 10 }); }).catch(e => alert(e.response?.data?.erro || 'Falha.'));
+  };
+  const removerMotivo = id => { if (!window.confirm('Remover este motivo? Os lançamentos já feitos continuam contando.')) return; API.delete('/painel/sup-conduta/motivos/' + id).then(r => setD(x => ({ ...x, motivos: r.data.motivos }))).catch(() => {}); };
+  if (erro) return <div style={s.card}>Não foi possível carregar a conduta.</div>;
+  if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando conduta…</div>;
+  const inp = { padding: '6px 9px', borderRadius: 8, border: '1px solid #d7e3dd', fontSize: 12.5 };
+  // nota prévia de conduta no mês por colaborador (100 − Σ deduções lançadas)
+  const notaDe = {}; (d.lancamentos || []).forEach(l => { notaDe[l.colaborador_id] = (notaDe[l.colaborador_id] || 100) - (l.deducao || 0); });
+  return (
+    <div>
+      <div style={s.card}>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>🧭 Lançar conduta
+          <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}> · conduta começa em 100 e cada ocorrência baixa — é o 5º indicador dos 5%. Já conta na hora; excluir = deixa de contar.</span></div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end', marginTop: 10 }}>
+          <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Loja<br />
+            <select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...inp, marginTop: 3 }}>
+              <option value="">— selecione a loja —</option>
+              {(d.lojas || []).map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}
+            </select></label>
+          <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Dia<br />
+            <input type="date" value={data} onChange={e => setData(e.target.value)} style={{ ...inp, marginTop: 3 }} /></label>
+          <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>Motivo<br />
+            <select value={motivo} onChange={e => setMotivo(e.target.value)} style={{ ...inp, marginTop: 3, minWidth: 220 }}>
+              {(d.motivos || []).map(m => <option key={m.id} value={m.id}>{m.motivo} (−{m.deducao})</option>)}
+            </select></label>
+          <button onClick={() => setCad(c => !c)} style={{ ...inp, cursor: 'pointer', background: '#f1f5f9', fontWeight: 700, color: '#475569' }}>⚙ Motivos</button>
+        </div>
+
+        {cad && (
+          <div style={{ marginTop: 10, background: '#f8fafc', borderRadius: 10, padding: 10 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', marginBottom: 6 }}>Motivos e deduções (cadastráveis)</div>
+            {(d.motivos || []).map(m => (
+              <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '3px 0' }}>
+                <span style={{ flex: 1 }}>{m.motivo}</span>
+                <span style={{ fontWeight: 700, color: '#C0392B' }}>−{m.deducao}</span>
+                <button onClick={() => removerMotivo(m.id)} style={{ border: 'none', background: 'none', color: '#C0392B', cursor: 'pointer', fontSize: 14 }}>✕</button>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'end' }}>
+              <input placeholder="Novo motivo" value={novo.motivo} onChange={e => setNovo(n => ({ ...n, motivo: e.target.value }))} style={{ ...inp, flex: 1 }} />
+              <input type="number" min="0" max="100" value={novo.deducao} onChange={e => setNovo(n => ({ ...n, deducao: e.target.value }))} style={{ ...inp, width: 70 }} title="Dedução" />
+              <button onClick={salvarMotivo} style={{ ...inp, cursor: 'pointer', background: '#0E7C5A', color: '#fff', fontWeight: 700, border: 'none' }}>Adicionar</button>
+            </div>
+          </div>
+        )}
+
+        {!loja && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 12 }}>Selecione uma loja para lançar.</div>}
+        {loja && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
+            {(d.colaboradores || []).map(c => (
+              <button key={c.id} onClick={() => lancar(c.id)} title="Lançar o motivo selecionado"
+                style={{ fontSize: 11.5, fontWeight: 600, padding: '6px 10px', borderRadius: 10, cursor: 'pointer', border: '1px solid #d7e3dd', background: '#fff', color: '#334155' }}>
+                ＋ {c.nome}{notaDe[c.id] != null ? <span style={{ color: corNota(notaDe[c.id]), fontWeight: 800 }}> · {notaDe[c.id]}</span> : ''}
+              </button>
+            ))}
+            {!d.colaboradores.length && <div style={{ fontSize: 12.5, color: '#94a3b8' }}>Nenhum colaborador ativo nesta loja.</div>}
+          </div>
+        )}
+      </div>
+
+      <div style={s.card}>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 8 }}>📒 Lançamentos de {MESES[mes - 1]}/{ano} <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· {(d.lancamentos || []).length} ocorrência(s)</span></div>
+        {!(d.lancamentos || []).length && <div style={{ fontSize: 12.5, color: '#94a3b8' }}>Nenhuma ocorrência lançada neste mês.</div>}
+        {!!(d.lancamentos || []).length && (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+              <thead><tr style={{ color: '#7a8a8c' }}>{['Dia', 'Colaborador', 'Motivo', 'Dedução', 'Obs', ''].map((h, i) => <th key={i} style={{ textAlign: i === 3 ? 'center' : 'left', padding: '4px 8px', fontWeight: 700 }}>{h}</th>)}</tr></thead>
+              <tbody>{d.lancamentos.map(l => (
+                <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                  <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{l.data.slice(8, 10)}/{l.data.slice(5, 7)}</td>
+                  <td style={{ padding: '6px 8px', fontWeight: 600 }}>{l.colaborador_nome || l.colaborador_id}</td>
+                  <td style={{ padding: '6px 8px' }}>{l.motivo_txt}</td>
+                  <td style={{ padding: '6px 8px', textAlign: 'center', fontWeight: 700, color: '#C0392B' }}>−{l.deducao}</td>
+                  <td style={{ padding: '6px 8px', color: '#94a3b8' }}>{l.obs || ''}</td>
+                  <td style={{ padding: '6px 8px', textAlign: 'right' }}><button onClick={() => excluir(l.id)} style={{ border: 'none', background: 'none', color: '#C0392B', cursor: 'pointer', fontSize: 14 }} title="Excluir (deixa de contar)">🗑</button></td>
+                </tr>))}</tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

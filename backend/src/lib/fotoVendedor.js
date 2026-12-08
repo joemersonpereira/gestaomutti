@@ -7,6 +7,7 @@ const calc = require('./calculosVendas');
 const vendasErp = require('./vendasErp');
 const indicadoresErp = require('./indicadoresErp');
 const trivioPdv = require('./trivioPdv');
+const conduta = require('./conduta');
 
 // Carrega pesos dos indicadores do vendedor (config por empresa)
 function pesosVendedor(empresaId) {
@@ -27,6 +28,7 @@ function metaColaboradorInd(empresaId, lojaId, indicador, mes, ano) {
 // Vitaminas, Identificação, PBM e Campanhas vêm AUTOMÁTICOS do ERP (cache pré-aquecido pela rota);
 // os demais indicadores (Pdv+) continuam manuais (indicador_lancamentos).
 function realizadoInd(empresaId, colaboradorId, indicador, mes, ano) {
+  if (indicador === 'conduta') return conduta.nota(empresaId, colaboradorId, mes, ano);
   if (indicadoresErp.INDICADORES_ERP.has(indicador)) {
     const col = db.prepare('SELECT loja_id FROM colaboradores WHERE id=?').get(colaboradorId);
     const v = col && indicadoresErp.indicadorVendedorSync(col.loja_id, mes, ano, colaboradorId, indicador);
@@ -45,6 +47,12 @@ function realizadoInd(empresaId, colaboradorId, indicador, mes, ano) {
 function ratiosIndicadores(empresaId, lojaId, colaboradorId, mes, ano) {
   const overrides = {};
   for (const c of pesosVendedor(empresaId)) {
+    // Conduta (Joe 2026-12-08): começa em 100 e o supervisor lança ocorrências que
+    // baixam a nota; meta fixa 100, sem meta cadastrada. Entra na trava dos 5%.
+    if (c.indicador === 'conduta') {
+      overrides.conduta = calc.ratioIndicador('conduta', conduta.nota(empresaId, colaboradorId, mes, ano), 100);
+      continue;
+    }
     const meta = metaColaboradorInd(empresaId, lojaId, c.indicador, mes, ano);
     // indicador normal sem meta não pontua; invertido (encomendas) usa teto padrão
     if (!meta && !calc.INDICADORES_INVERTIDOS.has(c.indicador)) continue;

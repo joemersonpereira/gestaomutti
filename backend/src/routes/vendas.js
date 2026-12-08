@@ -150,11 +150,18 @@ router.get('/meu-premio', async (req, res) => {
 
   // Indicadores detalhados (realizado ÷ meta → nota) — os que impactam a premiação.
   const indicadores = pesosVendedor(empresa_id).map(c => {
+    // Conduta: meta implícita 100 — a nota é a própria conduta (100 − deduções lançadas).
+    if (c.indicador === 'conduta') {
+      const real = realizadoInd(empresa_id, userId, c.indicador, mes, ano);
+      return { indicador: 'conduta', label: c.label, peso: c.peso, realizado: real, meta: 100, nota: real };
+    }
     const metaC = metaColaboradorInd(empresa_id, loja_id, c.indicador, mes, ano);
     const real = realizadoInd(empresa_id, userId, c.indicador, mes, ano);
     const nota = calc.notaIndicador(c.indicador, real, metaC);
     return { indicador: c.indicador, label: c.label, peso: c.peso, realizado: real, meta: metaC ?? null, nota };
   });
+  // Ocorrências de conduta do mês (só informativo — já contam; sem ciência).
+  const conduta_ocorrencias = require('../lib/conduta').lancamentosColaborador(empresa_id, userId, mes, ano);
 
   // ── Escada de vitaminas (R$/un por faixa) + próxima faixa ──────────────────
   const cfgPrem = require('../lib/premiacaoConfig').getVendedor(empresa_id);
@@ -227,6 +234,7 @@ router.get('/meu-premio', async (req, res) => {
     uv_valor: uvValor, total_previsto: total, indicadores,
     vitaminas_escada, escada_premiacao, pbm: pbmDet,
     eh_perfumista: foto.eh_perfumista, perfumista,
+    conduta_ocorrencias,
   });
 });
 

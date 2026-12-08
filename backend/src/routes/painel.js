@@ -1120,6 +1120,49 @@ router.get('/supervisor-fechamento', async (req, res) => {
   res.json({ mes, ano, lojas: out, resumo });
 });
 
+// ── Supervisão › Conduta (Joe 2026-12-08) — o SUPERVISOR lança; já conta; sem RH ──
+// Fluxo simples e próprio (lib/conduta). Conduta começa em 100 e cada lançamento baixa;
+// é o 5º indicador da trava dos 5% do vendedor. Excluir = deixa de contar.
+const conduta = require('../lib/conduta');
+
+// Motivos cadastrados + colaboradores da loja + lançamentos do mês (p/ a grade)
+router.get('/sup-conduta', (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const lojaId = req.query.loja || '';
+  const motivos = conduta.motivos(emp);
+  const colaboradores = lojaId ? conduta.colaboradoresLoja(emp, lojaId) : [];
+  const lancamentos = conduta.lancamentosMes(emp, { mes, ano, lojaId: lojaId || null });
+  const lojas = supValid.lojasAtivas(emp);
+  res.json({ mes, ano, loja: lojaId, motivos, colaboradores, lancamentos, lojas });
+});
+
+// Lançar uma ocorrência de conduta (gestão). Já conta na hora.
+router.post('/sup-conduta', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  try {
+    const id = conduta.lancar(req.usuario.empresa_id, req.body, req.usuario.id);
+    res.json({ mensagem: 'Ocorrência lançada.', id });
+  } catch (e) { res.status(400).json({ erro: e.message }); }
+});
+
+// Excluir um lançamento — a partir daí não conta mais.
+router.delete('/sup-conduta/:id', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  conduta.excluir(req.usuario.empresa_id, req.params.id);
+  res.json({ mensagem: 'Lançamento excluído.' });
+});
+
+// Cadastro de motivos de conduta (dedução cadastrável)
+router.post('/sup-conduta/motivos', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  try { res.json({ id: conduta.salvarMotivo(req.usuario.empresa_id, req.body), motivos: conduta.motivos(req.usuario.empresa_id) }); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
+});
+router.delete('/sup-conduta/motivos/:id', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  conduta.excluirMotivo(req.usuario.empresa_id, req.params.id);
+  res.json({ mensagem: 'Motivo removido.', motivos: conduta.motivos(req.usuario.empresa_id) });
+});
+
 // ── Supervisão › CMV (Joe 2026-12-08) — reaproveita o painel de CMV por grupo ──
 // Leitura: CMV por grupo principal com meta/farol (metas cadastradas no Compras).
 router.get('/sup-cmv', async (req, res) => {

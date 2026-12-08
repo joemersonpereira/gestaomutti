@@ -132,7 +132,9 @@ const LIMIAR_INDICADORES = 95;
 // Indicadores que TRAVAM a premiação: cada um precisa bater (com tolerância) para o
 // vendedor ter direito a 4%/5%. Se qualquer um falhar, cai para o piso (3%).
 // São chaves ESTRUTURAIS (não "valores" que mudam); a tolerância é que é cadastrável.
-const INDICADORES_TRAVA = ['identificacao', 'vitaminas', 'pbm', 'campanha'];
+// 'conduta' (Joe 2026-12-08): 5º indicador — começa em 100, o supervisor lança
+// ocorrências que baixam a nota; precisa chegar à tolerância, senão trava os 5%.
+const INDICADORES_TRAVA = ['identificacao', 'vitaminas', 'pbm', 'campanha', 'conduta'];
 
 // Trava dos indicadores (Joe 2026-12-05): cada indicador da trava precisa chegar a
 // `tol` (fração, ex. 0.90 = 90%) da sua meta. ratios = { indicador: ratio(0–1+) } (de

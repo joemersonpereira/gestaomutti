@@ -14,6 +14,7 @@ const EXPLICA = {
   pbm: { significa: 'Sua aderência ao PBM: dos itens elegíveis a algum PBM, quantos você efetivamente passou pelo PBM.', medido: 'Itens passados por PBM ÷ itens elegíveis (embalagem em programa PBM ativo). Não conta PEC (fidelidade).', calculado: 'Do ERP: item de venda com PBM preenchido × embalagens elegíveis a PBM.', acesso: 'ERP A7 — programas PBM e itens de venda.', premia: 'Entra na trava da premiação: precisa chegar à tolerância da meta para liberar 4%/5%.' },
   cadastro: { significa: 'Sua taxa de conversão de sugestões do PDV+ (Trivio): das sugestões exibidas no caixa, quantas viraram venda.', medido: 'Sugestões convertidas ÷ sugestões exibidas.', calculado: 'Da Trivio (painel do PDV+), casando pelo seu nome na loja.', acesso: 'Trivio — PDV+ (Taxa de Conversão).' },
   campanha: { significa: 'Unidades vendidas dos itens dos cadernos de oferta selecionados para a campanha.', medido: 'Soma das unidades dos itens dos cadernos de oferta ativos.', calculado: 'Do ERP: itens com embalagem nos cadernos de oferta selecionados.', acesso: 'ERP A7 — cadernos de oferta.' },
+  conduta: { significa: 'Sua conduta no mês: começa em 100 e cai a cada ocorrência lançada pelo supervisor (atraso/horário, tarefa atrasada, etc.).', medido: '100 menos a soma das deduções das ocorrências do mês.', calculado: 'Lançada pelo supervisor na Supervisão › Conduta; já conta no ato. Deixa de contar só se a ocorrência for excluída.', acesso: 'Sistema — módulo de Supervisão.', premia: 'Entra na trava da premiação: precisa chegar à tolerância, senão a premiação fica no piso (3%).' },
 };
 
 export default function MinhasMetas({ embutido = false }) {
@@ -255,6 +256,19 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
           </button>
         ))}
       </div>
+
+      {!!(p.conduta_ocorrencias && p.conduta_ocorrencias.length) && (
+        <div style={{ marginTop: 10, background: '#fdf6f5', border: '1px solid #f3dcd8', borderRadius: 8, padding: '8px 10px' }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#993C1D', marginBottom: 4 }}>🧭 Suas ocorrências de conduta neste mês ({p.conduta_ocorrencias.length})</div>
+          {p.conduta_ocorrencias.map(o => (
+            <div key={o.id} style={{ fontSize: 11.5, color: '#64524f', display: 'flex', justifyContent: 'space-between', gap: 8, padding: '2px 0' }}>
+              <span>{o.data.slice(8, 10)}/{o.data.slice(5, 7)} · {o.motivo}{o.obs ? ` — ${o.obs}` : ''}</span>
+              <span style={{ fontWeight: 700, color: '#C0392B', whiteSpace: 'nowrap' }}>−{o.deducao}</span>
+            </div>
+          ))}
+          <div style={{ fontSize: 10, color: '#a08984', marginTop: 4 }}>Registradas pelo supervisor. Fale com ele se discordar de alguma.</div>
+        </div>
+      )}
     </div>
   );
 }
