@@ -25,6 +25,14 @@ let pool = null;
 let dbName = null;
 let iniciando = null; // promise de inicialização em andamento (evita corrida)
 let ativo = 0;        // índice do usuário em uso em USUARIOS
+let desdeTroca = 0;   // quando saímos do usuário principal (0 = estamos no principal)
+// Depois de cair para um reserva, o pico que derrubou o principal ("too many
+// connections") quase sempre passa em segundos. Sem isto, a troca é só-pra-frente e
+// NUNCA volta: se o reserva da vez é inválido a partir da VPS (ex.: leitura_cmc, que o
+// pg_hba do A7 não libera pro IP da VPS) e não há um 3º reserva válido, TODA leitura
+// seguinte fica presa no reserva quebrado — o erro aparecia "o tempo todo" na tela.
+// Com isto, após RECUPERA_MS o próximo erpQuery tenta de novo o principal primeiro.
+const RECUPERA_MS = Number(process.env.ERP_RECUPERA_MS) || 90000;
 
 const usuarioAtual = () => USUARIOS[ativo] || {};
 // Erros que indicam "problema com esse usuário/conexão" → vale tentar o fallback.
@@ -80,6 +88,7 @@ async function garantirPool() {
 async function trocarUsuario() {
   if (ativo >= USUARIOS.length - 1) return false;
   const antigo = usuarioAtual().user;
+  if (ativo === 0) desdeTroca = Date.now(); // começamos a usar reserva agora
   ativo++;
   const velho = pool; pool = null; iniciando = null;
   if (velho) velho.end().catch(() => {});
@@ -87,9 +96,22 @@ async function trocarUsuario() {
   return true;
 }
 
+// Volta a tentar o usuário principal (depois que o pico de conexões já deve ter passado).
+async function voltarAoPrincipal() {
+  if (ativo === 0) return;
+  console.warn(`[ERP] cooldown venceu → voltando a tentar o principal "${USUARIOS[0].user}"`);
+  ativo = 0; desdeTroca = 0;
+  const velho = pool; pool = null; iniciando = null;
+  if (velho) velho.end().catch(() => {});
+}
+
 // Executa a query de verdade no Postgres (sem cache). Mesma lógica de fallback de usuário de antes.
 async function erpQueryDireto(sql, params = []) {
   if (!habilitado()) throw new Error('ERP desabilitado (ERP_ENABLED=false).');
+  // Auto-cura: se estamos num reserva há mais que o cooldown, tenta o principal de novo.
+  if (ativo > 0 && desdeTroca && (Date.now() - desdeTroca) > RECUPERA_MS) {
+    await voltarAoPrincipal();
+  }
   let ultimoErro;
   // +1 tentativa para o caso de outra query concorrente já ter trocado de usuário.
   for (let tentativa = 0; tentativa <= USUARIOS.length; tentativa++) {
