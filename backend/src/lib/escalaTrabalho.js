@@ -114,7 +114,7 @@ function listarPessoas(empresaId, cidade) {
     SELECT c.id, c.nome, c.loja_id AS loja_colab, c.perfumista, c.is_estagiario, f.nome AS funcao_cadastro,
       p.loja_base_id, p.volante, p.funcao_escala, p.horario_semana, p.fecha_noite,
       p.domingo_quinzenal, p.tambem_caixa, p.ativo AS esc_ativo,
-      p.regime, p.carga_semanal_horas, p.pode_domingo, p.estagiario, p.cobre_efetivo,
+      p.regime, p.carga_semanal_horas, p.pode_domingo, p.estagiario, p.cobre_efetivo, p.turma_id,
       lb.cidade AS cidade_base, lc.cidade AS cidade_colab
     FROM colaboradores c
     LEFT JOIN funcoes f ON f.id=c.funcao_id
@@ -141,6 +141,7 @@ function listarPessoas(empresaId, cidade) {
       carga_semanal_horas: r.carga_semanal_horas != null ? Number(r.carga_semanal_horas) : (estag ? 30 : null),
       pode_domingo: r.pode_domingo != null ? !!r.pode_domingo : estag, // estagiário pode domingo por padrão
       cobre_efetivo: !!r.cobre_efetivo, // estagiário volante: pode assumir vaga de efetivo (conta na necessidade)
+      turma_id: r.turma_id != null ? Number(r.turma_id) : null, // turma (faixa de horário) da loja base
       cidade: cid || '',
     };
   });
@@ -153,19 +154,19 @@ function salvarPessoa(empresaId, colaboradorId, b) {
   const nNull = v => (v == null || v === '' || isNaN(Number(v)) ? null : Number(v));
   db.prepare(`INSERT INTO esc_pessoa
     (colaborador_id, empresa_id, loja_base_id, volante, funcao_escala, horario_semana, fecha_noite,
-     domingo_quinzenal, tambem_caixa, ativo, regime, carga_semanal_horas, pode_domingo, estagiario, cobre_efetivo, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+     domingo_quinzenal, tambem_caixa, ativo, regime, carga_semanal_horas, pode_domingo, estagiario, cobre_efetivo, turma_id, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(colaborador_id) DO UPDATE SET loja_base_id=excluded.loja_base_id, volante=excluded.volante,
       funcao_escala=excluded.funcao_escala, horario_semana=excluded.horario_semana,
       fecha_noite=excluded.fecha_noite, domingo_quinzenal=excluded.domingo_quinzenal,
       tambem_caixa=excluded.tambem_caixa, ativo=excluded.ativo, regime=excluded.regime,
       carga_semanal_horas=excluded.carga_semanal_horas, pode_domingo=excluded.pode_domingo,
-      estagiario=excluded.estagiario, cobre_efetivo=excluded.cobre_efetivo, atualizado_em=datetime('now')`)
+      estagiario=excluded.estagiario, cobre_efetivo=excluded.cobre_efetivo, turma_id=excluded.turma_id, atualizado_em=datetime('now')`)
     .run(colaboradorId, empresaId, volante ? null : (b.loja_base_id || null), volante,
       S(b.funcao_escala), S(b.horario_semana), b.fecha_noite ? 1 : 0,
       b.domingo_quinzenal ? 1 : 0, b.tambem_caixa ? 1 : 0, b.ativo === false ? 0 : 1,
       (b.regime === '5x2' || b.regime === '6x1') ? b.regime : null, nNull(b.carga_semanal_horas),
-      b.pode_domingo ? 1 : 0, b.estagiario ? 1 : 0, b.cobre_efetivo ? 1 : 0);
+      b.pode_domingo ? 1 : 0, b.estagiario ? 1 : 0, b.cobre_efetivo ? 1 : 0, nNull(b.turma_id));
   return { ok: true };
 }
 

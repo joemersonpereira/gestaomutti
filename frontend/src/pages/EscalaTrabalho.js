@@ -350,17 +350,52 @@ function Fld({ lbl, children }) {
 function CadPessoas({ API, cidade, opc }) {
   const [pessoas, setPessoas] = useState([]);
   const [lojas, setLojas] = useState([]);
+  const [turmasPorLoja, setTurmasPorLoja] = useState({}); // { loja_id: [{id,nome,inicio,fim}] }
   const [regra, setRegra] = useState({});
   const [busca, setBusca] = useState('');
   const [fLoja, setFLoja] = useState('');
+  const [salvando, setSalvando] = useState(() => new Set()); // ids em gravação
+  const [salvandoTudo, setSalvandoTudo] = useState(false);
   const carregar = useCallback(() => {
     API.get('/escala-trabalho/pessoas', { params: { cidade } }).then(r => setPessoas(r.data.pessoas || [])).catch(() => {});
-    API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {});
+    API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => {
+      const ls = r.data.lojas || []; setLojas(ls);
+      // carrega as turmas de cada loja p/ o seletor de turma no card da pessoa
+      Promise.all(ls.map(l => API.get('/escala-trabalho/turmas', { params: { loja: l.loja_id } })
+        .then(x => [l.loja_id, (x.data.turmas || []).map(t => ({ id: t.id, nome: t.nome, inicio: t.inicio, fim: t.fim }))])
+        .catch(() => [l.loja_id, []])))
+        .then(pares => { const m = {}; pares.forEach(([id, ts]) => { m[id] = ts; }); setTurmasPorLoja(m); });
+    }).catch(() => {});
     API.get('/escala-trabalho/regras').then(r => setRegra(r.data.regras || r.data || {})).catch(() => {});
   }, [API, cidade]);
   useEffect(() => { carregar(); }, [carregar]);
-  const salvar = (p) => { const { _dirty, ...rest } = p; return API.put(`/escala-trabalho/pessoas/${p.colaborador_id}`, rest).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro')); };
+  // Grava UMA pessoa SEM recarregar a lista inteira (senão apaga o que foi preenchido nos outros cards).
+  // Só limpa o _dirty do card salvo e pisca "salvo ✓".
+  const gravar = (p) => { const { _dirty, _flash, ...rest } = p; return API.put(`/escala-trabalho/pessoas/${p.colaborador_id}`, rest); };
+  const marcarSalvo = (ids) => {
+    const set = new Set(ids);
+    setPessoas(ps => ps.map(x => set.has(x.colaborador_id) ? { ...x, _dirty: false, _flash: true } : x));
+    setTimeout(() => setPessoas(ps => ps.map(x => set.has(x.colaborador_id) ? { ...x, _flash: false } : x)), 1600);
+  };
+  const salvar = (p) => {
+    setSalvando(s => { const n = new Set(s); n.add(p.colaborador_id); return n; });
+    return gravar(p).then(() => marcarSalvo([p.colaborador_id]))
+      .catch(e => alert(e.response?.data?.erro || ('Erro ao salvar ' + p.nome)))
+      .finally(() => setSalvando(s => { const n = new Set(s); n.delete(p.colaborador_id); return n; }));
+  };
+  const salvarTodos = () => {
+    const sujos = pessoas.filter(p => p._dirty);
+    if (!sujos.length) return;
+    setSalvandoTudo(true);
+    Promise.allSettled(sujos.map(p => gravar(p).then(() => p.colaborador_id))).then(rs => {
+      const ok = rs.filter(r => r.status === 'fulfilled').map(r => r.value);
+      marcarSalvo(ok);
+      const falhas = sujos.length - ok.length;
+      if (falhas) alert(falhas + ' pessoa(s) não salvaram. Tente de novo.');
+    }).finally(() => setSalvandoTudo(false));
+  };
   const upd = (id, k, v) => setPessoas(ps => ps.map(p => p.colaborador_id === id ? { ...p, [k]: v, _dirty: true } : p));
+  const sujosN = pessoas.filter(p => p._dirty).length;
   // jornada ALVO/dia = carga ÷ dias do regime (5x2=42h→8h24; estagiário 30h/6x1→5h). hh:mm p/ mostrar.
   const cargaGlobal = Number(regra.carga_semanal_horas) || 42;
   const alvoDia = (p) => { const regime = p.regime || regra.regime || '5x2'; const dias = regime === '6x1' ? 6 : 5; const carga = (p.carga_semanal_horas != null ? Number(p.carga_semanal_horas) : (p.estagiario ? 30 : cargaGlobal)); return Math.round((carga / dias) * 100) / 100; };
@@ -378,7 +413,7 @@ function CadPessoas({ API, cidade, opc }) {
 
   return (
     <div style={UI.card}>
-      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 10 }}>As pessoas vêm do cadastro de colaboradores. <b>Estagiário</b> entra na escala com regime próprio (6x1, carga própria, pode domingo, fora da necessidade CLT). <b>Função Online</b> p/ atendimento online. O <b>alvo</b> embaixo do horário é a jornada/dia da carga. Toque nos marcadores p/ ligar/desligar e clique em <b>✓ Salvar</b>.</div>
+      <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 10 }}>As pessoas vêm do cadastro de colaboradores. <b>Estagiário</b> entra na escala com regime próprio (6x1, carga própria, pode domingo, fora da necessidade CLT) — <b>desmarque</b> quando a pessoa efetivar. <b>Turma</b> = a faixa de horário da loja (cadastre na aba Turmas). O <b>alvo</b> embaixo do horário é a jornada/dia da carga. Toque nos marcadores p/ ligar/desligar. Dá pra salvar um card por vez ou <b>Salvar tudo</b> — salvar um NÃO apaga os outros.</div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 12 }}>
         <label style={UI.fld}>Buscar pessoa
           <input style={{ ...UI.inp, width: 220 }} value={busca} placeholder="nome ou função…" onChange={e => setBusca(e.target.value)} />
@@ -391,6 +426,12 @@ function CadPessoas({ API, cidade, opc }) {
           </select>
         </label>
         <div style={{ fontSize: 12, color: CORES.suave, fontWeight: 600, paddingBottom: 7 }}>{lista.length} de {pessoas.length} pessoa(s)</div>
+        <div style={{ flex: 1 }} />
+        <button onClick={salvarTodos} disabled={!sujosN || salvandoTudo}
+          title={sujosN ? `Salvar ${sujosN} alteração(ões) pendente(s)` : 'Nada pendente'}
+          style={{ ...UI.btn, padding: '8px 14px', fontWeight: 700, ...(sujosN ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>
+          {salvandoTudo ? '⏳ Salvando…' : (sujosN ? `💾 Salvar tudo (${sujosN})` : '✓ Tudo salvo')}
+        </button>
       </div>
 
       {lista.length === 0 && <div style={{ fontSize: 13, color: CORES.suave, padding: '8px 2px' }}>Nenhuma pessoa encontrada.</div>}
@@ -399,20 +440,36 @@ function CadPessoas({ API, cidade, opc }) {
         {lista.map(p => {
           const alvo = alvoDia(p); const j = horasDia(p.horario_semana); const ok = alvo != null && j != null && Math.abs(j - alvo) <= 0.17;
           return (
-            <div key={p.colaborador_id} style={{ border: `1px solid ${p._dirty ? CORES.marca : CORES.borda}`, borderRadius: 12, padding: 12, background: '#fff', boxShadow: '0 1px 2px rgba(16,24,40,.04)' }}>
+            <div key={p.colaborador_id} style={{ border: `1px solid ${p._flash ? '#15803d' : (p._dirty ? CORES.marca : CORES.borda)}`, borderRadius: 12, padding: 12, background: '#fff', boxShadow: '0 1px 2px rgba(16,24,40,.04)', transition: 'border-color .3s' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 10 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 700, fontSize: 14, color: CORES.texto, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>{p.nome}</div>
                   <div style={{ fontSize: 11, color: CORES.suave }}>{p.funcao_cadastro || '—'}{p.volante ? ' · 🔁 Volante' : (lojaNome(p.loja_base_id) ? ` · ${lojaNome(p.loja_base_id)}` : '')}</div>
                 </div>
-                <button onClick={() => salvar(p)} title={p._dirty ? 'Salvar alterações' : 'Sem alterações'} style={{ ...UI.btn, padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap', ...(p._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{p._dirty ? '✓ Salvar' : 'Salvo'}</button>
+                {(() => {
+                  const sv = salvando.has(p.colaborador_id);
+                  const estilo = p._flash ? { background: '#15803d', color: '#fff', borderColor: '#15803d' }
+                    : p._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca }
+                      : { color: CORES.fraco };
+                  return <button onClick={() => salvar(p)} disabled={sv || (!p._dirty && !p._flash)} title={p._dirty ? 'Salvar alterações' : 'Sem alterações'} style={{ ...UI.btn, padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap', ...estilo }}>{sv ? '⏳' : p._flash ? '✓ Salvo!' : p._dirty ? '✓ Salvar' : 'Salvo'}</button>;
+                })()}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                 <Fld lbl="Loja base"><select style={selInp} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></Fld>
                 <Fld lbl="Função escala"><select style={selInp} value={p.funcao_escala || ''} onChange={e => upd(p.colaborador_id, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></Fld>
-                <Fld lbl="Regime"><select style={selInp} value={p.regime || ''} onChange={e => upd(p.colaborador_id, 'regime', e.target.value)}><option value="">(global)</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></Fld>
-                <Fld lbl="Carga sem. (h)"><input type="number" step="0.5" style={selInp} value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder="global" onChange={e => upd(p.colaborador_id, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></Fld>
+                <Fld lbl="Turma (faixa de horário)">
+                  {(() => {
+                    const ts = (p.volante ? [] : (turmasPorLoja[p.loja_base_id] || []));
+                    return <select style={selInp} value={p.turma_id || ''} disabled={p.volante || !ts.length}
+                      title={p.volante ? 'Volante não tem turma fixa' : (!ts.length ? 'Cadastre turmas desta loja na aba Turmas' : 'Faixa de horário da loja')}
+                      onChange={e => upd(p.colaborador_id, 'turma_id', e.target.value === '' ? null : Number(e.target.value))}>
+                      <option value="">{p.volante ? '— (volante)' : (ts.length ? '— sem turma' : '— (cadastre turmas)')}</option>
+                      {ts.map(t => <option key={t.id} value={t.id}>{t.nome} ({t.inicio}-{t.fim})</option>)}
+                    </select>;
+                  })()}
+                </Fld>
+                <Fld lbl="Horas/semana"><input type="number" step="0.5" style={selInp} title="Horas por SEMANA (a jornada/dia sai disso ÷ dias do regime). Vazio = usa o global." value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder={`global (${cargaGlobal}h)`} onChange={e => upd(p.colaborador_id, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></Fld>
               </div>
 
               <Fld lbl="Horário da semana">
