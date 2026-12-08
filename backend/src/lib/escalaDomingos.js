@@ -124,21 +124,28 @@ function semear(empresaId, cidade, buffer, { resolucoes, aplicar } = {}) {
     const vistosSemana = {};      // ciclo_semana → já gravado? (colunas repetem a mesma semana)
     for (let col = 1; col < row.length; col++) {
       const sem = colSemana[col]; if (!sem) continue;
+      if (vistosSemana[sem]) continue;          // 1ª ocorrência da semana no ciclo basta (colunas repetem a semana)
       const raw = row[col];
       if (raw instanceof Date || typeof raw === 'number') continue; // célula de HORÁRIO (tabela de baixo), não nome
-      let nomePlan = String(raw || '').replace(/\(.*?\)/g, '').trim();
-      if (!nomePlan || nomePlan === '-' || nomePlan.length < 2) continue;
-      if (vistosSemana[sem]) continue;          // 1ª ocorrência da semana no ciclo basta
-      if (!(nomePlan in cache)) cache[nomePlan] = casar(nomePlan, colabs, { estrito: true });
-      const r = cache[nomePlan];
-      let colabId = null, nome = null;
-      if (!r) { naoCasou.add(nomePlan); }
-      else if (r.ambiguo) {
-        const pick = resol[nomePlan]; const cand = (pick != null && pick !== '') ? r.ambiguo.find(x => String(x.id) === String(pick)) : null;
-        if (cand) { colabId = cand.id; nome = cand.nome; } else { ambiguos[nomePlan] = r.ambiguo; }
-      } else { colabId = r.id; nome = r.nome; }
+      const cellTxt = String(raw || '').replace(/\(.*?\)/g, '').trim();
+      if (!cellTxt || cellTxt === '-' || cellTxt.length < 2) continue;
       vistosSemana[sem] = true;
-      vagas.push({ ordem, vaga: label, ciclo_semana: sem, colaborador_id: colabId, nome, planilha: nomePlan, loja_id: lojaUnica });
+      // UMA célula pode ter VÁRIOS nomes (ex.: "Gabriel/João" = os dois trabalham; o novato + quem ajuda).
+      // Separa por "/", vírgula ou " e " → cada nome vira uma vaga dessa semana do ciclo.
+      const nomesCel = cellTxt.split(/\s*[/,]\s*|\s+e\s+/i).map(s => s.trim()).filter(s => s.length > 1);
+      for (const nomePlan of nomesCel) {
+        if (!(nomePlan in cache)) cache[nomePlan] = casar(nomePlan, colabs, { estrito: true });
+        const r = cache[nomePlan];
+        let colabId = null, nome = null;
+        // escolha manual do usuário (resolucoes) resolve TANTO xará QUANTO "não casou" — aponta p/ qualquer colaborador da cidade.
+        const pick = resol[nomePlan];
+        const manual = (pick != null && pick !== '') ? colabs.find(x => String(x.id) === String(pick)) : null;
+        if (manual) { colabId = manual.id; nome = manual.nome; }
+        else if (!r) { naoCasou.add(nomePlan); }
+        else if (r.ambiguo) { ambiguos[nomePlan] = r.ambiguo; }
+        else { colabId = r.id; nome = r.nome; }
+        vagas.push({ ordem, vaga: label, ciclo_semana: sem, colaborador_id: colabId, nome, planilha: nomePlan, loja_id: lojaUnica });
+      }
     }
   }
   const casadas = vagas.filter(v => v.colaborador_id);
@@ -147,6 +154,7 @@ function semear(empresaId, cidade, buffer, { resolucoes, aplicar } = {}) {
     totalVagas: new Set(vagas.map(v => v.ordem + '|' + v.vaga)).size,
     casadas: casadas.length, pessoas: new Set(casadas.map(v => v.colaborador_id)).size,
     naoCasou: [...naoCasou], ambiguos, lojaDomingo: lojaUnica, lojasAbremDomingo: lojasDom.map(l => l.loja_id),
+    pessoas: colabs,   // todas as pessoas da cidade — p/ a tela escolher manualmente quem é um nome que não casou
     vagas: vagas.map(v => ({ vaga: v.vaga, semana: v.ciclo_semana, planilha: v.planilha, nome: v.nome || null })),
   };
   if (!aplicar) return { preview: true, ...resumo };

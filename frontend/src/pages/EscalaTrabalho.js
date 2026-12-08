@@ -161,7 +161,19 @@ function GradeView({ API, alvo }) {
           <div style={{ fontWeight: 700, marginBottom: 6 }}>Rodízio de domingo — {alvo.cidade} (aba "{dom.preview.aba}")</div>
           <div style={{ fontSize: 13, marginBottom: 6 }}><b>{dom.preview.casadas}</b> vaga(s) de <b>{dom.preview.pessoas}</b> pessoa(s) · ciclo de <b>{dom.preview.cicloLen}</b> semanas · âncora <b>{dom.preview.dataAncora}</b> (semana {dom.preview.semanaAncora}).</div>
           <div style={{ fontSize: 11.5, color: CORES.suave, marginBottom: 6 }}>Depois de semear, o sistema escala <b>todos os domingos sozinho</b> girando o ciclo — não precisa mais da planilha.</div>
-          {dom.preview.naoCasou && dom.preview.naoCasou.length > 0 && <div style={{ fontSize: 12.5, color: '#b45309', marginBottom: 4 }}>⚠️ Não casaram (ficam de fora): <b>{dom.preview.naoCasou.join(', ')}</b> — novatos/apelidos: cadastre e re-semeie, ou me diga quem é.</div>}
+          {dom.preview.naoCasou && dom.preview.naoCasou.length > 0 && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '8px 10px', marginBottom: 6 }}>
+            <div style={{ fontSize: 12.5, color: '#9a3412', fontWeight: 700, marginBottom: 6 }}>⚠️ Não casaram — escolha quem é (ou deixe de fora se for novato ainda sem cadastro):</div>
+            {dom.preview.naoCasou.map(k => (
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 12.5, minWidth: 110 }}>Na planilha: <b>{k}</b></span>
+                <select style={{ ...UI.inp, padding: '4px 7px', fontSize: 12, minWidth: 240 }} value={(dom.resol && dom.resol[k]) || ''} disabled={dom.busy} onChange={e => resolverXaraDom(k, e.target.value)}>
+                  <option value="">— deixar de fora —</option>
+                  {(dom.preview.pessoas || []).map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                </select>
+                {dom.resol && dom.resol[k] && <span style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700 }}>✓ vai entrar</span>}
+              </div>
+            ))}
+          </div>}
           {dom.preview.ambiguos && Object.keys(dom.preview.ambiguos).length > 0 && <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', marginBottom: 6 }}>
             <div style={{ fontSize: 12.5, color: '#92400e', fontWeight: 700, marginBottom: 6 }}>⚠️ Xará — escolha quem é (pelo sobrenome):</div>
             {Object.entries(dom.preview.ambiguos).map(([k, v]) => (
