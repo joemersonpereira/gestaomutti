@@ -284,16 +284,17 @@ function GerirCadernos({ API, onFechar }) {
   );
 }
 
-// ✅ Validador de CHECKLIST — calendário diário por loja (marca executou/não executou).
-// Cada marca alimenta o indicador "checklist" do pilar Performance do gerente.
-function AbaChecklist({ API, mes, ano }) {
+// Grade DIÁRIA reutilizável (loja × dias do mês). Clique cicla vazio→✓→✗. `tipo` define o
+// indicador alimentado; `icoOk/icoRuim/legenda/rotuloPct` ajustam o sentido (checklist feito/
+// não feito; tarefas sem atraso/com atraso).
+function GradeDiaria({ API, mes, ano, tipo, titulo, legenda, icoOk, icoRuim, rotuloPct }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
-  const [ov, setOv] = useState({}); // overlay otimista local
+  const [ov, setOv] = useState({});
   const carregar = useCallback(() => {
     setD(null); setErro(false); setOv({});
-    API.get('/painel/sup-validacao', { params: { tipo: 'checklist', mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
-  }, [API, mes, ano]);
+    API.get('/painel/sup-validacao', { params: { tipo, mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
+  }, [API, tipo, mes, ano]);
   useEffect(() => { carregar(); }, [carregar]);
   const pad = n => String(n).padStart(2, '0');
   const dias = new Date(ano, mes, 0).getDate();
@@ -301,42 +302,42 @@ function AbaChecklist({ API, mes, ano }) {
   const marcas = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.data}`] = x.valor; }); return m; }, [d]);
   const valorDe = (loja, data) => { const k = `${loja}|${data}`; return k in ov ? ov[k] : marcas[k]; };
   const ciclar = (loja, data) => {
-    if (data > hojeISO) return; // não marca dia futuro
+    if (data > hojeISO) return;
     const atual = valorDe(loja, data);
     const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
     setOv(o => ({ ...o, [`${loja}|${data}`]: prox }));
-    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'checklist', data }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'checklist', data, valor: prox }).catch(() => {});
+    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo, data }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo, data, valor: prox }).catch(() => {});
   };
-  if (erro) return <div style={s.card}>Não foi possível carregar o validador de checklist.</div>;
+  if (erro) return <div style={s.card}>Não foi possível carregar o validador.</div>;
   if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando calendário…</div>;
   const diasArr = Array.from({ length: dias }, (_, i) => i + 1);
   const cel = { width: 26, minWidth: 26, textAlign: 'center', fontSize: 11, padding: '3px 0', cursor: 'pointer', borderRight: '1px solid #f3f5f7', userSelect: 'none' };
   return (
     <div style={s.card}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-        <div style={{ fontWeight: 800, fontSize: 15 }}>✅ Validador de checklist</div>
-        <span style={{ fontSize: 11.5, color: '#94a3b8' }}>clique no dia: vazio → ✓ feito → ✗ não feito. Alimenta o indicador <b>Checklist</b> do gerente.</span>
+        <div style={{ fontWeight: 800, fontSize: 15 }}>{titulo}</div>
+        <span style={{ fontSize: 11.5, color: '#94a3b8' }}>{legenda}</span>
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ borderCollapse: 'collapse', fontSize: 11.5 }}>
           <thead><tr style={{ color: '#7a8a8c' }}>
             <th style={{ position: 'sticky', left: 0, background: '#fff', textAlign: 'left', padding: '4px 8px', minWidth: 150 }}>Loja</th>
             {diasArr.map(dia => { const dow = new Date(ano, mes - 1, dia).getDay(); return <th key={dia} style={{ ...cel, fontWeight: 600, color: dow === 0 || dow === 6 ? '#b06a2e' : '#7a8a8c' }}>{dia}</th>; })}
-            <th style={{ padding: '4px 8px', textAlign: 'right', minWidth: 54 }}>% feito</th>
+            <th style={{ padding: '4px 8px', textAlign: 'right', minWidth: 54 }}>{rotuloPct}</th>
           </tr></thead>
           <tbody>{d.lojas.map(l => {
-            let feitos = 0, marcados = 0;
+            let bons = 0, marcados = 0;
             const cells = diasArr.map(dia => {
               const data = `${ano}-${pad(mes)}-${pad(dia)}`;
               const v = valorDe(l.id, data);
-              if (v !== undefined) { marcados++; if (v >= 100) feitos++; }
+              if (v !== undefined) { marcados++; if (v >= 100) bons++; }
               const futuro = data > hojeISO;
-              const ic = v === undefined ? '·' : v >= 100 ? '✓' : '✗';
+              const ic = v === undefined ? '·' : v >= 100 ? icoOk : icoRuim;
               const cor = v === undefined ? '#cbd5e1' : v >= 100 ? '#1E874B' : '#C0392B';
               return <td key={dia} onClick={() => ciclar(l.id, data)} style={{ ...cel, color: cor, fontWeight: v !== undefined ? 800 : 400, cursor: futuro ? 'default' : 'pointer', opacity: futuro ? 0.35 : 1, background: v === 0 ? '#fdf3f2' : v >= 100 ? '#f1f9f5' : 'transparent' }}>{ic}</td>;
             });
-            const pct = marcados ? Math.round(feitos / marcados * 100) : null;
+            const pct = marcados ? Math.round(bons / marcados * 100) : null;
             return <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
               <td style={{ position: 'sticky', left: 0, background: '#fff', padding: '4px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{l.nome}</td>
               {cells}
@@ -345,6 +346,20 @@ function AbaChecklist({ API, mes, ano }) {
           })}</tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+// ✅ Aba Checklist — duas grades diárias: checklist executado + tarefas/avisos atrasados.
+function AbaChecklist({ API, mes, ano }) {
+  return (
+    <div>
+      <GradeDiaria API={API} mes={mes} ano={ano} tipo="checklist"
+        titulo="✅ Validador de checklist" icoOk="✓" icoRuim="✗" rotuloPct="% feito"
+        legenda={<>clique no dia: vazio → ✓ feito → ✗ não feito. Alimenta o indicador <b>Checklist</b> do gerente.</>} />
+      <GradeDiaria API={API} mes={mes} ano={ano} tipo="tarefas"
+        titulo="📋 Tarefas e avisos atrasados" icoOk="✓" icoRuim="⚠" rotuloPct="% em dia"
+        legenda={<>clique no dia: vazio → ✓ tudo em dia → ⚠ tem tarefa/aviso atrasado. Alimenta o indicador <b>Tarefas no prazo</b>.</>} />
     </div>
   );
 }

@@ -5,12 +5,14 @@
 // (painel.calcularGerente injeta no mapa `live`). Ver [[mutti-supervisao-menu]].
 const db = require('../db/connection');
 
-const TIPOS = ['checklist', 'campanha', 'arrumacao', 'engajamento'];
+// 'tarefas' = validação DIÁRIA de tarefas/avisos atrasados pela equipe (Joe 2026-12-08):
+//   valor 100 = sem atraso (ok) · 0 = tem tarefa/aviso atrasado. Alimenta 'tarefas_prazo'.
+const TIPOS = ['checklist', 'campanha', 'arrumacao', 'engajamento', 'tarefas'];
 const pad = n => String(n).padStart(2, '0');
 const primeiroDia = (mes, ano) => `${ano}-${pad(mes)}-01`;
 const ultimoDia = (mes, ano) => `${ano}-${pad(mes)}-${pad(new Date(ano, mes, 0).getDate())}`;
 // tipo de validação → indicador do pilar que ele alimenta
-const TIPO_INDICADOR = { checklist: 'checklist', campanha: 'campanhas_cumpridas', arrumacao: 'acoes_arrumacao', engajamento: 'engajamento_acoes' };
+const TIPO_INDICADOR = { checklist: 'checklist', campanha: 'campanhas_cumpridas', arrumacao: 'acoes_arrumacao', engajamento: 'engajamento_acoes', tarefas: 'tarefas_prazo' };
 
 // Lojas ativas da empresa (p/ montar as grades do calendário).
 function lojasAtivas(empresaId) {
