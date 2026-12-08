@@ -59,14 +59,14 @@ function NivelLoja({ API, gestao, lojas, d, comp, repN, canal = 'todos' }) {
   const flash = (t, ms = 4000) => { setMsg(t); setTimeout(() => setMsg(''), ms); };
   // crescimento da REDE pelo histórico (meses completos; ignora o mês atual, que é parcial) — base p/ sugerir
   useEffect(() => {
-    API.get('/faturamento/historico', { params: { meses: 7 } }).then(r => {
+    API.get('/faturamento/historico', { params: { meses: 7, canal } }).then(r => {
       const ms = (r.data.meses || []).filter(m => m.mes !== compAtual() && m.venda > 0);
       if (ms.length >= 2 && ms[0].venda) {
         const g = Math.round((ms[ms.length - 1].venda - ms[0].venda) / ms[0].venda * 1000) / 10;
         setRedeCresc(g); setCrescMeta(Math.max(0, Math.round(g))); setCrescSuper(Math.max(5, Math.round(g) + 5));
       } else setRedeCresc(null);
     }).catch(() => setRedeCresc(null));
-  }, [API]);
+  }, [API, canal]);
   // crescimento do MERCADO (setor) — dado cadastrado (benchmark)
   useEffect(() => { API.get('/faturamento/mercado-crescimento').then(r => setMercadoInfo(r.data || null)).catch(() => setMercadoInfo(null)); }, [API]);
   const editarMercado = async () => {
@@ -89,6 +89,19 @@ function NivelLoja({ API, gestao, lojas, d, comp, repN, canal = 'todos' }) {
       .then(pares => { const o = {}; pares.forEach(([id, v]) => o[id] = v); setSalvos(o); setEdit({}); });
   }, [API, lojas, comp, canal]);
   useEffect(() => { carregar(); }, [carregar]);
+  // Carrega a "Média 6m (hist.)" de cada loja AUTOMATICAMENTE ao abrir (antes só vinha ao clicar
+  // "Sugerir pelo histórico" → a coluna ficava sempre "—"). Só popula a coluna, não mexe nas metas.
+  const carregarHist = useCallback(() => {
+    if (!lojas.length) return;
+    const h = {};
+    Promise.all(lojas.map(l => API.get('/faturamento/historico', { params: { meses: 6, loja: l.id, canal } })
+      .then(r => {
+        const ms = (r.data.meses || []).filter(m => m.mes !== compAtual()).map(x => x.venda).filter(v => v > 0);
+        h[l.id] = ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null;
+      }).catch(() => { h[l.id] = null; })))
+      .then(() => setHist(h));
+  }, [API, lojas, canal]);
+  useEffect(() => { carregarHist(); }, [carregarHist]);
   const val = (lojaId, campo) => edit[lojaId]?.[campo] != null ? edit[lojaId][campo] : (salvos[lojaId]?.[campo] ?? '');
   const setCell = (lojaId, campo, v) => setEdit(e => ({ ...e, [lojaId]: { ...e[lojaId], [campo]: v === '' ? null : Number(v) } }));
   const sugerir = async () => {
