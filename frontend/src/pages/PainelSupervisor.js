@@ -4,6 +4,7 @@ import PainelGerente from './PainelGerente';
 import { usePeriodo, CampoPeriodo } from '../components/Periodo';
 import MultiLojaSelect from '../components/MultiLojaSelect';
 import { UI } from '../components/ui';
+import MeuSetor from './MeuSetor';
 
 const corNota = n => (n == null ? '#999' : n >= 90 ? '#3B6D11' : n >= 75 ? '#BA7517' : '#993C1D');
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -66,7 +67,7 @@ export default function PainelSupervisor() {
       {aba === 'campanhas' && <AbaCampanhas API={API} mes={mes} ano={ano} />}
       {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
       {aba === 'cmv' && <AbaCmv API={API} brl={brl} />}
-      {!['rede', 'metas', 'cadernos', 'checklist', 'campanhas', 'fechamento', 'cmv'].includes(aba) && <EmBreve nome={{ meusetor: '🏆 Meu Setor do supervisor' }[aba]} />}
+      {aba === 'meusetor' && <div style={s.card}><MeuSetor embutido /></div>}
 
       {aba === 'rede' && <>
       {!d && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando rede…</div>}
@@ -108,13 +109,6 @@ function KPI({ n, label, cor }) {
   return <div style={{ ...s.card, marginBottom: 0, minWidth: 150, flex: '1 1 150px', borderTop: '3px solid ' + (cor || '#1E874B') }}>
     <div style={{ fontSize: 26, fontWeight: 800, color: cor || '#13233a' }}>{n}</div>
     <div style={{ fontSize: 11.5, color: '#64748b' }}>{label}</div>
-  </div>;
-}
-
-function EmBreve({ nome }) {
-  return <div style={{ ...s.card, textAlign: 'center', color: '#94a3b8', padding: '28px 1rem' }}>
-    <div style={{ fontSize: 15, fontWeight: 700, color: '#64748b' }}>{nome}</div>
-    <div style={{ fontSize: 12.5, marginTop: 4 }}>Em construção — próxima fatia do módulo Supervisão.</div>
   </div>;
 }
 

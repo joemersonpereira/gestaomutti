@@ -9,7 +9,7 @@ const dBR = s => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : ''
 
 const brl = n => 'R$ ' + (Number(n) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function MeuSetor() {
+export default function MeuSetor({ embutido }) {
   const { API } = useAuth();
   const [d, setD] = useState(null);
   const [ind, setInd] = useState(null);
@@ -20,8 +20,8 @@ export default function MeuSetor() {
   const feitas = (d?.cobrancas || []).filter(c => c.status === 'concluido');
 
   return (
-    <div style={s.wrap}>
-      <Banner emoji="🎯" titulo="Meu Setor" cor="azul" sub="O que a direção espera do seu setor e as cobranças direcionadas a você." />
+    <div style={embutido ? { fontFamily: 'system-ui, sans-serif' } : s.wrap}>
+      {!embutido && <Banner emoji="🎯" titulo="Meu Setor" cor="azul" sub="O que a direção espera do seu setor e as cobranças direcionadas a você." />}
 
       {!d && <div style={{ ...s.card, textAlign: 'center', color: '#999' }}>Carregando…</div>}
 
