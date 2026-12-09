@@ -23,18 +23,16 @@ function normGrupos(v) {
 //   4) fallback histórico [perfumaria, vitaminas].
 // require preguiçoso de db/premiacaoConfig p/ evitar ciclo (premiacaoConfig já requer este módulo).
 function resolverGruposPerfumista(empresaId, colaboradorId, metaGruposSel) {
-  const db = require('../db/connection');
-  const col = colaboradorId
-    ? db.prepare('SELECT perfumista_grupos FROM colaboradores WHERE id=?').get(colaboradorId) : null;
-  let g = col ? normGrupos(col.perfumista_grupos) : [];
-  if (g.length) return g;
+  // Grupos da perfumista = PADRÃO da empresa (menu Campanhas → aba Perfumista), fonte ÚNICA (Joe 2026-12-09):
+  // não há mais seletor de grupos por colaborador. `metaGruposSel` fica só como compat de metas antigas; o
+  // fallback é o último recurso. (colaboradorId mantido na assinatura por compat; não é mais lido.)
   try {
     const cfg = require('./premiacaoConfig').getPerfumista(empresaId);
-    g = normGrupos(cfg && cfg.grupos);
+    const g = normGrupos(cfg && cfg.grupos);
     if (g.length) return g;
   } catch { /* usa fallback abaixo */ }
-  g = normGrupos(metaGruposSel);
-  if (g.length) return g;
+  const gm = normGrupos(metaGruposSel);
+  if (gm.length) return gm;
   return ['perfumaria', 'vitaminas'];
 }
 

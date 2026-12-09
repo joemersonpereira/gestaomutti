@@ -11,13 +11,6 @@ import { MODULOS_META } from '../App';
 import { Tabs } from '../components/ui';
 
 // Grupos de venda (espelha backend/src/lib/gruposVenda.js) — usados na config/cadastro da perfumista.
-const GRUPOS_PERF = [
-  { key: 'generico', label: 'Genérico' }, { key: 'similar', label: 'Similar' },
-  { key: 'perfumaria', label: 'Perfumaria' }, { key: 'varejo', label: 'Varejo' },
-  { key: 'conveniencia', label: 'Conveniência' }, { key: 'propagado', label: 'Propagado' },
-  { key: 'vitaminas', label: 'Vitaminas e Suplementos' },
-];
-
 export default function Cadastros({ modo = 'tudo' }) {
   const { API, usuario } = useAuth();
   const podeLoja = ['Diretor Geral', 'Gestor Geral'].includes(usuario.funcao);
@@ -375,25 +368,8 @@ function Colaboradores({ API }) {
         </div>
 
         {form.perfumista && (
-          <div style={{ margin: '8px 0 4px', padding: '8px 10px', background: '#FAF5FD', border: '1px solid #ECD9F5', borderRadius: 8 }}>
-            <div style={{ fontSize: 11.5, fontWeight: 700, color: '#8E44AD', marginBottom: 4 }}>💄 Grupos de foco desta perfumista</div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {GRUPOS_PERF.map(({ key, label }) => {
-                const sel = Array.isArray(form.perfumista_grupos) ? form.perfumista_grupos
-                  : (form.perfumista_grupos ? String(form.perfumista_grupos).split(',').filter(Boolean) : []);
-                const on = sel.includes(key);
-                return (
-                  <button key={key} type="button"
-                    onClick={() => setForm({ ...form, perfumista_grupos: on ? sel.filter(x => x !== key) : [...sel, key] })}
-                    style={{ fontSize: 11, fontWeight: 600, padding: '5px 10px', borderRadius: 16, cursor: 'pointer', border: `1px solid ${on ? '#8E44AD' : '#ddd'}`, background: on ? '#F3E8FA' : '#fff', color: on ? '#8E44AD' : '#888' }}>
-                    {on ? '✓ ' : '+ '}{label}
-                  </button>
-                );
-              })}
-            </div>
-            <div style={{ fontSize: 10.5, color: '#9B7BB0', marginTop: 4 }}>
-              Deixe em branco para usar o <b>padrão da empresa</b> (definido no menu 🏆 Campanhas › aba 💄 Perfumista). Só escolha aqui se esta perfumista tiver grupos diferentes do padrão.
-            </div>
+          <div style={{ margin: '8px 0 4px', padding: '8px 10px', background: '#FAF5FD', border: '1px solid #ECD9F5', borderRadius: 8, fontSize: 11, color: '#8E44AD' }}>
+            💄 <b>Perfumista.</b> Os grupos de foco e a meta dela são definidos no menu <b>🏆 Campanhas › aba 💄 Perfumista</b> (padrão da empresa — vale pra todas). Aqui basta marcar que é perfumista.
           </div>
         )}
 

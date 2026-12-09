@@ -350,7 +350,10 @@ router.post('/colaborador', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral',
   }
   const campNome = campId ? (db.prepare('SELECT nome_campanha FROM metas WHERE id=?').get(campId)?.nome_campanha || 'Campanha') : 'Meta individual';
   const superMeta = valor_super_meta || Math.round(valor_meta * 1.05);
-  const existente = db.prepare('SELECT id, status_aceite FROM metas WHERE empresa_id = ? AND colaborador_id = ? AND mes = ? AND ano = ?').get(empresa_id, colaborador_id, mes, ano);
+  // Prefere a linha do MESMO modo que está sendo salvo (e, em empate, a mais recente): salvar a meta
+  // perfumista edita a linha perfumista; salvar uma geral edita a geral — não se sobrescrevem. (Joe 2026-12-09)
+  const existente = db.prepare(`SELECT id, status_aceite FROM metas WHERE empresa_id = ? AND colaborador_id = ? AND mes = ? AND ano = ?
+    ORDER BY (modo=?) DESC, criado_em DESC LIMIT 1`).get(empresa_id, colaborador_id, mes, ano, modo);
 
   if (existente) {
     db.prepare('UPDATE metas SET valor_meta = ?, valor_super_meta = ?, campanha_id = ?, modo = ?, grupos_sel = ? WHERE id = ?').run(valor_meta, superMeta, campId, modo, grupos_sel, existente.id);
@@ -682,7 +685,10 @@ router.get('/equipe', async (req, res) => {
   const mapaPessoas = new Map();
   comMetaRows.forEach(p => { if (!mapaPessoas.has(p.colaborador_id)) mapaPessoas.set(p.colaborador_id, { id: p.colaborador_id, nome: p.nome, funcao: p.funcao }); });
   const equipe = (await Promise.all([...mapaPessoas.values()].map(async p => {
-    const m = db.prepare('SELECT * FROM metas WHERE empresa_id = ? AND colaborador_id = ? AND mes = ? AND ano = ?').get(eid, p.id, mes, ano);
+    // Prefere a linha PERFUMISTA (e, em empate, a mais recente): se a pessoa teve a meta perfumista
+    // lançada em Campanhas, o rateio reserva ESSA — mesmo que exista uma linha geral antiga. (Joe 2026-12-09)
+    const m = db.prepare(`SELECT * FROM metas WHERE empresa_id = ? AND colaborador_id = ? AND mes = ? AND ano = ?
+      ORDER BY (modo='perfumista') DESC, criado_em DESC LIMIT 1`).get(eid, p.id, mes, ano);
     // Perfumista: soma dos grupos. Cadernos: unidades dos cadernos da campanha. Demais: venda total.
     let vendido;
     if (m && m.modo === 'perfumista') {

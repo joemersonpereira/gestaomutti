@@ -33,15 +33,25 @@ function alertas(empresaId, cidade, ano, mes) {
   const conta = p => !p.estagiario || p.cobreEfetivo;
 
   // 1/2/3 — cobertura: faltas por loja/dia + "gente a mais necessária" (pior semana ÷ 5)
-  const faltasLoja = {}; let vagasDescobertas = 0; const faltaPorSemana = {};
+  //         + SOBRA: gente ACIMA do mínimo do dia (oportunidade de folga/remanejo) — Joe 2026-12-09.
+  const faltasLoja = {}; let vagasDescobertas = 0; const faltaPorSemana = {}; const sobrasLoja = {};
   for (let di = 0; di < dias.length; di++) {
     for (const lid of Object.keys(lojas)) {
       const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
       let n = 0; for (let pi = 0; pi < pessoas.length; pi++) { const c = cel[pi][di]; if (TRAB.has(c.t) && c.loja === lid && conta(pessoas[pi])) n++; }
       if (n < dem.nec) { const f = dem.nec - n; vagasDescobertas += f; faltaPorSemana[dias[di].semana] = (faltaPorSemana[dias[di].semana] || 0) + f;
         (faltasLoja[lid] = faltasLoja[lid] || []).push({ dia: dias[di].iso, dow: SEM[dias[di].dow], faltam: f }); }
+      else if (dem.nec > 0 && n > dem.nec) {
+        (sobrasLoja[lid] = sobrasLoja[lid] || []).push({ dia: dias[di].iso, dow: SEM[dias[di].dow], sobra: n - dem.nec, trabalhando: n, minimo: dem.nec }); }
     }
   }
+  // Sobra: um alerta por loja (não grave — é oportunidade, não irregularidade), com o drill-down dos dias.
+  let sobraDias = 0; const sobraItens = [];
+  for (const lid of Object.keys(sobrasLoja)) {
+    sobraDias += sobrasLoja[lid].length; sobraItens.push(...sobrasLoja[lid].map(x => ({ ...x, loja: lojas[lid].nome })));
+    push('sobra_gente', false, `${lojas[lid].nome}: gente acima do mínimo em ${sobrasLoja[lid].length} dia(s) — dá pra folgar/remanejar.`, 'dimensionamento', sobrasLoja[lid]);
+  }
+  out.sobra_dias = sobraDias; out.sobra_itens = sobraItens;
   const piorSemana = Math.max(0, ...Object.values(faltaPorSemana));
   if (piorSemana > 0) push('gente_a_mais', true, `Precisa de ~${Math.ceil(piorSemana / 5)} pessoa(s) a mais (pior semana com ${piorSemana} vagas de trabalho em aberto).`, 'dimensionamento');
   if (vagasDescobertas > 0) push('vagas_descobertas', true, `${vagasDescobertas} vaga(s) descoberta(s) no mês.`, '');

@@ -563,10 +563,14 @@ function CadernosCampanha({ API }) {
   const [sel, setSel] = useState({}); // caderno_id -> nome
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState('');
+  const [periodo, setPeriodo] = useState('mes'); // 'mes' (vigência no mês atual) | 'outro'
   const [msg, setMsg] = useState('');
   useEffect(() => {
     API.get('/vendas/campanha-cadernos').then(r => { const s = {}; (r.data.selecionados || []).forEach(c => { s[c.caderno_id] = c.nome; }); setSel(s); });
   }, [API]);
+  // Referência: mês atual. Um caderno é "deste mês" se a vigência [ini,fim] cruza o mês (datas ISO → compara string).
+  const _h = new Date(), _mesRef = `${_h.getFullYear()}-${String(_h.getMonth() + 1).padStart(2, '0')}`;
+  const noMes = c => (c.ini || '') <= `${_mesRef}-31` && (c.fim || '9999') >= `${_mesRef}-01`;
   function abrir() {
     setAberto(a => !a);
     if (!lista.length) API.get('/vendas/cadernos-oferta').then(r => setLista(r.data.cadernos || []));
@@ -578,7 +582,11 @@ function CadernosCampanha({ API }) {
     setMsg(`✅ ${cadernos.length} caderno(s) salvos.`); setTimeout(() => setMsg(''), 3000);
   }
   const selCount = Object.keys(sel).length;
-  const filtrados = lista.filter(c => (c.nome || '').toLowerCase().includes(busca.toLowerCase()));
+  const filtrados = lista.filter(c => {
+    if (!(c.nome || '').toLowerCase().includes(busca.toLowerCase())) return false;
+    if (sel[c.id]) return true; // já selecionado: sempre visível (pra poder desmarcar)
+    return periodo === 'mes' ? noMes(c) : !noMes(c);
+  });
   return (
     <div style={{ ...s.card, borderLeft: '3px solid #185FA5' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -596,6 +604,15 @@ function CadernosCampanha({ API }) {
       {aberto && (
         <div style={{ marginTop: 10, borderTop: '1px solid #eee', paddingTop: 10 }}>
           <input style={s.campo} placeholder="Buscar caderno pelo nome…" value={busca} onChange={e => setBusca(e.target.value)} />
+          <div style={{ display: 'flex', gap: 6, margin: '8px 0' }}>
+            {[['mes', '📅 Deste mês'], ['outro', '🗓️ Outro período']].map(([k, lbl]) => (
+              <button key={k} onClick={() => setPeriodo(k)} style={{
+                fontSize: 11.5, fontWeight: 600, padding: '5px 11px', borderRadius: 8, cursor: 'pointer',
+                border: '1px solid ' + (periodo === k ? '#185FA5' : '#dfe3ea'),
+                background: periodo === k ? '#EAF2FB' : '#fff', color: periodo === k ? '#185FA5' : '#64748b',
+              }}>{lbl}</button>
+            ))}
+          </div>
           <div style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid #eee', borderRadius: 8 }}>
             {lista.length === 0 && <div style={{ fontSize: 12, color: '#999', padding: 10 }}>Carregando cadernos do ERP…</div>}
             {filtrados.map(c => (
