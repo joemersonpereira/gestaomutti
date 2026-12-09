@@ -237,6 +237,17 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
   // Meta/super em R$, quanto falta vender e quanto PRECISA vender por dia útil restante.
   const meta_rs = r2(foto.meta), super_rs = r2(foto.super_meta);
   const falta_meta_rs = r2(foto.falta_meta), falta_super_rs = r2(Math.max(0, foto.super_meta - foto.vendido));
+  const meta_dia_rs = r2(foto.ritmo_meta_dia), super_dia_rs = r2(foto.ritmo_super_dia);
+  // "Destino do dia": quanto a pessoa PRECISA vender hoje (ritmo) e quanto JÁ vendeu hoje.
+  // Só faz sentido no mês corrente; em mês fechado fica nulo (sem "hoje").
+  const agora = new Date();
+  let vendido_hoje = null, pct_meta_dia = null, pct_super_dia = null;
+  if (mes === agora.getMonth() + 1 && ano === agora.getFullYear()) {
+    const ymd = `${ano}-${String(mes).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
+    vendido_hoje = r2(await vendasErp.totalVendedorDia(userId, ymd));
+    pct_meta_dia = meta_dia_rs > 0 ? Math.round((vendido_hoje / meta_dia_rs) * 100) : null;
+    pct_super_dia = super_dia_rs > 0 ? Math.round((vendido_hoje / super_dia_rs) * 100) : null;
+  }
   // "Deixando de ganhar" = quanto a MAIS daria no teto (5% + indicadores) vs. o previsto hoje.
   const tetoNivel = escada_premiacao.niveis[escada_premiacao.niveis.length - 1] || null;
   const premio_teto = tetoNivel ? tetoNivel.valor : premiacaoValor;
@@ -247,7 +258,8 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
     pct_meta: foto.pct_meta, pct_super: foto.pct_super, nota_indicadores: foto.nota_indicadores,
     indicadores_trava_ok: foto.indicadores_trava_ok,
     meta_rs, super_rs, falta_meta_rs, falta_super_rs,
-    meta_dia_rs: r2(foto.ritmo_meta_dia), super_dia_rs: r2(foto.ritmo_super_dia),
+    meta_dia_rs, super_dia_rs, vendido_hoje, pct_meta_dia, pct_super_dia,
+    meta_mes_batida: falta_meta_rs <= 0,
     premio_teto, deixa_de_ganhar,
     premiacao_pct: foto.premiacao_pct, premiacao_valor: premiacaoValor,
     vitaminas_un: foto.vitaminas_unidades, vitaminas_valor: vitaminasValor,

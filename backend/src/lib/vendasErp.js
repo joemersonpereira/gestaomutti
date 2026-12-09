@@ -92,6 +92,35 @@ async function totalVendedorMes(colabId, mes, ano) {
   }
 }
 
+// ── Total de vendas de um COLABORADOR num DIA (ymd 'YYYY-MM-DD') ─────────────
+// Para o "destino do dia" do portal: quanto a pessoa já vendeu hoje.
+function localColabDia(colabId, ymd) {
+  return db.prepare(`SELECT COALESCE(SUM(valor),0) t FROM vendas
+    WHERE colaborador_id=? AND date(data_venda)=?`).get(colabId, ymd).t;
+}
+async function totalVendedorDia(colabId, ymd) {
+  const k = `colabdia:${colabId}:${ymd}`;
+  const c = getCache(k); if (c !== undefined) return c;
+
+  const col = db.prepare('SELECT erp_pessoa_id FROM colaboradores WHERE id=?').get(colabId);
+  const pessoa = col && col.erp_pessoa_id;
+  if (!habilitado() || !pessoa) return setCache(k, localColabDia(colabId, ymd));
+
+  try {
+    const r = await erpQuery(
+      `SELECT COALESCE(SUM(v.valortotal),0) t FROM venda v
+       LEFT JOIN orcamento o ON o.id=v.orcamentoid JOIN usuario u ON u.id=COALESCE(o.usuarioid,v.usuarioid)
+       WHERE u.pessoaid=$1 AND v.status IN ('F','D')
+         AND v.datahorafechamento >= $2::date AND v.datahorafechamento < ($2::date + interval '1 day')`,
+      [pessoa, ymd]
+    );
+    return setCache(k, Number(r[0].t) || 0);
+  } catch (e) {
+    console.error(`[ERP] falha em totalVendedorDia(${colabId}); usando local:`, e.message);
+    return localColabDia(colabId, ymd);
+  }
+}
+
 // ── Mapa colaboradorId -> total no mês, para TODOS os vendedores de uma loja ──
 // (1 só consulta ao ERP; usado no ranking/metas para não fazer N round-trips)
 async function mapaVendedoresLojaMes(lojaId, mes, ano) {
@@ -801,7 +830,7 @@ function limparCache() { cache.clear(); }
 
 module.exports = {
   totalLojaMes, totalVendedorMes, mapaVendedoresLojaMes, vendedoresRealizadosLoja, vendedoresRealizadosLojaSync, faixaMes, limparCache,
-  prewarmLoja, totalLojaMesSync, totalVendedorMesSync, mapaVendedoresLojaMesSync,
+  prewarmLoja, totalLojaMesSync, totalVendedorMesSync, totalVendedorDia, mapaVendedoresLojaMesSync,
   detalheVendasMes, serieMensalLoja, totalLojaIntervalo, serieMensalVendedoresLoja,
   mediaGruposLoja, vendasGruposVendedor, vendasGruposLojaMes,
   mapaGruposVendedoresLojaMes, mapaGruposVendedoresLojaMesSync,
