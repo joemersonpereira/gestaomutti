@@ -15,7 +15,10 @@ const { casar } = require('./escalaFolgasImport');
 
 const hhmm = v => { const m = String(v || '').trim().match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
 // prefixo de papel ("Estágio - João", "Cx Entrega - Luiz", "Sup.Entrega - Natiely", "Aux.de loja - X")
-const PREFIXO = /^\s*(est[aá]gi\w*|cx\.?\s*entrega|caixa\s*entrega|sup\.?\s*entrega|supervis\w*\s*entrega|aux\.?\s*de?\s*loja)\s*[-–:]?\s*/i;
+// Prefixo de papel. Joe 2026-12-09 usa papéis de 2+ palavras: "Estágio Geral - Nome", "Estagio Caixa
+// Entrega - Nome", "Estagio Suporte Entrega - Nome". Pro estagiário, come TUDO até o traço (o papel fica
+// no nome e o nome real vem depois do "-"). Os demais papéis (Cx/Sup/Aux) seguem o traço também.
+const PREFIXO = /^\s*(est[aá]gi\w*[^-–:]*|cx\.?\s*entrega|caixa\s*entrega|sup\.?\s*entrega|supervis\w*\s*entrega|aux\.?\s*de?\s*loja)\s*[-–:]\s*/i;
 // sufixo de função ("Edivania - Caixa", "Joao - Aux.de loja")
 const SUFIXO = /\s*[-–]\s*(caixa|cx|perfumaria|perfu|aux\.?\s*de?\s*loja|balc[aã]o|entrega|estagi\w*|farmac\w*).*$/i;
 const limpaNome = n => String(n || '').replace(PREFIXO, '').replace(SUFIXO, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
@@ -111,14 +114,23 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
       const func0 = (() => { const v = String(r[0] || '').trim(); return (v && !/^\d/.test(v)) ? v : (ci.nome > 1 && !/^\d/.test(String(r[1] || '')) ? String(r[1] || '').trim() : ''); })(); // função PRIMÁRIA = coluna "Função" (col A)
       const f0 = func0.toLowerCase();
       if (/moto.?t[aá]xi/.test(f0)) continue;              // moto-táxi não é colaborador da escala (é cobertura da loja)
-      // ESTAGIÁRIO / SUPORTE: pela FUNÇÃO primária (col A) ou prefixo no nome ("Estágio -", "Sup.Entrega -") — apoio flexível.
-      const ehSup = /sup\.?\s*entrega|suporte\s*online/.test(f0);
-      const ehEst = /estag/.test(f0) || /^\s*est[aá]gio/i.test(raw) || ehSup;
+      // Joe 2026-12-09: os ESTAGIÁRIOS são separados pelo PREFIXO do nome (coluna C), não pela função — a
+      // função col A deles pode ser "Online". Três tipos: "Estagio Caixa Entrega - X" (caixa da entrega),
+      // "Estagio Suporte Entrega - X" / "Suporte Online" (ajuda no online), "Estágio Geral - X" (apoio geral).
+      const rawL = raw.toLowerCase();
+      const nomeCx = /c(ai)?xa\s*entrega/.test(rawL);                         // estagiário do CAIXA da entrega
+      const nomeSup = /suporte\s*(online|entrega)|sup\.?\s*entrega/.test(rawL); // estagiário SUPORTE do online
+      // ESTAGIÁRIO / SUPORTE: função col A, prefixo no nome, ou um dos sub-papéis acima — apoio flexível.
+      const ehSup = /sup\.?\s*entrega|suporte\s*online/.test(f0) || nomeSup;
+      const ehEst = /estag/.test(f0) || /^\s*est[aá]gio/i.test(raw) || ehSup || nomeCx;
       // VOLANTE: função primária Volante/Folguista — cobre qualquer loja.
       const ehVol = /folguista|volante/.test(f0);
-      // CAPACIDADES (col A apenas): cobre online / cobre caixa-entrega — NÃO definem estagiário nem necessidade.
-      const ehOnline = /online/.test(f0) || ehSup;
-      const ehCx = /cx\.?\s*entrega|caixa\s*entrega/.test(f0);
+      // CAPACIDADES: caixa-entrega conta como CAIXA (não online); suporte conta como ONLINE. Geral não ganha
+      // capacidade (apoio de chão). Lê col A E o prefixo do nome.
+      const ehCx = /cx\.?\s*entrega|caixa\s*entrega/.test(f0) || nomeCx;
+      const ehOnline = (/online/.test(f0) || ehSup) && !nomeCx;               // caixa-entrega NÃO é online
+      // sub-papel do estagiário, p/ exibir e separar: Caixa Entrega | Suporte Online | Geral.
+      const subEstag = ehEst ? (nomeCx ? 'Caixa Entrega' : (ehSup ? 'Suporte Online' : 'Geral')) : '';
       for (const parte of raw.split('/')) {                 // "Milton/Geisa" = duas pessoas no mesmo horário
         const nomePlan = limpaNome(parte); if (nomePlan.length < 2 || !temLetra(nomePlan)) continue;
         const res = casar(nomePlan, colabs, { estrito: true });
@@ -137,10 +149,10 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
           id: alvo.id, nome: alvo.nome,
           horario: ehEst ? '' : faixa,                      // fixo grava no horário da semana
           disponibilidade: ehEst ? faixa : '',              // estagiário grava na disponibilidade
-          funcao: normFuncao(func0),                        // função = coluna A SÓ (sem a coluna Domingo)
+          funcao: nomeCx ? 'Caixa' : normFuncao(func0),     // caixa-entrega = Caixa; senão coluna A (sem a coluna Domingo)
           loja: lojaAtual,                                  // loja da ESCALA (seção da planilha) → esc_pessoa.loja_base_id
-          volante: ehVol, estagiario: ehEst, tambemOnline: ehOnline, tambemCaixa: ehCx,
-          papel: (func0 || 'Fixo') + (ehEst ? ' (estag.)' : '') + (ehOnline && !/online/i.test(func0) ? ' +online' : '') + (ehCx ? ' +cx' : ''),
+          volante: ehVol, estagiario: ehEst, tambemOnline: ehOnline, tambemCaixa: ehCx || ehVol, // Joe: o VOLANTE pode cobrir caixa se precisar
+          papel: ehEst ? ('Estag. ' + subEstag) : (ehVol ? 'Volante' : (func0 || 'Fixo')),
           planilha: nomePlan, aba: sn,
         };
         nAba++;

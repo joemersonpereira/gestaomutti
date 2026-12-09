@@ -62,7 +62,7 @@ router.get('/grade', (req, res) => ok(res, () => {
   // assim o grid mostra o horário da pessoa ao lado do nome e distingue volante/estagiário.
   const pes = {}; try { esc.listarPessoas(emp(req), a.cidade).forEach(p => { pes[p.colaborador_id] = p; }); } catch { /* ignore */ }
   const cel = (g.payload.cel || []).map(c => { const p = pes[c.id] || {};
-    return { ...c, horario: p.horario_semana || '', disponibilidade: p.disponibilidade || '', estagiario: !!p.estagiario }; });
+    return { ...c, horario: p.horario_semana || '', disponibilidade: p.disponibilidade || '', estagiario: !!p.estagiario, tambemOnline: !!p.tambem_online, tambemCaixa: !!p.tambem_caixa }; });
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };
 }));
 router.get('/alertas', (req, res) => ok(res, () => { const a = alvo(req); return al.alertas(emp(req), a.cidade, a.ano, a.mes); }));

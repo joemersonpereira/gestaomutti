@@ -9,7 +9,8 @@ const esc = require('./escalaTrabalho');
 const PESOS = {
   faltaPessoa: 100,      // falta de pessoa na loja (por pessoa/dia)
   excesso: 2,            // pessoa a mais que o necessário
-  faltaFuncao: 60,       // falta de caixa/perfumista/entregador
+  faltaFuncao: 60,       // falta de caixa/perfumista
+  faltaEntregMoto: 8,    // falta de entregador: peso BAIXO — na folga dele o moto-táxi cobre (Joe 2026-12-09)
   faltaFechaNoite: 80,   // faltam pessoas pra fechar à noite (por pessoa)
   diasSeguidos: 120,     // mais dias seguidos que o máximo (por dia a mais)
   domingosSeguidos: 200, // mais domingos seguidos que o máximo, ou quebra da escala quinzenal
@@ -202,7 +203,7 @@ function custoDia(ctx, cel, di) {
     if (n < dem.nec) c += (dem.nec - n) * PESOS.faltaPessoa; else c += (n - dem.nec) * PESOS.excesso;
     if (caixa < dem.minCaixa) c += (dem.minCaixa - caixa) * PESOS.faltaFuncao;
     if (perf < dem.minPerf) c += (dem.minPerf - perf) * PESOS.faltaFuncao;
-    if (entreg < dem.minEntreg) c += (dem.minEntreg - entreg) * PESOS.faltaFuncao;
+    if (entreg < dem.minEntreg) c += (dem.minEntreg - entreg) * PESOS.faltaEntregMoto; // entregador PODE folgar: moto-táxi supre (peso baixo, Joe 2026-12-09)
     if (online < dem.minOnline) c += (dem.minOnline - online) * PESOS.faltaFuncao;
     if (fecha < dem.fechamNoite) c += (dem.fechamNoite - fecha) * PESOS.faltaFechaNoite;
   }

@@ -254,7 +254,10 @@ function DiaView({ grade, corLoja, diaSel }) {
   Object.values(porLoja).forEach(arr => arr.sort((a, b) => entradaNum(a.horario) - entradaNum(b.horario) || String(a.nome).localeCompare(String(b.nome))));
   const lojasComGente = (grade.lojas || []).filter(l => (porLoja[l.id] || []).length);
   const totalTrab = Object.values(porLoja).reduce((s, a) => s + a.length, 0);
-  const papel = (p) => p.funcao || (p.estagiario ? 'Estagiário' : (p.volante ? 'Volante' : ''));
+  // 4 tipos de estagiário separados (Joe 2026-12-09): caixa da entrega · suporte do online · geral.
+  const papel = (p) => p.estagiario
+    ? (p.tambemCaixa ? 'Estag. caixa entrega' : (p.tambemOnline ? 'Estag. suporte online' : 'Estagiário'))
+    : (p.funcao || (p.volante ? 'Volante' : ''));
   // grupo por horário (ou disponibilidade/plantão) — vira o subcabeçalho dentro de cada loja.
   const grupoKey = (p) => p.horario || (p.disponibilidade ? 'Disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'Plantão' : 'Sem horário'));
   return (

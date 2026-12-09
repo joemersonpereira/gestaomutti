@@ -59,6 +59,7 @@ function alertas(empresaId, cidade, ano, mes) {
 
   // 4 — falta de função por dia
   const faltaFuncao = [];
+  const entregMoto = []; // folga do entregador: NÃO é falta grave — o moto-táxi entra pra suprir (Joe 2026-12-09)
   for (let di = 0; di < dias.length; di++) for (const lid of Object.keys(lojas)) {
     const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
     let caixa = 0, perf = 0, entreg = 0;
@@ -66,9 +67,10 @@ function alertas(empresaId, cidade, ano, mes) {
       if (p.funcao === 'Caixa' || p.tambemCaixa) caixa++; if (p.funcao === 'Perfumaria') perf++; if (p.funcao === 'Entregador') entreg++; }
     if (caixa < dem.minCaixa) faltaFuncao.push({ dia: dias[di].iso, loja: lojas[lid].nome, funcao: 'Caixa', faltam: dem.minCaixa - caixa });
     if (perf < dem.minPerf) faltaFuncao.push({ dia: dias[di].iso, loja: lojas[lid].nome, funcao: 'Perfumaria', faltam: dem.minPerf - perf });
-    if (entreg < dem.minEntreg) faltaFuncao.push({ dia: dias[di].iso, loja: lojas[lid].nome, funcao: 'Entregador', faltam: dem.minEntreg - entreg });
+    if (entreg < dem.minEntreg) entregMoto.push({ dia: dias[di].iso, loja: lojas[lid].nome, faltam: dem.minEntreg - entreg }); // moto-táxi cobre
   }
-  if (faltaFuncao.length) push('falta_funcao', true, `Falta função (caixa/perfumaria/entregador) em ${faltaFuncao.length} ocasião(ões).`, 'cadastro de mínimos', faltaFuncao);
+  if (faltaFuncao.length) push('falta_funcao', true, `Falta função (caixa/perfumaria) em ${faltaFuncao.length} ocasião(ões).`, 'cadastro de mínimos', faltaFuncao);
+  if (entregMoto.length) push('entregador_mototaxi', false, `Entregador em folga em ${entregMoto.length} ocasião(ões) — coberto por moto-táxi.`, 'regra: moto-táxi supre a folga do entregador', entregMoto);
 
   // 4b — TURNO DESCOBERTO: por turma da loja, no dia em que ela vale, conta quem está PRESENTE na faixa
   // (overlap do horário cadastrado) por função × o mínimo da turma. Estagiário comum não conta; volante conta.
