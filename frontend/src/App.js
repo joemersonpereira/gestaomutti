@@ -230,7 +230,7 @@ const NAV = [
     { nome: 'Meu dia', itens: ['comunidade', 'tarefas', 'agenda', 'minhasmetas', 'meu-setor', 'meurh', 'folgas', 'loja-pontos', 'pedemeia', 'rhia'] },
   ] },
   { camada: 'Departamentos', grupos: [
-    { nome: 'Comercial', itens: ['metas', 'painel-compras', 'precificacao', 'faturamento', 'online', 'acordos', 'trademkt'] },
+    { nome: 'Comercial', itens: ['supervisor', 'metas', 'painel-compras', 'precificacao', 'faturamento', 'online', 'acordos', 'trademkt'] },
     { nome: 'Marketing', itens: ['marketing', 'mkt-calendario', 'crm'] },
     { nome: 'Gente & Gestão', itens: ['cadastros', 'visao360', 'capacitacao', 'indicadores-colab', 'afastamentos', 'ponto', 'ponto-repp', 'escala-trabalho', 'ocorrencias', 'documentos-rh', 'beneficios', 'clima', 'desligamentos', 'canal-escuta', 'painel-rh', 'estagio-rh', 'banco-talentos'] },
     { nome: 'Financeiro', itens: ['validacao-financeira', 'financeiro', 'planejamento', 'contas-receber'], subs: [
@@ -242,7 +242,6 @@ const NAV = [
     { nome: 'Logística', itens: ['conferentes', 'devolucoes', 'almoxarifado'] },
   ] },
   { camada: 'Gestão', grupos: [
-    { nome: 'Supervisão', itens: ['supervisor'] },
     { nome: 'Diretoria', itens: ['diretoria', 'fechamento-setor', 'resultado', 'premiacao-fechamento', 'premiacao-equipe', 'auditoria-contabil', 'eficiencia-loja', 'avaliacao-admin', 'ranking', 'relatorios'] },
     { nome: 'Configurações', itens: ['parametros', 'integracoes', 'email-tarefas'] },
   ] },
