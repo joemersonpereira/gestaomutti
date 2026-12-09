@@ -103,8 +103,11 @@ router.post('/importar-horarios', exigePerfil(...GESTAO), (req, res) => ok(res, 
   const r = imp.parse(emp(req), buffer, { resolucoes: b.resolucoes });
   if (b.preview) return { preview: true, abas: r.abas, puladas: r.puladas, total: r.casados.length, casados: r.casados, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
   const casados = Array.isArray(b.casados) && b.casados.length ? b.casados : r.casados; // o front pode reenviar a lista revisada
-  const ap = imp.aplicar(emp(req), casados);
-  return { ok: true, aplicadas: ap.aplicadas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
+  // AUTORITATIVO: a planilha manda — zera a escala das lojas dela e reconstrói turmas (tira resíduo antigo).
+  const ap = imp.aplicar(emp(req), casados, { autoritativo: true });
+  let turmas = 0;
+  try { const { semearTurmas } = require('../lib/escalaSeedHorario'); turmas = (semearTurmas(emp(req), casados, { autoritativo: true }) || {}).criadas || 0; } catch (e) { /* turmas: segue */ }
+  return { ok: true, aplicadas: ap.aplicadas, turmas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
 }));
 
 // RODÍZIO DE DOMINGO (automático). Semeia UMA vez pela planilha; depois o gerador escala os domingos sozinho.

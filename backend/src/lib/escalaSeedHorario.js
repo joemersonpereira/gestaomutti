@@ -21,7 +21,7 @@ const imp = require('./escalaHorarioImport');
 
 // v2 (Joe 2026-12-09): import AUTORITATIVO (zera a escala das lojas da planilha e reconstrói) + função só da
 // coluna A. Trocar a versão faz o seed rodar DE NOVO no próximo boot, limpando a escala antiga gravada no v1.
-const FLAG = 'escala_seed_horario_v2';
+const FLAG = 'escala_seed_horario_v3';
 const ARQ = path.join(__dirname, '..', 'db', 'seeds', 'escala', 'horario-padrao.xlsx');
 
 function jaFez(empresaId) {
