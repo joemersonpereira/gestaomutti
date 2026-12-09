@@ -26,6 +26,8 @@ export default function Premiacao() {
   const [msg, setMsg] = useState('');
   const [aceiteAlvo, setAceiteAlvo] = useState(null);
   const [aba, setAba] = useState('equipe');
+  const [perfStatus, setPerfStatus] = useState({ temPerfumista: false, todasLancadas: false }); // fluxo perfumista → equipe
+  const [liberarEquipe, setLiberarEquipe] = useState(false); // escape manual do Passo 2
   const [sugerindo, setSugerindo] = useState(false);
   const [cadernosDisp, setCadernosDisp] = useState(null); // cadernos de oferta do ERP (p/ meta de campanha)
 
@@ -108,7 +110,6 @@ export default function Premiacao() {
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
         <button onClick={() => setAba('equipe')} style={{ ...s.tab, ...(aba === 'equipe' ? s.tabAtiva : {}) }}>Premiação</button>
-        <button onClick={() => setAba('perfumista')} style={{ ...s.tab, ...(aba === 'perfumista' ? s.tabAtiva : {}) }}>💄 Perfumista</button>
         <button onClick={() => setAba('campanhas')} style={{ ...s.tab, ...(aba === 'campanhas' ? s.tabAtiva : {}) }}>Gamificação</button>
         <button onClick={() => setAba('indicadores')} style={{ ...s.tab, ...(aba === 'indicadores' ? s.tabAtiva : {}) }}>Indicadores</button>
         <button onClick={() => setAba('vitaminas')} style={{ ...s.tab, ...(aba === 'vitaminas' ? s.tabAtiva : {}) }}>Premiação vitaminas</button>
@@ -117,9 +118,26 @@ export default function Premiacao() {
       {aba === 'indicadores' && <MetasIndicadores API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} />}
       {aba === 'vitaminas' && <PremiacaoVitaminas API={API} />}
 
-      {aba === 'equipe' && <MetasEquipe />}
-
-      {aba === 'perfumista' && <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} />}
+      {aba === 'equipe' && (
+        <>
+          <div style={{ background: '#FAF5FD', border: '1px solid #ECD9F5', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
+            <div style={{ fontWeight: 800, color: '#8E44AD', fontSize: 14, marginBottom: 2 }}>💄 Passo 1 — a perfumista</div>
+            <div style={{ fontSize: 11.5, color: '#8a6a9c' }}>Defina a regra e lance a meta das perfumistas aqui; depois rateie a meta da equipe logo abaixo. A venda dos grupos da perfumista é medida à parte e já fica reservada.</div>
+          </div>
+          <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} onStatus={setPerfStatus} />
+          <div style={{ borderTop: '2px dashed #e5e7eb', margin: '20px 0 14px' }} />
+          <div style={{ fontWeight: 800, color: '#0E7C5A', fontSize: 14, marginBottom: 8 }}>🧑‍💼 Passo 2 — a meta da equipe</div>
+          {(liberarEquipe || !perfStatus.temPerfumista || perfStatus.todasLancadas) ? (
+            <MetasEquipe />
+          ) : (
+            <div style={{ background: '#FFF8E6', border: '1px solid #F2D98A', borderRadius: 10, padding: '14px 16px' }}>
+              <div style={{ fontWeight: 700, color: '#8a6d00', fontSize: 13, marginBottom: 6 }}>⏳ Lance a meta das perfumistas acima primeiro</div>
+              <div style={{ fontSize: 11.5, color: '#9a7b1a', marginBottom: 10 }}>Assim o rateio da equipe já reserva a venda dos grupos delas. (Loja sem perfumista libera sozinha.)</div>
+              <button onClick={() => setLiberarEquipe(true)} style={{ ...s.btn, background: '#8a6d00' }}>Liberar meta da equipe mesmo assim</button>
+            </div>
+          )}
+        </>
+      )}
 
       {aba === 'campanhas' && (<>
       <Competicoes API={API} usuario={usuario} lojas={lojas} ehLanca={ehLanca} />
@@ -1068,7 +1086,7 @@ export function abrirTermoCampanha(a) {
 // 💄 Painel da PERFUMISTA (Premiações › Campanhas) — config (grupos padrão + faixas)
 // e lançamento da meta em R$ de cada perfumista da loja. Tudo num lugar só (Joe 2026-12-05).
 // ───────────────────────────────────────────────────────────────────────────
-function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno }) {
+function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno, onStatus }) {
   const gestao = ['Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'].includes(usuario.funcao);
   const [perf, setPerf] = useState(null);
   const [cfgMsg, setCfgMsg] = useState('');
@@ -1093,6 +1111,12 @@ function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno }) {
     }).catch(() => setLinhas([])).finally(() => setCarregando(false));
   }, [API, lojaId, mes, ano]);
   useEffect(() => { carregar(); }, [carregar]);
+  // avisa o pai (fluxo Metas de Equipe) se há perfumista nesta loja e se todas já têm meta lançada,
+  // pra liberar o Passo 2 (rateio da equipe) — se não há perfumista, libera direto. (Joe 2026-12-09)
+  useEffect(() => {
+    if (!onStatus) return;
+    onStatus({ temPerfumista: linhas.length > 0, todasLancadas: linhas.length > 0 && linhas.every(p => p.valor_meta != null) });
+  }, [linhas, onStatus]);
 
   const salvarCfg = async () => {
     try { const r = await API.put('/regras/premiacao-pct', { perfumista: perf }); setPerf(r.data.perfumista || perf); flash(setCfgMsg, '✅ Configuração salva.'); }
