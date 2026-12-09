@@ -110,6 +110,24 @@ router.post('/importar-horarios', exigePerfil(...GESTAO), (req, res) => ok(res, 
   return { ok: true, aplicadas: ap.aplicadas, turmas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
 }));
 
+// RECONSTRUIR PELA PLANILHA EMBUTIDA (sem upload). Joe 2026-12-09: o seed de boot estava frágil (dependia
+// de flag/timing do container e o erro ficava engolido no log). Este botão roda o MESMO seed na hora,
+// força (apaga o flag), limpa a grade SALVA das cidades afetadas (a grade é um retrato — não muda sozinha)
+// e, se vier cidade/ano/mês, já regenera. Retorna o diagnóstico (casou/não casou) pra ficar visível.
+// v2.0: endpoint equivalente POST /escala/resemear que roda o job do .xlsx versionado e invalida esc_grade.
+router.post('/resemear', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const db = require('../db/connection');
+  const seed = require('../lib/escalaSeedHorario');
+  const E = emp(req);
+  db.prepare('DELETE FROM configuracoes WHERE empresa_id=? AND chave=?').run(E, seed.FLAG); // força re-rodar
+  const r = seed.semearSePreciso(E);                                                        // reconstrói esc_pessoa + esc_turma (autoritativo)
+  const a = alvo(req); let gradesLimpas = 0, regerou = false;
+  // a grade é um RETRATO salvo: invalida as da cidade vista (todos os meses) pra regenerar com os dados novos.
+  if (a.cidade) { try { gradesLimpas = db.prepare('DELETE FROM esc_grade WHERE empresa_id=? AND cidade=?').run(E, a.cidade).changes; } catch { /* grade: segue */ } }
+  if (a.cidade && a.ano && a.mes) { try { gen.gerar(E, a.cidade, a.ano, a.mes, { manterManuais: true }); regerou = true; } catch { /* regera: segue */ } }
+  return { ok: !r.erro, ...r, gradesLimpas, regerou };
+}));
+
 // RODÍZIO DE DOMINGO (automático). Semeia UMA vez pela planilha; depois o gerador escala os domingos sozinho.
 // GET → estado atual do rodízio da cidade. POST preview=1 → casamento dos nomes; sem preview → grava.
 router.get('/domingos', (req, res) => ok(res, () => {

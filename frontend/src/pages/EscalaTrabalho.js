@@ -76,6 +76,19 @@ function GradeView({ API, alvo }) {
   const salvarCober = (data, texto) => { setCober(c => ({ ...c, [data]: texto })); API.put('/escala-trabalho/coberturas', { cidade: alvo.cidade, data, texto }).catch(() => {}); };
 
   const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', alvo).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
+  // Reconstrói a ESCALA-BASE (horários + necessidade por função) a partir da planilha padrão EMBUTIDA — sem upload.
+  // Usa quando a escala vier com gente/funções que não batem com a planilha (ex.: Ultra com online/entrega).
+  const [reseed, setReseed] = useState(false);
+  const reconstruir = () => {
+    if (!window.confirm('Reconstruir a escala pela planilha-base?\n\nRecarrega os horários e a NECESSIDADE por função (balcão/caixa/online/entregador) direto da planilha padrão, zera resíduo antigo e regenera o mês. Sem upload.')) return;
+    setReseed(true);
+    API.post('/escala-trabalho/resemear', alvo).then(r => {
+      const d = r.data || {};
+      const nc = (d.naoCasou && d.naoCasou.length) ? `\n\n⚠️ Não casaram (ajuste em Pessoas): ${d.naoCasou.join(', ')}` : '';
+      alert(`✅ Reconstruído pela planilha: ${d.aplicadas || 0} horário(s), ${d.turmas || 0} turma(s).${d.regerou ? ' Mês regenerado.' : ''}${nc}`);
+      carregar();
+    }).catch(e => alert(e.response?.data?.erro || 'Erro ao reconstruir')).finally(() => setReseed(false));
+  };
   const ajustar = (body) => { API.put('/escala-trabalho/grade/ajuste', { ...alvo, ...body }).then(() => { setMenu(null); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
 
   // Importar FOLGAS já liberadas (planilha xlsx) e travar na grade. Upload → preview → confirmar.
@@ -107,6 +120,9 @@ function GradeView({ API, alvo }) {
       <div style={{ ...UI.card, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', padding: '12px 14px' }}>
         <button style={{ ...UI.btn, background: `linear-gradient(95deg,${CORES.marca},${CORES.marcaEsc})`, color: '#fff', borderColor: 'transparent' }} onClick={gerar} disabled={carreg}>
           {carreg ? '⏳ Gerando…' : (grade ? '🔄 Gerar de novo' : '⚙️ Gerar escala')}
+        </button>
+        <button style={{ ...UI.btn }} onClick={reconstruir} disabled={reseed} title="Recarrega horários e necessidade por função a partir da planilha-base embutida (sem upload), zera resíduo antigo e regenera o mês. Use quando a escala trouxer gente/funções que não batem com a planilha.">
+          {reseed ? '⏳ Reconstruindo…' : '🧩 Reconstruir pela planilha'}
         </button>
         <label style={{ ...UI.btn, cursor: 'pointer' }} title="Sobe a planilha de folgas já liberada e trava essas folgas (o substituto o gerador resolve no 5x2)">📥 Importar folgas (planilha)
           <input type="file" accept=".xlsx,.xls" hidden onChange={e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onArquivoImp(f); }} />
