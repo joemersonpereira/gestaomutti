@@ -105,19 +105,20 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
       if (!e1 || !s1) continue;
       let faixa = `${e1}-${s1}`; if (e2 && s2 && e2 !== '00:00' && e1 !== '00:00') faixa += ` / ${e2}-${s2}`;
       else if ((e1 === '00:00' || !e1) && e2 && s2) faixa = `${e2}-${s2}`;
-      const func = funcaoDaLinha(r, ci);
-      const func0 = (() => { const v = String(r[0] || '').trim(); return (v && !/^\d/.test(v)) ? v : (ci.nome > 1 && !/^\d/.test(String(r[1] || '')) ? String(r[1] || '').trim() : ''); })(); // função PRIMÁRIA (col "Função") p/ rótulo
-      const ctx = (func + ' ' + raw).toLowerCase();       // todas as colunas de função + nome
+      // A FUNÇÃO do dia a dia vem SÓ da coluna A ("Função"). A coluna B ("Domingo") é o papel de DOMINGO
+      // (ex.: um Balconista com domingo "Balcao/Online") e NÃO pode virar função de semana — senão a loja
+      // ganha Online/Entrega que não existe nela (Joe 2026-12-09).
+      const func0 = (() => { const v = String(r[0] || '').trim(); return (v && !/^\d/.test(v)) ? v : (ci.nome > 1 && !/^\d/.test(String(r[1] || '')) ? String(r[1] || '').trim() : ''); })(); // função PRIMÁRIA = coluna "Função" (col A)
       const f0 = func0.toLowerCase();
       if (/moto.?t[aá]xi/.test(f0)) continue;              // moto-táxi não é colaborador da escala (é cobertura da loja)
-      // ESTAGIÁRIO: só pela FUNÇÃO primária (Estágio/Suporte Online) ou prefixo no nome ("Estágio -", "Sup.Entrega -").
-      const ehSup = /sup\.?\s*entrega|suporte\s*online/.test(ctx);
+      // ESTAGIÁRIO / SUPORTE: pela FUNÇÃO primária (col A) ou prefixo no nome ("Estágio -", "Sup.Entrega -") — apoio flexível.
+      const ehSup = /sup\.?\s*entrega|suporte\s*online/.test(f0);
       const ehEst = /estag/.test(f0) || /^\s*est[aá]gio/i.test(raw) || ehSup;
-      // VOLANTE: função primária Volante/Folguista.
+      // VOLANTE: função primária Volante/Folguista — cobre qualquer loja.
       const ehVol = /folguista|volante/.test(f0);
-      // CAPACIDADES (qualquer coluna): cobre online / cobre caixa-entrega — NÃO definem estagiário.
-      const ehOnline = /online/.test(ctx) || ehSup;
-      const ehCx = /cx\.?\s*entrega|caixa\s*entrega/.test(ctx);
+      // CAPACIDADES (col A apenas): cobre online / cobre caixa-entrega — NÃO definem estagiário nem necessidade.
+      const ehOnline = /online/.test(f0) || ehSup;
+      const ehCx = /cx\.?\s*entrega|caixa\s*entrega/.test(f0);
       for (const parte of raw.split('/')) {                 // "Milton/Geisa" = duas pessoas no mesmo horário
         const nomePlan = limpaNome(parte); if (nomePlan.length < 2 || !temLetra(nomePlan)) continue;
         const res = casar(nomePlan, colabs, { estrito: true });
@@ -136,7 +137,7 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
           id: alvo.id, nome: alvo.nome,
           horario: ehEst ? '' : faixa,                      // fixo grava no horário da semana
           disponibilidade: ehEst ? faixa : '',              // estagiário grava na disponibilidade
-          funcao: normFuncao(func0 + ' ' + func),           // função p/ funcao_escala (motor conta por função)
+          funcao: normFuncao(func0),                        // função = coluna A SÓ (sem a coluna Domingo)
           loja: lojaAtual,                                  // loja da ESCALA (seção da planilha) → esc_pessoa.loja_base_id
           volante: ehVol, estagiario: ehEst, tambemOnline: ehOnline, tambemCaixa: ehCx,
           papel: (func0 || 'Fixo') + (ehEst ? ' (estag.)' : '') + (ehOnline && !/online/i.test(func0) ? ' +online' : '') + (ehCx ? ' +cx' : ''),
@@ -150,9 +151,19 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
   return { casados: Object.values(porPessoa), naoCasou: [...naoCasou], ambiguos, abas: abasLidas, puladas };
 }
 
-// aplica horário/disponibilidade e marca volante/estagiário/tambem_online/tambem_caixa (só LIGA, nunca desliga).
-// Não mexe em loja base, turma nem outros campos.
-function aplicar(empresaId, casados) {
+// aplica horário/disponibilidade e marca volante/estagiário/tambem_online/tambem_caixa.
+// opts.autoritativo (Joe 2026-12-09): a PLANILHA manda — antes de inserir, APAGA a escala das lojas que a
+// planilha cobre e das pessoas casadas, pra não restar registro antigo (ex.: Kauany "Online na Ultra" que
+// veio de um seed anterior). Sem autoritativo, mantém o comportamento "só liga, nunca desliga".
+function aplicar(empresaId, casados, opts = {}) {
+  if (opts.autoritativo) {
+    const lojas = [...new Set((casados || []).map(c => c.loja).filter(Boolean))];
+    const ids = [...new Set((casados || []).map(c => c.id).filter(Boolean))];
+    db.transaction(() => {
+      if (lojas.length) db.prepare(`DELETE FROM esc_pessoa WHERE empresa_id=? AND loja_base_id IN (${lojas.map(() => '?').join(',')})`).run(empresaId, ...lojas);
+      if (ids.length) db.prepare(`DELETE FROM esc_pessoa WHERE empresa_id=? AND colaborador_id IN (${ids.map(() => '?').join(',')})`).run(empresaId, ...ids);
+    })();
+  }
   const ins = db.prepare(`INSERT INTO esc_pessoa
       (colaborador_id, empresa_id, horario_semana, disponibilidade, funcao_escala, loja_base_id, volante, estagiario, tambem_online, tambem_caixa, atualizado_em)
     VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now'))

@@ -19,7 +19,9 @@ const path = require('path');
 const db = require('../db/connection');
 const imp = require('./escalaHorarioImport');
 
-const FLAG = 'escala_seed_horario_v1';
+// v2 (Joe 2026-12-09): import AUTORITATIVO (zera a escala das lojas da planilha e reconstrói) + função só da
+// coluna A. Trocar a versão faz o seed rodar DE NOVO no próximo boot, limpando a escala antiga gravada no v1.
+const FLAG = 'escala_seed_horario_v2';
 const ARQ = path.join(__dirname, '..', 'db', 'seeds', 'escala', 'horario-padrao.xlsx');
 
 function jaFez(empresaId) {
@@ -45,9 +47,14 @@ function turnos(faixa) {
 // Cria 2 TURMAS por loja (Abertura / Fechamento) com o MÍNIMO por função vindo da contagem da planilha:
 // balcão, caixa, online e entregador seguem os 2 turnos; perfumaria/operador entram onde estão; estagiário
 // (mão-extra flexível) NÃO entra no mínimo. Só cria onde a loja ainda não tem turma (não sobrescreve).
-function semearTurmas(empresaId, casados) {
+function semearTurmas(empresaId, casados, opts = {}) {
   const getLoja = db.prepare('SELECT loja_id FROM colaboradores WHERE id=?');
   const temTurma = db.prepare('SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id=? LIMIT 1');
+  if (opts.autoritativo) {
+    // a planilha manda: apaga as turmas das lojas que ela cobre, pra recriar com a necessidade correta.
+    const lojas = [...new Set((casados || []).map(c => c.loja).filter(Boolean))];
+    if (lojas.length) db.prepare(`DELETE FROM esc_turma WHERE empresa_id=? AND loja_id IN (${lojas.map(() => '?').join(',')})`).run(empresaId, ...lojas);
+  }
   const ins = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, ordem, ativo)
     VALUES (?,?,?,?,?,?,?,?,1)`);
   // por loja: envelope de horário e contagem de função por turno
@@ -61,9 +68,9 @@ function semearTurmas(empresaId, casados) {
       if (!tr) return;
       if (slot.ini == null || tr.ini < slot.ini) slot.ini = tr.ini;
       if (slot.fim == null || tr.fim > slot.fim) slot.fim = tr.fim;
+      // necessidade = SÓ a função de operação (col A). Online/Entrega só contam na loja que REALMENTE os tem
+      // (o hub ER2); não adicionar Online/Caixa por "também-online" (isso vinha da coluna Domingo e inflava).
       if (c.funcao) slot.func[c.funcao] = (slot.func[c.funcao] || 0) + 1;
-      if (c.tambemOnline && c.funcao !== 'Online') slot.func.Online = (slot.func.Online || 0) + 1;
-      if (c.tambemCaixa && c.funcao !== 'Caixa') slot.func.Caixa = (slot.func.Caixa || 0) + 1;
     };
     add(bucket.ab, t.manha); add(bucket.fe, t.tarde);
   }
@@ -93,9 +100,9 @@ function semearSePreciso(empresaId) {
     if (!fs.existsSync(ARQ)) return { erro: 'planilha-ausente' };
     const buf = fs.readFileSync(ARQ);
     const r = imp.parse(empresaId, buf);
-    const ap = imp.aplicar(empresaId, r.casados);
+    const ap = imp.aplicar(empresaId, r.casados, { autoritativo: true });
     let t = { criadas: 0, resumo: [] };
-    try { t = semearTurmas(empresaId, r.casados); } catch (e) { console.error('escala: seed de turmas falhou —', e.message); }
+    try { t = semearTurmas(empresaId, r.casados, { autoritativo: true }); } catch (e) { console.error('escala: seed de turmas falhou —', e.message); }
     marca(empresaId, `aplicadas=${ap.aplicadas};turmas=${t.criadas};naoCasou=${r.naoCasou.length};${new Date().toISOString().slice(0, 10)}`);
     console.log(`✅ escala: seed de horários — ${ap.aplicadas} horário(s) de ${r.casados.length} casado(s); ${t.criadas} turma(s) criada(s).`);
     if (t.resumo.length) t.resumo.forEach(s => console.log('   • turma', s));
