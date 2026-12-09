@@ -254,6 +254,17 @@ setTimeout(() => {
   } catch { /* ignora */ }
 }, 15000);
 
+// Dono = Diretor Geral: garante no boot que o login do dono entre como Diretor Geral (o registro dele
+// estava como Operador de Loja e a Supervisão/Painel da Gestão não apareciam). 1x por empresa, idempotente.
+setTimeout(() => {
+  try {
+    const db = require('./db/connection');
+    const { garantirDonoDiretor } = require('./lib/ownerSeed');
+    const empresas = [...new Set(db.prepare('SELECT empresa_id FROM lojas').all().map(r => r.empresa_id))];
+    empresas.forEach(eid => { try { garantirDonoDiretor(eid); } catch (e) { console.error('[owner-seed]', eid, e.message); } });
+  } catch { /* ignora */ }
+}, 14000);
+
 // Escala: semeia os HORÁRIOS-BASE + TURMAS (abertura/fechamento, mín. por função) a partir da planilha
 // padrão embutida no deploy — "os turnos sobem sozinhos", sem upload manual (Joe 2026-12-09). 1x por
 // empresa (flag própria), idempotente; só preenche o que está vazio, nunca sobrescreve edição da gestão.
