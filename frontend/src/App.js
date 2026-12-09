@@ -215,12 +215,13 @@ const ACESSO_NUCLEO = new Set(['comunidade', 'tarefas', 'minhasmetas', 'meurh'])
 // podeVer aplica o override configurável (Cadastros › Acessos) sobre o padrão do código,
 // com travas: Diretor Geral vê tudo; Gestor Geral nunca perde Parâmetros/Acessos.
 function podeVer(m, funcao, overrides) {
-  if (funcao === 'Diretor Geral') return true;
-  if (funcao === 'Gestor Geral' && (m.id === 'parametros' || m.id === 'acessos')) return true;
+  const f = String(funcao || '').trim();                 // tolera espaço/variação escondida no nome do cargo
+  if (f === 'Diretor Geral') return true;
+  if (f === 'Gestor Geral' && (m.id === 'parametros' || m.id === 'acessos')) return true;
   const ov = overrides && overrides[m.id];
   if (ov === true) return true;
   if (ov === false && !ACESSO_NUCLEO.has(m.id)) return false;
-  return m.perfis === '*' || m.perfis.includes(funcao);
+  return m.perfis === '*' || m.perfis.includes(f);
 }
 
 // Reorganização de menus V3 — 3 camadas (Meu dia · Departamentos · Gestão) com submenus.

@@ -34,9 +34,11 @@ export function AuthProvider({ children }) {
     const usuarioSalvo = localStorage.getItem('mutti_usuario');
     if (token && usuarioSalvo) {
       setUsuario(JSON.parse(usuarioSalvo));
-      // Valida token no servidor
+      // Valida token no servidor E ATUALIZA o cargo (lido fresco do banco no /auth/me):
+      // sem isto, uma mudança de cargo (ex.: virar Diretor Geral) só valia após logout+login,
+      // porque o menu usava a cópia velha do localStorage. Agora persiste o usuário atualizado.
       API.get('/auth/me')
-        .then(res => setUsuario(res.data.usuario))
+        .then(res => { setUsuario(res.data.usuario); try { localStorage.setItem('mutti_usuario', JSON.stringify(res.data.usuario)); } catch { /* ignore */ } })
         .catch(() => logout())
         .finally(() => setCarregando(false));
     } else {
