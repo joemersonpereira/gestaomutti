@@ -258,8 +258,13 @@ function custoPessoa(ctx, cel, pi) {
   const nFer = dias.filter((d, di) => feriados[d.iso] && row[di].t === 'plantao').length;
   const n = (p.podeDomingo ? 0 : trabDom.length) + nFer;
   if (n > 1) c += 3 * (n - 1) * (n - 1);
-  // fora da loja base
-  for (let di = 0; di < dias.length; di++) {
+  // fora da loja base — o VOLANTE é isento: ele existe justamente pra FLUTUAR e cobrir o buraco de outra
+  // loja (a sobra de uma loja é a substituição de outra — Joe 2026-12-09). Sem essa isenção o "custo de sair
+  // da base" prendia o volante na base dele, e ele ficava parado numa loja cheia enquanto outra faltava gente.
+  // Fixo continua preso à base (penalizado ao sair). O otimizador já sabe trocar de loja (vizinhança linha ~321);
+  // tirar a trava do volante faz ele migrar sozinho pra loja com falta (falta é punida pesado, e agora sem
+  // contrapeso pro volante).
+  if (!p.volante) for (let di = 0; di < dias.length; di++) {
     const cl = row[di]; if (!TRAB.has(cl.t)) continue;
     if (p.lojaBase && cl.loja !== p.lojaBase) c += p.fechaNoite ? PESOS.foraBaseFechaNoite : PESOS.foraBaseNormal;
   }
