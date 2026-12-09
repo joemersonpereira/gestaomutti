@@ -80,6 +80,7 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
   const wb = XLSX.read(buffer, { type: 'buffer' });
   const colabs = db.prepare("SELECT id, nome FROM colaboradores WHERE empresa_id=? AND ativo=1").all(empresaId);
   const resolveLoja = fazResolveLoja(empresaId);
+  const lojaDoColab = {}; db.prepare('SELECT id, loja_id FROM colaboradores WHERE empresa_id=?').all(empresaId).forEach(c => { lojaDoColab[c.id] = c.loja_id; });
   const porPessoa = {};                 // id -> item
   const naoCasou = new Set(), ambiguos = {}, abasLidas = [], puladas = [];
   const agora = new Date(); const corte = agora.getFullYear() * 100 + (agora.getMonth() + 1) - 3; // 3 meses atrás
@@ -123,7 +124,11 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
         if (!res) { naoCasou.add(limpaNome(parte)); continue; }
         let alvo = res;
         if (res.ambiguo) {
-          const e = resol[nomePlan]; const cand = (e != null && e !== '') ? res.ambiguo.find(x => String(x.id) === String(e)) : null;
+          // 1º resolve pela LOJA da seção (xará em lojas diferentes): se só UM candidato é da loja atual, é ele.
+          let cand = null;
+          if (lojaAtual) { const naLoja = res.ambiguo.filter(x => lojaDoColab[x.id] === lojaAtual); if (naLoja.length === 1) cand = naLoja[0]; }
+          // 2º cai na resolução manual passada (resolucoes); senão, marca ambíguo p/ a tela resolver.
+          if (!cand) { const e = resol[nomePlan]; cand = (e != null && e !== '') ? res.ambiguo.find(x => String(x.id) === String(e)) : null; }
           if (!cand) { ambiguos[nomePlan] = res.ambiguo; continue; }
           alvo = cand;
         }
