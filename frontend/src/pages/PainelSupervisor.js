@@ -33,7 +33,7 @@ export default function PainelSupervisor() {
     <div style={s.wrap}>
       <div style={s.banner}>
         <div style={{ position: 'relative', zIndex: 1 }}>
-          <div style={{ fontSize: 22, fontWeight: 800 }}>🌐 Painel do Supervisor</div>
+          <div style={{ fontSize: 22, fontWeight: 800 }}>🌐 Painel de Supervisão</div>
           <div style={{ fontSize: 13, opacity: 0.9, marginTop: 2 }}>Todas as lojas — clique numa loja para abrir o painel completo do gerente.</div>
           {d && d.lojas && <div style={{ display: 'flex', gap: 18, marginTop: 12, flexWrap: 'wrap' }}>
             <div><div style={{ fontSize: 26, fontWeight: 800 }}>{d.media_rede}<span style={{ fontSize: 13, opacity: 0.7 }}>/100</span></div><div style={{ fontSize: 11, opacity: 0.8 }}>Nota média da rede</div></div>
