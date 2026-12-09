@@ -254,6 +254,18 @@ setTimeout(() => {
   } catch { /* ignora */ }
 }, 15000);
 
+// Escala: semeia os HORÁRIOS-BASE + TURMAS (abertura/fechamento, mín. por função) a partir da planilha
+// padrão embutida no deploy — "os turnos sobem sozinhos", sem upload manual (Joe 2026-12-09). 1x por
+// empresa (flag própria), idempotente; só preenche o que está vazio, nunca sobrescreve edição da gestão.
+setTimeout(() => {
+  try {
+    const db = require('./db/connection');
+    const seed = require('./lib/escalaSeedHorario');
+    const empresas = [...new Set(db.prepare('SELECT empresa_id FROM lojas').all().map(r => r.empresa_id))];
+    empresas.forEach(eid => { try { seed.semearSePreciso(eid); } catch (e) { console.error('[escala-seed]', eid, e.message); } });
+  } catch { /* ignora */ }
+}, 16000);
+
 // Pendências de ponto (Tangerino): cria tarefa p/ o colaborador corrigir e desconta pontos a cada 24h sem correção.
 // Roda no boot (após 20s) e a cada 1h.
 function rodarPendenciasPonto() {

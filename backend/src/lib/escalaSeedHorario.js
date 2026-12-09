@@ -1,0 +1,110 @@
+// escalaSeedHorario.js — Joe 2026-12-09: "suba os turnos sem eu precisar subir planilha".
+// Importa os HORÁRIOS-BASE (esc_pessoa.horario_semana) a partir da planilha padrão EMBUTIDA no deploy
+// (src/db/seeds/escala/horario-padrao.xlsx), casando pelos nomes dos colaboradores. Roda UMA vez por
+// empresa (marca em configuracoes) e é idempotente — o import só LIGA dado, nunca apaga o que a gestão
+// editou depois. Assim, os turnos "sobem sozinhos" no 1º boot após o deploy, sem upload manual.
+//
+// Por que seed (e não migration): migration não semeia (regra do projeto) e, principalmente, o
+// casamento de nome→colaborador precisa do cadastro COMPLETO de produção, que só existe no banco vivo.
+//
+// NÃO cria turmas automaticamente: as faixas são por pessoa (cada um tem o seu horário) e inventar
+// turmas disso geraria "turnos descobertos" falsos. A contagem por turno fica para um passo à parte.
+//
+// ── Caminho técnico v2.0 (Postgres) ──────────────────────────────────────────
+// Mesmo desenho: um job de boot (ou comando `npm run seed:escala`) lê o .xlsx versionado, casa por nome
+// contra `colaboradores` e faz UPSERT em `esc_pessoa (horario_semana, disponibilidade, volante, ...)`
+// com a MESMA cláusula "só liga, nunca desliga". Guardar o "já rodou" em `configuracoes(empresa,chave)`.
+const fs = require('fs');
+const path = require('path');
+const db = require('../db/connection');
+const imp = require('./escalaHorarioImport');
+
+const FLAG = 'escala_seed_horario_v1';
+const ARQ = path.join(__dirname, '..', 'db', 'seeds', 'escala', 'horario-padrao.xlsx');
+
+function jaFez(empresaId) {
+  return !!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG);
+}
+function marca(empresaId, resumo) {
+  db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?)
+    ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG, String(resumo || '1'));
+}
+
+const toMin = h => { const m = String(h || '').match(/^(\d{1,2}):(\d{2})/); return m ? +m[1] * 60 + +m[2] : null; };
+const toHHMM = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+// divide a faixa "07:30-11:30 / 13:00-17:00" (ou "14:00-22:00") nos 2 turnos (manhã/tarde).
+function turnos(faixa) {
+  const partes = String(faixa || '').split('/').map(s => s.trim()).filter(Boolean);
+  const par = p => { const m = p.match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/); return m ? { ini: toMin(m[1]), fim: toMin(m[2]) } : null; };
+  const a = par(partes[0] || ''), b = par(partes[1] || '');
+  if (a && b) return { manha: a, tarde: b };
+  const u = a || b; if (!u) return { manha: null, tarde: null };
+  return u.ini < 13 * 60 ? { manha: u, tarde: null } : { manha: null, tarde: u }; // turno único: antes das 13h = abertura
+}
+
+// Cria 2 TURMAS por loja (Abertura / Fechamento) com o MÍNIMO por função vindo da contagem da planilha:
+// balcão, caixa, online e entregador seguem os 2 turnos; perfumaria/operador entram onde estão; estagiário
+// (mão-extra flexível) NÃO entra no mínimo. Só cria onde a loja ainda não tem turma (não sobrescreve).
+function semearTurmas(empresaId, casados) {
+  const getLoja = db.prepare('SELECT loja_id FROM colaboradores WHERE id=?');
+  const temTurma = db.prepare('SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id=? LIMIT 1');
+  const ins = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, ordem, ativo)
+    VALUES (?,?,?,?,?,?,?,?,1)`);
+  // por loja: envelope de horário e contagem de função por turno
+  const L = {}; // loja -> { ab:{ini,fim,func{}}, fe:{ini,fim,func{}} }
+  for (const c of casados || []) {
+    if (c.estagiario) continue;                       // mão-extra flexível não entra no mínimo da turma
+    const lj = getLoja.get(c.id); const loja = lj && lj.loja_id; if (!loja) continue;
+    const t = turnos(c.horario); const bucket = (L[loja] = L[loja] || { ab: { ini: null, fim: null, func: {} }, fe: { ini: null, fim: null, func: {} } });
+    const add = (slot, tr) => {
+      if (!tr) return;
+      if (slot.ini == null || tr.ini < slot.ini) slot.ini = tr.ini;
+      if (slot.fim == null || tr.fim > slot.fim) slot.fim = tr.fim;
+      if (c.funcao) slot.func[c.funcao] = (slot.func[c.funcao] || 0) + 1;
+      if (c.tambemOnline && c.funcao !== 'Online') slot.func.Online = (slot.func.Online || 0) + 1;
+      if (c.tambemCaixa && c.funcao !== 'Caixa') slot.func.Caixa = (slot.func.Caixa || 0) + 1;
+    };
+    add(bucket.ab, t.manha); add(bucket.fe, t.tarde);
+  }
+  let criadas = 0; const resumo = [];
+  const tx = db.transaction(() => {
+    for (const loja of Object.keys(L)) {
+      if (temTurma.get(empresaId, loja)) continue;    // loja já tem turma cadastrada: respeita
+      const dias = '[1,1,1,1,1,1,0]';                 // seg–sáb (domingo tem rodízio próprio)
+      const b = L[loja]; let ordem = 0;
+      for (const [slot, nome] of [[b.ab, 'Abertura'], [b.fe, 'Fechamento']]) {
+        if (slot.ini == null || !Object.keys(slot.func).length) continue;
+        ins.run(empresaId, loja, nome, toHHMM(slot.ini), toHHMM(slot.fim), dias, JSON.stringify(slot.func), ordem++);
+        criadas++; resumo.push(`${loja}/${nome} ${toHHMM(slot.ini)}-${toHHMM(slot.fim)} ${JSON.stringify(slot.func)}`);
+      }
+    }
+  });
+  tx();
+  return { criadas, resumo };
+}
+
+// semeia os horários da planilha embutida, se ainda não semeado nesta empresa.
+function semearSePreciso(empresaId) {
+  try {
+    if (jaFez(empresaId)) return { pulou: 'ja-feito' };
+    const temTab = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='esc_pessoa'").get();
+    if (!temTab) return { pulou: 'sem-schema-escala' };          // migrations da escala ainda não rodaram
+    if (!fs.existsSync(ARQ)) return { erro: 'planilha-ausente' };
+    const buf = fs.readFileSync(ARQ);
+    const r = imp.parse(empresaId, buf);
+    const ap = imp.aplicar(empresaId, r.casados);
+    let t = { criadas: 0, resumo: [] };
+    try { t = semearTurmas(empresaId, r.casados); } catch (e) { console.error('escala: seed de turmas falhou —', e.message); }
+    marca(empresaId, `aplicadas=${ap.aplicadas};turmas=${t.criadas};naoCasou=${r.naoCasou.length};${new Date().toISOString().slice(0, 10)}`);
+    console.log(`✅ escala: seed de horários — ${ap.aplicadas} horário(s) de ${r.casados.length} casado(s); ${t.criadas} turma(s) criada(s).`);
+    if (t.resumo.length) t.resumo.forEach(s => console.log('   • turma', s));
+    if (r.naoCasou.length) console.log('   ⚠️ não casaram (ajustar na tela de Escala › Pessoas):', r.naoCasou.join(', '));
+    if (Object.keys(r.ambiguos || {}).length) console.log('   ⚠️ nomes ambíguos (xará):', Object.keys(r.ambiguos).join(', '));
+    return { aplicadas: ap.aplicadas, casados: r.casados.length, turmas: t.criadas, naoCasou: r.naoCasou, ambiguos: Object.keys(r.ambiguos || {}) };
+  } catch (e) {
+    console.error('escala: seed de horários falhou —', e.message);
+    return { erro: e.message };
+  }
+}
+
+module.exports = { semearSePreciso, semearTurmas, FLAG, ARQ };

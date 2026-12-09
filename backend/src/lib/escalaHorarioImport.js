@@ -20,6 +20,20 @@ const PREFIXO = /^\s*(est[aá]gi\w*|cx\.?\s*entrega|caixa\s*entrega|sup\.?\s*ent
 const SUFIXO = /\s*[-–]\s*(caixa|cx|perfumaria|perfu|aux\.?\s*de?\s*loja|balc[aã]o|entrega|estagi\w*|farmac\w*).*$/i;
 const limpaNome = n => String(n || '').replace(PREFIXO, '').replace(SUFIXO, '').replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
 const temLetra = s => /[a-zA-ZÀ-ÿ]/.test(String(s || ''));
+// normaliza o rótulo de função da planilha para os NOMES que o motor usa (funcao_escala):
+// 'Caixa' | 'Perfumaria' | 'Entregador' | 'Online' | 'Operador Loja' | 'Balcão'. Volante fica sem função
+// fixa (a flag volante já cobre). Usa o contexto completo (função primária + 2ª coluna + nome).
+function normFuncao(ctx) {
+  const s = String(ctx || '').toLowerCase();
+  if (/folguista|volante/.test(s)) return '';               // volante: cobre qualquer um, sem função fixa
+  if (/perfum/.test(s)) return 'Perfumaria';
+  if (/cx\.?\s*entrega|caixa\s*entrega|\bcaixa\b|\bcx\b/.test(s)) return 'Caixa';
+  if (/entreg/.test(s)) return 'Entregador';
+  if (/online|suporte/.test(s)) return 'Online';
+  if (/operador|aux\.?\s*de?\s*loja|auxiliar/.test(s)) return 'Operador Loja';
+  if (/balc/.test(s)) return 'Balcão';
+  return '';
+}
 
 function colIdx(headerRow) {
   const H = headerRow.map(c => String(c || '').toLowerCase());
@@ -97,6 +111,7 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
           id: alvo.id, nome: alvo.nome,
           horario: ehEst ? '' : faixa,                      // fixo grava no horário da semana
           disponibilidade: ehEst ? faixa : '',              // estagiário grava na disponibilidade
+          funcao: normFuncao(func0 + ' ' + func),           // função p/ funcao_escala (motor conta por função)
           volante: ehVol, estagiario: ehEst, tambemOnline: ehOnline, tambemCaixa: ehCx,
           papel: (func0 || 'Fixo') + (ehEst ? ' (estag.)' : '') + (ehOnline && !/online/i.test(func0) ? ' +online' : '') + (ehCx ? ' +cx' : ''),
           planilha: nomePlan, aba: sn,
@@ -113,11 +128,12 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
 // Não mexe em loja base, turma nem outros campos.
 function aplicar(empresaId, casados) {
   const ins = db.prepare(`INSERT INTO esc_pessoa
-      (colaborador_id, empresa_id, horario_semana, disponibilidade, volante, estagiario, tambem_online, tambem_caixa, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,datetime('now'))
+      (colaborador_id, empresa_id, horario_semana, disponibilidade, funcao_escala, volante, estagiario, tambem_online, tambem_caixa, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(colaborador_id) DO UPDATE SET
       horario_semana   = CASE WHEN excluded.horario_semana  <> '' THEN excluded.horario_semana  ELSE esc_pessoa.horario_semana  END,
       disponibilidade  = CASE WHEN excluded.disponibilidade <> '' THEN excluded.disponibilidade ELSE esc_pessoa.disponibilidade END,
+      funcao_escala    = CASE WHEN COALESCE(esc_pessoa.funcao_escala,'')='' AND excluded.funcao_escala <> '' THEN excluded.funcao_escala ELSE esc_pessoa.funcao_escala END,
       volante          = CASE WHEN excluded.volante = 1       THEN 1 ELSE esc_pessoa.volante       END,
       estagiario       = CASE WHEN excluded.estagiario = 1    THEN 1 ELSE esc_pessoa.estagiario    END,
       tambem_online    = CASE WHEN excluded.tambem_online = 1 THEN 1 ELSE esc_pessoa.tambem_online END,
@@ -127,7 +143,7 @@ function aplicar(empresaId, casados) {
   const tx = db.transaction(() => {
     for (const c of (casados || [])) {
       if (!c || !c.id || (!c.horario && !c.disponibilidade)) continue;
-      ins.run(c.id, empresaId, c.horario || '', c.disponibilidade || '', c.volante ? 1 : 0, c.estagiario ? 1 : 0, c.tambemOnline ? 1 : 0, c.tambemCaixa ? 1 : 0);
+      ins.run(c.id, empresaId, c.horario || '', c.disponibilidade || '', c.funcao || '', c.volante ? 1 : 0, c.estagiario ? 1 : 0, c.tambemOnline ? 1 : 0, c.tambemCaixa ? 1 : 0);
       n++;
     }
   });

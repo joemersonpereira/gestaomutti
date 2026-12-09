@@ -95,6 +95,7 @@ function alertas(empresaId, cidade, ano, mes) {
           if (!presenteNaFaixa(p.horarioSemana, tIni, tFim)) continue;
           if (p.funcao) cont[p.funcao] = (cont[p.funcao] || 0) + 1;
           if (p.tambemCaixa && p.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
+          if (p.tambemOnline && p.funcao !== 'Online') cont.Online = (cont.Online || 0) + 1; // suporte/estag. que cobre o online conta na turma Online (Joe 2026-12-09)
         }
         for (const f of Object.keys(min)) {
           const falta = (min[f] || 0) - (cont[f] || 0);
