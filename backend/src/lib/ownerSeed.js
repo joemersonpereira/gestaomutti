@@ -17,18 +17,14 @@ const DIRETOR = 'func-diretor';
 
 function garantirDonoDiretor(empresaId) {
   try {
-    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG)) return { pulou: 'ja-feito' };
-    // confere que a função existe (senão não mexe)
+    // SEM flag: roda TODO boot (UPDATE idempotente e barato). À prova de falha — se o registro do dono
+    // aparecer/mudar depois, o próximo boot corrige. Só toca no cargo do próprio dono.
     const temFunc = db.prepare('SELECT 1 FROM funcoes WHERE id=?').get(DIRETOR);
     if (!temFunc) return { erro: 'funcao-diretor-ausente' };
     const r = db.prepare(`UPDATE colaboradores SET funcao_id=?
       WHERE empresa_id=? AND (lower(email)=? OR upper(nome)=?) AND (funcao_id IS NULL OR funcao_id<>?)`)
       .run(DIRETOR, empresaId, OWNER_EMAIL, OWNER_NOME, DIRETOR);
-    // marca como feito só depois (se falhar, tenta no próximo boot)
-    db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?)
-      ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG, `alterados=${r.changes};${new Date().toISOString().slice(0, 10)}`);
-    if (r.changes) console.log(`✅ owner-seed: ${r.changes} registro(s) de ${OWNER_EMAIL} → Diretor Geral.`);
-    else console.log(`ℹ️ owner-seed: nenhum colaborador com e-mail ${OWNER_EMAIL} (ou já era Diretor) nesta empresa.`);
+    if (r.changes) console.log(`✅ owner-seed: ${r.changes} registro(s) de ${OWNER_EMAIL}/${OWNER_NOME} → Diretor Geral.`);
     return { alterados: r.changes };
   } catch (e) { console.error('owner-seed falhou —', e.message); return { erro: e.message }; }
 }

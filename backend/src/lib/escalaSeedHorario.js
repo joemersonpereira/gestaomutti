@@ -82,8 +82,15 @@ function semearTurmas(empresaId, casados, opts = {}) {
       const b = L[loja]; let ordem = 0;
       for (const [slot, nome] of [[b.ab, 'Abertura'], [b.fe, 'Fechamento']]) {
         if (slot.ini == null || !Object.keys(slot.func).length) continue;
-        ins.run(empresaId, loja, nome, toHHMM(slot.ini), toHHMM(slot.fim), dias, JSON.stringify(slot.func), ordem++);
-        criadas++; resumo.push(`${loja}/${nome} ${toHHMM(slot.ini)}-${toHHMM(slot.fim)} ${JSON.stringify(slot.func)}`);
+        // MÍNIMO OPERACIONAL (quantos PRECISAM estar juntos no turno), NÃO o headcount da planilha.
+        // Joe 2026-12-09: "se são 2 por turno já está contemplado"; "não precisa de 4 balcão". O pool da
+        // planilha (ex.: 4 balcão) rotaciona folgas 5x2 → o nº sustentável presente é floor(pool×5/7).
+        // Pool 4 → 2; 3 → 2; 2 → 1. Isso MATA os "turnos descobertos" falsos (era impossível ter 4 todo
+        // dia) e impede o gerador de empurrar volante pra loja que, no operacional, já está contemplada.
+        // É só o PADRÃO — dá pra ajustar o nº por função de cada turma na aba Turmas.
+        const min = {}; for (const f of Object.keys(slot.func)) min[f] = Math.max(1, Math.floor(slot.func[f] * 5 / 7));
+        ins.run(empresaId, loja, nome, toHHMM(slot.ini), toHHMM(slot.fim), dias, JSON.stringify(min), ordem++);
+        criadas++; resumo.push(`${loja}/${nome} ${toHHMM(slot.ini)}-${toHHMM(slot.fim)} ${JSON.stringify(min)}`);
       }
     }
   });
