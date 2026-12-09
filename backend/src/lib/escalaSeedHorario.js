@@ -54,7 +54,8 @@ function semearTurmas(empresaId, casados) {
   const L = {}; // loja -> { ab:{ini,fim,func{}}, fe:{ini,fim,func{}} }
   for (const c of casados || []) {
     if (c.estagiario) continue;                       // mão-extra flexível não entra no mínimo da turma
-    const lj = getLoja.get(c.id); const loja = lj && lj.loja_id; if (!loja) continue;
+    // loja = a da ESCALA (seção da planilha); só cai no cadastro se a planilha não trouxe loja
+    let loja = c.loja; if (!loja) { const lj = getLoja.get(c.id); loja = lj && lj.loja_id; } if (!loja) continue;
     const t = turnos(c.horario); const bucket = (L[loja] = L[loja] || { ab: { ini: null, fim: null, func: {} }, fe: { ini: null, fim: null, func: {} } });
     const add = (slot, tr) => {
       if (!tr) return;

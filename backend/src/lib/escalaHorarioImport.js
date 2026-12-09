@@ -62,24 +62,44 @@ function refAba(rows, hi) {
   return null;
 }
 
+// resolve o NOME da loja da seção da planilha → loja_id do app (ex.: "MUTTI ENTRE RIOS 1" → loja-entrerioss1).
+// A loja da ESCALA (seção) é a fonte de verdade: na mesma cidade compartilham pessoas entre lojas (Joe 09/12).
+function fazResolveLoja(empresaId) {
+  const normL = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const lojas = db.prepare('SELECT id, nome FROM lojas WHERE empresa_id=?').all(empresaId).map(l => ({ id: l.id, key: normL(l.nome) })).filter(l => l.key);
+  return txt => {
+    const k = normL(txt); if (!k) return null;
+    let best = null;
+    for (const l of lojas) { if (k === l.key || k.includes(l.key) || l.key.includes(k)) { if (!best || l.key.length > best.key.length) best = l; } }
+    return best ? best.id : null;
+  };
+}
+
 function parse(empresaId, buffer, { resolucoes } = {}) {
   const resol = resolucoes || {};
   const wb = XLSX.read(buffer, { type: 'buffer' });
   const colabs = db.prepare("SELECT id, nome FROM colaboradores WHERE empresa_id=? AND ativo=1").all(empresaId);
+  const resolveLoja = fazResolveLoja(empresaId);
   const porPessoa = {};                 // id -> item
   const naoCasou = new Set(), ambiguos = {}, abasLidas = [], puladas = [];
   const agora = new Date(); const corte = agora.getFullYear() * 100 + (agora.getMonth() + 1) - 3; // 3 meses atrás
   const ymTxt = ym => `${String(ym % 100).padStart(2, '0')}/${Math.floor(ym / 100)}`;
+  const ehHeaderCol = r => (r || []).some(c => /funcion/i.test(String(c))) && (r || []).some(c => /entrada/i.test(String(c)));
   for (const sn of wb.SheetNames) {
     const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: false, defval: '' });
-    const hi = rows.findIndex(r => (r || []).some(c => /funcion/i.test(String(c))) && (r || []).some(c => /entrada/i.test(String(c))));
+    const hi = rows.findIndex(ehHeaderCol);
     if (hi < 0) continue;               // não é aba de horário semanal
-    const ci = colIdx(rows[hi]); if (ci.nome < 0 || ci.e1 == null || ci.s1 == null) continue;
+    let ci = colIdx(rows[hi]); if (ci.nome < 0 || ci.e1 == null || ci.s1 == null) continue;
     const ref = refAba(rows, hi);
     if (ref != null && ref < corte) { puladas.push({ aba: sn, ref: ymTxt(ref) }); continue; } // aba desatualizada → ignora
-    let nAba = 0;
-    for (let i = hi + 1; i < rows.length; i++) {
-      const r = rows[i] || []; const raw = String(r[ci.nome] || '').trim(); if (!raw || !temLetra(raw)) continue;
+    let nAba = 0; let lojaAtual = null;  // loja da SEÇÃO corrente (cabeçalho mesclado com o nome da loja)
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i] || [];
+      // título de SEÇÃO = C0 é um nome de loja e a linha não tem horário (não é pessoa) → troca a loja corrente
+      const c0 = String(r[0] || '').trim();
+      if (c0 && !hhmm(r[ci.e1])) { const lid = resolveLoja(c0); if (lid) { lojaAtual = lid; continue; } }
+      if (ehHeaderCol(r)) { ci = colIdx(r); continue; }   // re-cabeçalho de colunas da seção
+      const raw = String(r[ci.nome] || '').trim(); if (!raw || !temLetra(raw)) continue;
       const e1 = hhmm(r[ci.e1]), s1 = hhmm(r[ci.s1]), e2 = ci.e2 != null ? hhmm(r[ci.e2]) : '', s2 = ci.s2 != null ? hhmm(r[ci.s2]) : '';
       if (!e1 || !s1) continue;
       let faixa = `${e1}-${s1}`; if (e2 && s2 && e2 !== '00:00' && e1 !== '00:00') faixa += ` / ${e2}-${s2}`;
@@ -112,6 +132,7 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
           horario: ehEst ? '' : faixa,                      // fixo grava no horário da semana
           disponibilidade: ehEst ? faixa : '',              // estagiário grava na disponibilidade
           funcao: normFuncao(func0 + ' ' + func),           // função p/ funcao_escala (motor conta por função)
+          loja: lojaAtual,                                  // loja da ESCALA (seção da planilha) → esc_pessoa.loja_base_id
           volante: ehVol, estagiario: ehEst, tambemOnline: ehOnline, tambemCaixa: ehCx,
           papel: (func0 || 'Fixo') + (ehEst ? ' (estag.)' : '') + (ehOnline && !/online/i.test(func0) ? ' +online' : '') + (ehCx ? ' +cx' : ''),
           planilha: nomePlan, aba: sn,
@@ -128,12 +149,13 @@ function parse(empresaId, buffer, { resolucoes } = {}) {
 // Não mexe em loja base, turma nem outros campos.
 function aplicar(empresaId, casados) {
   const ins = db.prepare(`INSERT INTO esc_pessoa
-      (colaborador_id, empresa_id, horario_semana, disponibilidade, funcao_escala, volante, estagiario, tambem_online, tambem_caixa, atualizado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,datetime('now'))
+      (colaborador_id, empresa_id, horario_semana, disponibilidade, funcao_escala, loja_base_id, volante, estagiario, tambem_online, tambem_caixa, atualizado_em)
+    VALUES (?,?,?,?,?,?,?,?,?,?,datetime('now'))
     ON CONFLICT(colaborador_id) DO UPDATE SET
       horario_semana   = CASE WHEN excluded.horario_semana  <> '' THEN excluded.horario_semana  ELSE esc_pessoa.horario_semana  END,
       disponibilidade  = CASE WHEN excluded.disponibilidade <> '' THEN excluded.disponibilidade ELSE esc_pessoa.disponibilidade END,
       funcao_escala    = CASE WHEN COALESCE(esc_pessoa.funcao_escala,'')='' AND excluded.funcao_escala <> '' THEN excluded.funcao_escala ELSE esc_pessoa.funcao_escala END,
+      loja_base_id     = CASE WHEN COALESCE(excluded.loja_base_id,'')<>'' THEN excluded.loja_base_id ELSE esc_pessoa.loja_base_id END,
       volante          = CASE WHEN excluded.volante = 1       THEN 1 ELSE esc_pessoa.volante       END,
       estagiario       = CASE WHEN excluded.estagiario = 1    THEN 1 ELSE esc_pessoa.estagiario    END,
       tambem_online    = CASE WHEN excluded.tambem_online = 1 THEN 1 ELSE esc_pessoa.tambem_online END,
@@ -143,7 +165,7 @@ function aplicar(empresaId, casados) {
   const tx = db.transaction(() => {
     for (const c of (casados || [])) {
       if (!c || !c.id || (!c.horario && !c.disponibilidade)) continue;
-      ins.run(c.id, empresaId, c.horario || '', c.disponibilidade || '', c.funcao || '', c.volante ? 1 : 0, c.estagiario ? 1 : 0, c.tambemOnline ? 1 : 0, c.tambemCaixa ? 1 : 0);
+      ins.run(c.id, empresaId, c.horario || '', c.disponibilidade || '', c.funcao || '', c.loja || null, c.volante ? 1 : 0, c.estagiario ? 1 : 0, c.tambemOnline ? 1 : 0, c.tambemCaixa ? 1 : 0);
       n++;
     }
   });
