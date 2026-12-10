@@ -82,8 +82,11 @@ function checklistIndicadorNota(empresaId, lojaId, indicadorAlvo) {
 router.use(auth);
 // Cache serve-stale do ERP (Joe 2026-11-14): keyUser=true (chave por usuário) porque GETs usam fallback
 // `req.usuario.loja_id` e há rotas com guarda (soEscritorio) e /meu-setor. Erro 4xx não cacheia → guarda vale.
-const { cacheMiddleware: _erpCachePn, invalidarMiddleware: _erpInvalPn } = require('../lib/erpCache');
-router.use(_erpCachePn('painel', { keyUser: true }));
+const { cacheMiddleware: _erpCachePn, invalidarMiddleware: _erpInvalPn, gravar: cacheGravar, lerStale: cacheLerStale } = require('../lib/erpCache');
+// a LISTAGEM de cadernos (/sup-cadernos) é isenta do cache-middleware: ela tem o próprio cache
+// durável ('supcad') que NÃO guarda lista vazia como boa — senão um blip do ERP sumia o seletor
+// por até 1h. A venda/detalhe continuam no middleware (servem stale no erro). (Joe 2026-12-10)
+router.use(_erpCachePn('painel', { keyUser: true, skip: r => r.path === '/sup-cadernos' }));
 router.use(_erpInvalPn('painel'));
 
 const ESC = { bom: 100, regular: 50, ruim: 0 };
@@ -1015,8 +1018,13 @@ router.get('/sup-cadernos', async (req, res) => {
   const emp = req.usuario.empresa_id;
   const selecionados = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=? ORDER BY nome').all(emp);
   let disponiveis = [];
-  try { disponiveis = await indErp.listarCadernosOferta(req.query.desde || null); }
+  const ck = { desde: req.query.desde || '' };
+  try { disponiveis = await comTimeout(indErp.listarCadernosOferta(req.query.desde || null), 20000); }
   catch (e) { console.error('[painel/sup-cadernos] ERP:', e.message); }
+  // ERP OK → guarda a lista boa. ERP falhou/voltou vazio → serve a ÚLTIMA lista salva, pra o
+  // seletor não sumir quando a conexão tropeça (Joe 2026-12-10). A lista de cadernos muda devagar.
+  if (disponiveis && disponiveis.length) { try { cacheGravar('supcad', emp, ck, disponiveis); } catch (_) { /* cache off */ } }
+  else { try { const st = cacheLerStale('supcad', emp, ck); if (st && Array.isArray(st.payload) && st.payload.length) disponiveis = st.payload; } catch (_) { /* sem snapshot */ } }
   res.json({ disponiveis, selecionados, habilitado: habilitado() });
 });
 
