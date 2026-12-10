@@ -1074,6 +1074,17 @@ router.post('/sup-validacao', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor
   } catch (e) { res.status(400).json({ erro: e.message }); }
 });
 
+// Ações de loja cadastráveis (lista editável) — avaliadas por loja no validador do Supervisão.
+router.get('/sup-acoes', (req, res) => res.json({ acoes: supValid.listarAcoes(req.usuario.empresa_id) }));
+router.post('/sup-acoes', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  try { res.json(supValid.salvarAcao(req.usuario.empresa_id, req.body)); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
+});
+router.delete('/sup-acoes/:id', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+  try { supValid.removerAcao(req.usuario.empresa_id, req.params.id); res.json({ mensagem: 'ok' }); }
+  catch (e) { res.status(400).json({ erro: e.message }); }
+});
+
 // ── Supervisão › Fechamento (Joe 2026-12-08) — LEITURA que consolida por loja ──
 // Junta: meta/super (supMetas), nota dos pilares + indicadores-chave (calcularGerente, que já
 // recebe as validações do supervisor), equipe na meta. Diário; no fim do mês já sai pronto.
@@ -1098,8 +1109,7 @@ router.get('/supervisor-fechamento', async (req, res) => {
       { k: 'super', nome: 'Super meta', ok: m.status === 'super', valor: null, texto: m.status === 'super' ? 'batida' : (m.super ? 'não' : '—') },
       it('checklist', 'Checklist', ind.checklist),
       it('campanhas_cumpridas', 'Campanhas', ind.campanhas_cumpridas),
-      it('acoes_arrumacao', 'Arrumação', ind.acoes_arrumacao),
-      it('engajamento_acoes', 'Engajamento', ind.engajamento_acoes),
+      it('acoes_sup', 'Ações da loja', ind.acoes_sup),
       it('tarefas_prazo', 'Tarefas no prazo', ind.tarefas_prazo),
       { k: 'equipe', nome: 'Equipe na meta', ok: m.com_meta > 0 ? (m.abaixo || 0) === 0 : null, valor: null, texto: m.com_meta ? (m.abaixo ? `${m.abaixo} abaixo` : 'ok') : '—' },
     ];

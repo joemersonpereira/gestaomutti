@@ -7,12 +7,36 @@ const db = require('../db/connection');
 
 // 'tarefas' = validação DIÁRIA de tarefas/avisos atrasados pela equipe (Joe 2026-12-08):
 //   valor 100 = sem atraso (ok) · 0 = tem tarefa/aviso atrasado. Alimenta 'tarefas_prazo'.
-const TIPOS = ['checklist', 'campanha', 'arrumacao', 'engajamento', 'tarefas'];
+// 'acao' = ações de loja CADASTRÁVEIS (ref_id = sup_acao.id); a média de todas as ações da loja no
+// mês vira o indicador 'acoes_loja' do pilar Organização. Substituiu os 2 fixos arrumacao/engajamento
+// (migr 460). 'arrumacao'/'engajamento' ficam só por compat de leitura de rows antigas não migradas.
+const TIPOS = ['checklist', 'campanha', 'acao', 'tarefas'];
 const pad = n => String(n).padStart(2, '0');
 const primeiroDia = (mes, ano) => `${ano}-${pad(mes)}-01`;
 const ultimoDia = (mes, ano) => `${ano}-${pad(mes)}-${pad(new Date(ano, mes, 0).getDate())}`;
 // tipo de validação → indicador do pilar que ele alimenta
-const TIPO_INDICADOR = { checklist: 'checklist', campanha: 'campanhas_cumpridas', arrumacao: 'acoes_arrumacao', engajamento: 'engajamento_acoes', tarefas: 'tarefas_prazo' };
+const TIPO_INDICADOR = { checklist: 'checklist', campanha: 'campanhas_cumpridas', acao: 'acoes_sup', tarefas: 'tarefas_prazo' };
+
+// ── Ações de loja cadastráveis (lista editável pela gestão) ──
+function listarAcoes(empresaId, { incluirInativas = false } = {}) {
+  const w = incluirInativas ? '' : 'AND ativo=1';
+  return db.prepare(`SELECT id, nome, ordem, ativo FROM sup_acao WHERE empresa_id=? ${w} ORDER BY ordem, id`).all(empresaId);
+}
+function salvarAcao(empresaId, { id, nome, ordem } = {}) {
+  const n = String(nome || '').trim();
+  if (!n) throw new Error('Informe o nome da ação.');
+  if (id) {
+    db.prepare(`UPDATE sup_acao SET nome=?, ordem=COALESCE(?,ordem) WHERE id=? AND empresa_id=?`).run(n, ordem != null ? Number(ordem) : null, id, empresaId);
+    return { id: Number(id) };
+  }
+  const ord = ordem != null ? Number(ordem) : (db.prepare(`SELECT COALESCE(MAX(ordem),-1)+1 o FROM sup_acao WHERE empresa_id=?`).get(empresaId).o);
+  const r = db.prepare(`INSERT INTO sup_acao (empresa_id, nome, ordem) VALUES (?,?,?)`).run(empresaId, n, ord);
+  return { id: r.lastInsertRowid };
+}
+// desativa (soft delete) — preserva o histórico de notas já dadas naquela ação.
+function removerAcao(empresaId, id) {
+  db.prepare(`UPDATE sup_acao SET ativo=0 WHERE id=? AND empresa_id=?`).run(id, empresaId);
+}
 
 // Lojas ativas da empresa (p/ montar as grades do calendário).
 function lojasAtivas(empresaId) {
@@ -66,4 +90,4 @@ function notaLojaMes(empresaId, lojaId, mes, ano) {
   return out;
 }
 
-module.exports = { TIPOS, TIPO_INDICADOR, lojasAtivas, eventosDoMes, marcar, desmarcar, marcasDoMes, notaLojaMes };
+module.exports = { TIPOS, TIPO_INDICADOR, lojasAtivas, eventosDoMes, marcar, desmarcar, marcasDoMes, notaLojaMes, listarAcoes, salvarAcao, removerAcao };

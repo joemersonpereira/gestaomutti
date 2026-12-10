@@ -371,19 +371,23 @@ const RATING = [['Ótimo', 100, '#1E874B'], ['Bom', 85, '#3B8A3B'], ['Regular', 
 function AbaCampanhas({ API, mes, ano }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
-  const [acoes, setAcoes] = useState({ arrumacao: {}, engajamento: {} }); // {tipo:{loja_id:valor}}
+  const [acoesList, setAcoesList] = useState([]);   // ações de loja cadastradas (lista editável)
+  const [acaoMarcas, setAcaoMarcas] = useState({}); // `${loja}|${acaoId}` -> valor
+  const [gerir, setGerir] = useState(false);        // painel "gerenciar ações"
+  const [novaAcao, setNovaAcao] = useState('');
   const [ov, setOv] = useState({}); // overlay campanha: `${loja}|${eventoId}` -> valor|undefined
   const pad = n => String(n).padStart(2, '0');
   const dataMes = `${ano}-${pad(mes)}-01`;
+  const carregarAcoes = useCallback(() => { API.get('/painel/sup-acoes').then(r => setAcoesList(r.data.acoes || [])).catch(() => {}); }, [API]);
   const carregar = useCallback(() => {
     setD(null); setErro(false); setOv({});
     API.get('/painel/sup-validacao', { params: { tipo: 'campanha', mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
-    const ler = tipo => API.get('/painel/sup-validacao', { params: { tipo, mes, ano } }).then(r => {
-      const m = {}; (r.data.marcas || []).forEach(x => { m[x.loja_id] = x.valor; });
-      setAcoes(a => ({ ...a, [tipo]: m }));
+    carregarAcoes();
+    API.get('/painel/sup-validacao', { params: { tipo: 'acao', mes, ano } }).then(r => {
+      const m = {}; (r.data.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}`] = x.valor; });
+      setAcaoMarcas(m);
     }).catch(() => {});
-    ler('arrumacao'); ler('engajamento');
-  }, [API, mes, ano]);
+  }, [API, mes, ano, carregarAcoes]);
   useEffect(() => { carregar(); }, [carregar]);
   const marcasCamp = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}`] = x.valor; }); return m; }, [d]);
   const campDe = (loja, ev) => { const k = `${loja}|${ev}`; return k in ov ? ov[k] : marcasCamp[k]; };
@@ -394,36 +398,70 @@ function AbaCampanhas({ API, mes, ano }) {
     if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data: dataMes, ref_id: ev }).catch(() => {});
     else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data: dataMes, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
   };
-  const setAcao = (tipo, loja, valor) => {
-    setAcoes(a => ({ ...a, [tipo]: { ...a[tipo], [loja]: valor === null ? undefined : valor } }));
-    if (valor === null) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo, data: dataMes }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo, data: dataMes, valor }).catch(() => {});
+  // avalia UMA ação de UMA loja (ref_id = sup_acao.id). valor=null limpa.
+  const setAvalAcao = (loja, acaoId, valor) => {
+    const k = `${loja}|${acaoId}`;
+    setAcaoMarcas(m => { const n = { ...m }; if (valor === null) delete n[k]; else n[k] = valor; return n; });
+    if (valor === null) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId, valor }).catch(() => {});
   };
+  const addAcao = () => { const n = novaAcao.trim(); if (!n) return; API.post('/painel/sup-acoes', { nome: n }).then(() => { setNovaAcao(''); carregarAcoes(); }).catch(() => {}); };
+  const renomearAcao = (id, nome) => { const n = (nome || '').trim(); if (!n) return; API.post('/painel/sup-acoes', { id, nome: n }).then(carregarAcoes).catch(() => {}); };
+  const excluirAcao = (id) => { API.delete(`/painel/sup-acoes/${id}`).then(carregarAcoes).catch(() => {}); };
   if (erro) return <div style={s.card}>Não foi possível carregar o validador de campanhas.</div>;
   if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando campanhas do mês…</div>;
-  const btn = (ativo, cor) => ({ fontSize: 10.5, fontWeight: 700, padding: '3px 7px', borderRadius: 7, cursor: 'pointer', border: `1px solid ${ativo ? cor : '#e2e8f0'}`, background: ativo ? cor : '#fff', color: ativo ? '#fff' : '#94a3b8' });
   const lojaChip = (on, cor) => ({ fontSize: 11, fontWeight: 700, padding: '4px 9px', borderRadius: 14, cursor: 'pointer', border: `1px solid ${on === undefined ? '#d7e3dd' : cor}`, background: on === undefined ? '#fff' : on >= 100 ? '#e9f7ef' : '#fdecea', color: on === undefined ? '#8aa' : cor });
+  const corAval = v => { const r = RATING.find(x => x[1] === v); return r ? r[2] : '#94a3b8'; };
+  const inpAcao = { fontSize: 12.5, padding: '5px 8px', borderRadius: 6, border: '1px solid #d7e3dd' };
+  const btnGerir = { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 7, cursor: 'pointer', border: '1px solid #cbd5e1', background: '#fff', color: '#475569' };
+  const btnAdd = { fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 7, cursor: 'pointer', border: 'none', background: '#1E874B', color: '#fff' };
+  const btnDel = { fontSize: 12, fontWeight: 700, padding: '4px 9px', borderRadius: 7, cursor: 'pointer', border: '1px solid #f0c4c0', background: '#fdecea', color: '#C0392B' };
   return (
     <div>
       <div style={s.card}>
-        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>🧹 Ações da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· mês {pad(mes)}/{ano} — arrumação + engajamento (vão pro pilar Organização)</span></div>
-        <div style={{ overflowX: 'auto', marginTop: 8 }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-            <thead><tr style={{ color: '#7a8a8c' }}>{['Loja', 'Arrumação da loja', 'Engajamento da equipe'].map((h, i) => <th key={i} style={{ textAlign: i ? 'left' : 'left', padding: '4px 8px', fontWeight: 700 }}>{h}</th>)}</tr></thead>
-            <tbody>{d.lojas.map(l => (
-              <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
-                <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{l.nome}</td>
-                {['arrumacao', 'engajamento'].map(tp => (
-                  <td key={tp} style={{ padding: '6px 8px' }}>
-                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                      {RATING.map(([lbl, val, cor]) => { const cur = acoes[tp][l.id]; const ativo = val === null ? (cur === undefined) : cur === val; return (
-                        <button key={lbl} onClick={() => setAcao(tp, l.id, val)} style={btn(ativo, cor)}>{lbl}</button>); })}
-                    </div>
-                  </td>
-                ))}
-              </tr>))}</tbody>
-          </table>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>🧹 Ações da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· mês {pad(mes)}/{ano} — avalie cada ação por loja (vão pro pilar Organização)</span></div>
+          <button onClick={() => setGerir(g => !g)} style={{ ...btnGerir, marginLeft: 'auto' }}>{gerir ? 'Fechar' : '⚙️ Gerenciar ações'}</button>
         </div>
+
+        {gerir && (
+          <div style={{ marginTop: 10, padding: 10, background: '#f8fafc', border: '1px solid #e8eef0', borderRadius: 8 }}>
+            <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>A lista vale p/ todas as lojas. Renomeie, remova ou adicione — fica cadastrável, sem nada fixo no código.</div>
+            {acoesList.map(a => (
+              <div key={a.id} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
+                <input defaultValue={a.nome} onBlur={e => e.target.value.trim() !== a.nome && renomearAcao(a.id, e.target.value)} style={{ ...inpAcao, flex: 1 }} />
+                <button onClick={() => excluirAcao(a.id)} style={btnDel} title="Remover ação">✕</button>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              <input value={novaAcao} onChange={e => setNovaAcao(e.target.value)} onKeyDown={e => e.key === 'Enter' && addAcao()} placeholder="Nova ação (ex.: Abordagem ao cliente)" style={{ ...inpAcao, flex: 1 }} />
+              <button onClick={addAcao} style={btnAdd}>+ Adicionar</button>
+            </div>
+          </div>
+        )}
+
+        {!acoesList.length ? <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 10 }}>Nenhuma ação cadastrada. Clique em “⚙️ Gerenciar ações” para criar a lista.</div> : (
+          <div style={{ overflowX: 'auto', marginTop: 10 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+              <thead><tr style={{ color: '#7a8a8c' }}>
+                <th style={{ textAlign: 'left', padding: '4px 8px', fontWeight: 700, position: 'sticky', left: 0, background: '#fff' }}>Loja</th>
+                {acoesList.map(a => <th key={a.id} style={{ textAlign: 'left', padding: '4px 8px', fontWeight: 700, whiteSpace: 'nowrap' }}>{a.nome}</th>)}
+              </tr></thead>
+              <tbody>{d.lojas.map(l => (
+                <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                  <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap', position: 'sticky', left: 0, background: '#fff' }}>{l.nome}</td>
+                  {acoesList.map(a => { const cur = acaoMarcas[`${l.id}|${a.id}`]; const cor = corAval(cur); return (
+                    <td key={a.id} style={{ padding: '5px 8px' }}>
+                      <select value={cur == null ? '' : cur} onChange={e => setAvalAcao(l.id, a.id, e.target.value === '' ? null : Number(e.target.value))}
+                        style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 6px', borderRadius: 7, border: `1px solid ${cur == null ? '#e2e8f0' : cor}`, background: cur == null ? '#fff' : cor, color: cur == null ? '#94a3b8' : '#fff', cursor: 'pointer' }}>
+                        <option value="">—</option>
+                        {RATING.filter(r => r[1] !== null).map(([lbl, val]) => <option key={lbl} value={val} style={{ background: '#fff', color: '#333' }}>{lbl}</option>)}
+                      </select>
+                    </td>); })}
+                </tr>))}</tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div style={s.card}>
