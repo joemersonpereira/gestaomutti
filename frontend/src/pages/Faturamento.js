@@ -104,20 +104,24 @@ export default function Faturamento({ canal = 'todos' } = {}) {
           <option value="">Rede (todas)</option>
           {lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}
         </select></label>
-        <label style={c.fld}>Período<select value={periodo} onChange={e => setPeriodo(e.target.value)} style={c.inp}>
-          <option value="hoje">Hoje</option>
-          <option value="ontem">Ontem</option>
-          <option value="semana">Esta semana</option>
-          <option value="mes_atual">Mês atual</option>
-          <option value="mes_passado">Mês passado</option>
-          {[7, 15, 30, 60, 90].map(n => <option key={n} value={String(n)}>últimos {n} dias</option>)}
-          <option value="custom">Datas específicas…</option>
-        </select></label>
-        {periodo === 'custom' && <label style={c.fld}>De–Até<span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-          <input type="date" value={ini} onChange={e => setIni(e.target.value)} style={{ ...c.inp, padding: '5px 7px' }} />–
-          <input type="date" value={fim} onChange={e => setFim(e.target.value)} style={{ ...c.inp, padding: '5px 7px' }} />
-        </span></label>}
-        <button onClick={carregar} style={{ ...c.inp, cursor: 'pointer', fontWeight: 700 }}>🔄 Atualizar</button>
+        {/* Período livre é só p/ as abas de ANÁLISE. No Acompanhamento de meta e nas Campanhas a base é
+            o mês/dia da competência (não período livre) — por isso some aqui. (Joe 2026-12-10) */}
+        {aba !== 'equipe' && aba !== 'campanhas' && <>
+          <label style={c.fld}>Período<select value={periodo} onChange={e => setPeriodo(e.target.value)} style={c.inp}>
+            <option value="hoje">Hoje</option>
+            <option value="ontem">Ontem</option>
+            <option value="semana">Esta semana</option>
+            <option value="mes_atual">Mês atual</option>
+            <option value="mes_passado">Mês passado</option>
+            {[7, 15, 30, 60, 90].map(n => <option key={n} value={String(n)}>últimos {n} dias</option>)}
+            <option value="custom">Datas específicas…</option>
+          </select></label>
+          {periodo === 'custom' && <label style={c.fld}>De–Até<span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+            <input type="date" value={ini} onChange={e => setIni(e.target.value)} style={{ ...c.inp, padding: '5px 7px' }} />–
+            <input type="date" value={fim} onChange={e => setFim(e.target.value)} style={{ ...c.inp, padding: '5px 7px' }} />
+          </span></label>}
+          <button onClick={carregar} style={{ ...c.inp, cursor: 'pointer', fontWeight: 700 }}>🔄 Atualizar</button>
+        </>}
         <div style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b', alignSelf: 'center' }}>{escopo}</div>
       </div>
 
