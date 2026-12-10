@@ -213,7 +213,15 @@ function AbaCadernos({ API, brl }) {
   const carregar = useCallback(() => {
     if (!per.params) return; // custom sem datas
     setDados(null); setErro(false); setAberto(null); setDet({});
-    API.get('/painel/sup-cadernos/venda', { params: paramsAtuais() }).then(r => setDados(r.data)).catch(() => setErro(true));
+    // 1º descobre a SELEÇÃO (barato, sem ERP). Só apura a venda se houver caderno selecionado —
+    // nada de ficar "Apurando…" sem seleção. (Joe 2026-12-10)
+    API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 }).then(r => {
+      const sel = (r.data && r.data.selecionados) || [];
+      if (!sel.length) { setDados({ sem_selecao: true, cadernos: [], total: { valor: 0, unidades: 0 } }); return; }
+      // tem seleção → apura, com TETO de tempo no cliente (30s) pra nunca travar no spinner
+      API.get('/painel/sup-cadernos/venda', { params: paramsAtuais(), timeout: 30000 })
+        .then(r2 => setDados(r2.data)).catch(() => setErro(true));
+    }).catch(() => setErro(true));
   }, [API, per.params, paramsAtuais]);
   useEffect(() => { carregar(); }, [carregar]);
 
@@ -222,7 +230,7 @@ function AbaCadernos({ API, brl }) {
     setAberto(cadId);
     if (!det[cadId]) {
       setDet(s => ({ ...s, [cadId]: 'load' }));
-      API.get('/painel/sup-cadernos/detalhe', { params: { ...paramsAtuais(), caderno: cadId } })
+      API.get('/painel/sup-cadernos/detalhe', { params: { ...paramsAtuais(), caderno: cadId }, timeout: 30000 })
         .then(r => setDet(s => ({ ...s, [cadId]: r.data }))).catch(() => setDet(s => ({ ...s, [cadId]: 'erro' })));
     }
   };
@@ -240,7 +248,10 @@ function AbaCadernos({ API, brl }) {
 
       {gerindo && <GerirCadernos API={API} onFechar={salvou => { setGerindo(false); if (salvou) carregar(); }} />}
 
-      {erro && <div style={s.card}>Não foi possível apurar a venda por caderno.</div>}
+      {erro && <div style={{ ...s.card, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <span style={{ color: '#b45309' }}>⚠️ Não consegui apurar a venda por caderno agora (ERP fora ou lento).</span>
+        <button onClick={carregar} style={{ ...s.tab, marginLeft: 'auto' }}>🔄 Tentar de novo</button>
+      </div>}
       {!erro && !dados && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando venda por caderno…</div>}
       {dados && dados.sem_selecao && (
         <div style={{ ...s.card, textAlign: 'center', color: '#64748b', padding: '26px 1rem' }}>
@@ -423,26 +434,25 @@ function AbaChecklist({ API, mes, ano }) {
   );
 }
 
-// 📣 Validador de CAMPANHAS (eventos do calendário de Marketing) + ações de loja (arrumação/
-// engajamento). Campanha → indicador "campanhas_cumpridas"; arrumação/engajamento → Organização.
+// 📣 Validador de CAMPANHAS + ENGAJAMENTO, tudo a partir do CALENDÁRIO de Marketing (Joe 2026-12-10).
+// Para cada campanha/data que vem do calendário, por loja marca-se EXECUÇÃO (sim/não) e ENGAJAMENTO
+// (sim/não), de uma vez só. Execução → indicador "campanhas_cumpridas"; Engajamento → "acoes_sup"
+// (Organização). Não há mais lista separada de "ações de loja": é tudo pelo calendário.
 function AbaCampanhas({ API, mes, ano }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
-  const [acoesList, setAcoesList] = useState([]);   // ações de loja cadastradas (lista editável)
-  const [gerir, setGerir] = useState(false);        // painel "gerenciar ações"
-  const [novaAcao, setNovaAcao] = useState('');
-  const [ov, setOv] = useState({}); // overlay campanha: `${loja}|${eventoId}` -> valor|undefined
+  const [engMarks, setEngMarks] = useState([]); // marcas de ENGAJAMENTO (tipo='acao', ref_id=evento, data=ocorrência)
+  const [ov, setOv] = useState({}); // overlay otimista: `${campo}|${loja}|${ev}|${data}` -> valor|undefined
   const pad = n => String(n).padStart(2, '0');
-  const carregarAcoes = useCallback(() => { API.get('/painel/sup-acoes').then(r => setAcoesList(r.data.acoes || [])).catch(() => {}); }, [API]);
   const carregar = useCallback(() => {
     setD(null); setErro(false); setOv({});
     API.get('/painel/sup-validacao', { params: { tipo: 'campanha', mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
-    carregarAcoes();
-  }, [API, mes, ano, carregarAcoes]);
+    API.get('/painel/sup-validacao', { params: { tipo: 'acao', mes, ano } }).then(r => setEngMarks(r.data.marcas || [])).catch(() => setEngMarks([]));
+  }, [API, mes, ano]);
   useEffect(() => { carregar(); }, [carregar]);
-  // chave por loja + evento + DATA da ocorrência (cada semana é uma marca própria)
+  // chaves por loja + evento + DATA da ocorrência (cada semana/data é uma marca própria)
   const marcasCamp = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}|${x.data}`] = x.valor; }); return m; }, [d]);
-  // agrupa as ocorrências (ex.: 1 evento semanal → várias semanas) por evento, em ordem de data
+  const marcasEng = useMemo(() => { const m = {}; engMarks.forEach(x => { m[`${x.loja_id}|${x.ref_id}|${x.data}`] = x.valor; }); return m; }, [engMarks]);
   const gruposCamp = useMemo(() => {
     const g = [], idx = {};
     (d && d.eventos || []).forEach(o => {
@@ -452,66 +462,39 @@ function AbaCampanhas({ API, mes, ano }) {
     g.forEach(x => x.ocorr.sort((a, b) => String(a.data).localeCompare(String(b.data))));
     return g;
   }, [d]);
-  const campDe = (loja, ev, data) => { const k = `${loja}|${ev}|${data}`; return k in ov ? ov[k] : marcasCamp[k]; };
-  const toggleCamp = (loja, ev, data, nome) => {
-    const atual = campDe(loja, ev, data);
+  // valor efetivo (overlay otimista > marca salva). campo: 'camp' (execução) | 'eng' (engajamento)
+  const valDe = (campo, base, loja, ev, data) => { const k = `${campo}|${loja}|${ev}|${data}`; return k in ov ? ov[k] : base[`${loja}|${ev}|${data}`]; };
+  // vazio → ✓ Sim (100) → ✗ Não (0) → vazio. tipo='campanha' (execução) ou 'acao' (engajamento).
+  const toggle = (campo, tipo, loja, ev, data, nome) => {
+    const base = campo === 'camp' ? marcasCamp : marcasEng;
+    const atual = valDe(campo, base, loja, ev, data);
     const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
-    setOv(o => ({ ...o, [`${loja}|${ev}|${data}`]: prox }));
-    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data, ref_id: ev }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
+    setOv(o => ({ ...o, [`${campo}|${loja}|${ev}|${data}`]: prox }));
+    const corpo = { loja_id: loja, tipo, data, ref_id: ev };
+    if (prox === undefined) API.post('/painel/sup-validacao', { ...corpo, remover: true }).catch(() => {});
+    else API.post('/painel/sup-validacao', { ...corpo, ref_nome: nome, valor: prox }).catch(() => {});
   };
-  const addAcao = () => { const n = novaAcao.trim(); if (!n) return; API.post('/painel/sup-acoes', { nome: n }).then(() => { setNovaAcao(''); carregarAcoes(); }).catch(() => {}); };
-  const renomearAcao = (id, nome) => { const n = (nome || '').trim(); if (!n) return; API.post('/painel/sup-acoes', { id, nome: n }).then(carregarAcoes).catch(() => {}); };
-  const excluirAcao = (id) => { API.delete(`/painel/sup-acoes/${id}`).then(carregarAcoes).catch(() => {}); };
-  if (erro) return <div style={s.card}>Não foi possível carregar o validador de campanhas.</div>;
+  if (erro) return <div style={s.card}>Não foi possível carregar o calendário de campanhas.</div>;
   if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando campanhas do mês…</div>;
   const lojaChip = (on, cor) => ({ fontSize: 11, fontWeight: 700, padding: '4px 9px', borderRadius: 14, cursor: 'pointer', border: `1px solid ${on === undefined ? '#d7e3dd' : cor}`, background: on === undefined ? '#fff' : on >= 100 ? '#e9f7ef' : '#fdecea', color: on === undefined ? '#8aa' : cor });
-  const inpAcao = { fontSize: 12.5, padding: '5px 8px', borderRadius: 6, border: '1px solid #d7e3dd' };
-  const btnGerir = { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 7, cursor: 'pointer', border: '1px solid #cbd5e1', background: '#fff', color: '#475569' };
-  const btnAdd = { fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 7, cursor: 'pointer', border: 'none', background: '#1E874B', color: '#fff' };
-  const btnDel = { fontSize: 12, fontWeight: 700, padding: '4px 9px', borderRadius: 7, cursor: 'pointer', border: '1px solid #f0c4c0', background: '#fdecea', color: '#C0392B' };
+  const rotulo = { fontSize: 11, fontWeight: 800, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.3, marginBottom: 3 };
+  const linhaChips = (campo, tipo, ev, oc, lojasPart, base) => (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      {lojasPart.map(l => { const on = valDe(campo, base, l.id, ev.id, oc.data); return (
+        <button key={l.id} onClick={() => toggle(campo, tipo, l.id, ev.id, oc.data, campo === 'eng' ? `Engajamento: ${ev.nome}` : ev.nome)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
+          {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
+    </div>
+  );
   const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   const fmtDia = sdata => { if (!sdata) return ''; const [y, m, dd] = sdata.split('-').map(Number); return `${WD[new Date(y, m - 1, dd).getDay()]} ${pad(dd)}/${pad(m)}`; };
   return (
     <div>
       <div style={s.card}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ fontWeight: 800, fontSize: 15 }}>🧹 Ações da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· mês {pad(mes)}/{ano} — marque por DIA se cada loja fez (Sim/Não), igual ao calendário. Vão pro pilar Organização.</span></div>
-          <button onClick={() => setGerir(g => !g)} style={{ ...btnGerir, marginLeft: 'auto' }}>{gerir ? 'Fechar' : '⚙️ Gerenciar ações'}</button>
-        </div>
-
-        {gerir && (
-          <div style={{ marginTop: 10, padding: 10, background: '#f8fafc', border: '1px solid #e8eef0', borderRadius: 8 }}>
-            <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>A lista vale p/ todas as lojas. Renomeie, remova ou adicione — fica cadastrável, sem nada fixo no código.</div>
-            {acoesList.map(a => (
-              <div key={a.id} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 6 }}>
-                <input defaultValue={a.nome} onBlur={e => e.target.value.trim() !== a.nome && renomearAcao(a.id, e.target.value)} style={{ ...inpAcao, flex: 1 }} />
-                <button onClick={() => excluirAcao(a.id)} style={btnDel} title="Remover ação">✕</button>
-              </div>
-            ))}
-            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-              <input value={novaAcao} onChange={e => setNovaAcao(e.target.value)} onKeyDown={e => e.key === 'Enter' && addAcao()} placeholder="Nova ação (ex.: Abordagem ao cliente)" style={{ ...inpAcao, flex: 1 }} />
-              <button onClick={addAcao} style={btnAdd}>+ Adicionar</button>
-            </div>
-          </div>
-        )}
-
-        {!acoesList.length && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 10 }}>Nenhuma ação cadastrada. Clique em “⚙️ Gerenciar ações” para criar a lista.</div>}
-      </div>
-
-      {/* uma GRADE DIÁRIA por ação (loja × dias): marque Sim/Não por data, igual ao calendário (Joe 2026-12-10) */}
-      {acoesList.map(a => (
-        <GradeDiaria key={a.id} API={API} mes={mes} ano={ano} tipo="acao" refId={String(a.id)} refNome={a.nome}
-          titulo={`🧹 ${a.nome}`} icoOk="✓" icoRuim="✗" rotuloPct="% sim"
-          legenda={<>clique no dia: vazio → ✓ fez → ✗ não fez. Entra na nota de <b>Ações da loja</b> (Organização).</>} />
-      ))}
-
-      <div style={s.card}>
-        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>📣 Execução de campanhas <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· do calendário de Marketing — marque quem executou (alimenta o indicador Campanhas)</span></div>
+        <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>📣 Execução & engajamento <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· do calendário de Marketing — por campanha/data, marque em cada loja a <b>Execução</b> e o <b>Engajamento</b> (Sim/Não)</span></div>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>toque na loja: vazio → <b style={{ color: '#1E874B' }}>✓ Sim</b> → <b style={{ color: '#C0392B' }}>✗ Não</b> → vazio. Execução alimenta <b>Campanhas</b>; Engajamento alimenta <b>Organização</b>.</div>
         {!gruposCamp.length && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>Nenhuma campanha/evento no calendário deste mês.</div>}
         {gruposCamp.map(ev => {
           const lojasPart = ev.lojas.length ? d.lojas.filter(l => ev.lojas.includes(l.id)) : d.lojas;
-          const semanal = ev.recorrencia === 'semanal';
           return (
             <div key={ev.id} style={{ borderTop: '1px solid #f1f3f5', padding: '10px 0' }}>
               <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.nome}
@@ -519,13 +502,10 @@ function AbaCampanhas({ API, mes, ano }) {
                 {ev.lojas.length > 0 && <span style={{ fontSize: 10.5, color: '#0E7C5A', fontWeight: 600 }}> · só {lojasPart.length} loja{lojasPart.length > 1 ? 's' : ''}</span>}
               </div>
               {ev.ocorr.map(oc => (
-                <div key={oc.data} style={{ marginTop: 6 }}>
-                  {semanal && <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, marginBottom: 3 }}>🗓️ {fmtDia(oc.data)}</div>}
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {lojasPart.map(l => { const on = campDe(l.id, ev.id, oc.data); return (
-                      <button key={l.id} onClick={() => toggleCamp(l.id, ev.id, oc.data, ev.nome)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
-                        {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
-                  </div>
+                <div key={oc.data} style={{ marginTop: 8, paddingLeft: 8, borderLeft: '2px solid #eef2f0' }}>
+                  <div style={{ fontSize: 11.5, color: '#334155', fontWeight: 700, marginBottom: 5 }}>🗓️ {fmtDia(oc.data)}</div>
+                  <div style={{ marginBottom: 7 }}><div style={rotulo}>Execução</div>{linhaChips('camp', 'campanha', ev, oc, lojasPart, marcasCamp)}</div>
+                  <div><div style={rotulo}>Engajamento</div>{linhaChips('eng', 'acao', ev, oc, lojasPart, marcasEng)}</div>
                 </div>
               ))}
             </div>
