@@ -1017,6 +1017,8 @@ const comTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeou
 router.get('/sup-cadernos', async (req, res) => {
   const emp = req.usuario.empresa_id;
   const selecionados = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=? ORDER BY nome').all(emp);
+  // atalho: só a seleção (banco local, sem tocar no ERP) — a tela usa p/ decidir se vai apurar. (Joe 2026-12-10)
+  if (req.query.so_selecao === '1') return res.json({ selecionados, habilitado: habilitado() });
   let disponiveis = [];
   const ck = { desde: req.query.desde || '' };
   try { disponiveis = await comTimeout(indErp.listarCadernosOferta(req.query.desde || null), 20000); }
