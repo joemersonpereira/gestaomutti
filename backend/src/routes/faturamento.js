@@ -283,10 +283,13 @@ router.get('/metas-equipe', async (req, res) => {
     if (!ehGestao && !ehGerencia) return res.status(403).json({ erro: 'Sem permissão para esta ação.' });
     const emp = u.empresa_id;
     const canal = req.query.canal === 'entrega' ? 'entrega' : 'todos';
+    // base de tempo do acompanhamento: 'mes' (venda do mês × meta mensal) ou 'dia' (venda do dia ×
+    // meta do dia = meta mensal ÷ dias do mês). NÃO é período livre — meta só faz sentido por dia ou mês. (Joe 2026-12-10)
+    const baseTempo = req.query.base === 'dia' ? 'dia' : 'mes';
     // gerência só enxerga a própria loja (ignora o seletor); gestão escolhe rede/loja
     const lojaEff = ehGestao ? (req.query.loja || '') : (u.loja_id || '');
     // cache manual pela loja EFETIVA (o middleware fatCache keya pela querystring e vazaria entre gerentes)
-    const qCache = { b: 'equipe', loja: lojaEff, canal, dias: req.query.dias || '', ini: req.query.ini || '', fim: req.query.fim || '', forcar: req.query.forcar };
+    const qCache = { b: 'equipe', loja: lojaEff, canal, base: baseTempo, dias: req.query.dias || '', ini: req.query.ini || '', fim: req.query.fim || '', forcar: req.query.forcar };
     const hit = cacheLer('fat', emp, qCache);
     if (hit) return res.json(hit.payload);
     const fat = await faturamento(emp, { lojaId: lojaEff, dias: req.query.dias, ini: req.query.ini || '', fim: req.query.fim || '', canal: req.query.canal });
@@ -308,12 +311,17 @@ router.get('/metas-equipe', async (req, res) => {
     // é a faixa % (3/4/5) aplicada sobre a VENDA DOS ITENS DO PLANO "premiação" (basesErp.premiacao_venda).
     // A meta/super (ex. 50k) só decide a FAIXA; o % incide sobre o plano, não sobre a venda.
     const mes = Number(comp.slice(5, 7)), ano = Number(comp.slice(0, 4));
+    // modo Dia: a meta do dia = meta mensal ÷ dias do mês (prorrateio simples e explicável).
+    const diasMes = new Date(ano, mes, 0).getDate();
+    const fatorDia = baseTempo === 'dia' ? (1 / diasMes) : 1;
     const prem = require('../lib/premiacaoFechamento');
     let bases = null; try { bases = await prem.basesErp(emp, mes, ano); } catch (e) { bases = null; }
     const vendedores = (fat.porVendedor || []).filter(v => v.usuarioId).map(v => {
       const alvo = String(v.usuarioId);
       const colaboradorId = (v.pessoaId != null ? colMap[v.pessoaId] : null) || null;
-      const metaVenda = metaDe(alvo, 'venda'), metaSuper = metaDe(alvo, 'venda_super');
+      const metaVendaRaw = metaDe(alvo, 'venda'), metaSuperRaw = metaDe(alvo, 'venda_super');
+      const metaVenda = metaVendaRaw != null ? Math.round(metaVendaRaw * fatorDia) : null;
+      const metaSuper = metaSuperRaw != null ? Math.round(metaSuperRaw * fatorDia) : null;
       const bateuMeta = metaVenda != null && v.venda >= metaVenda;
       const bateuSuper = metaSuper != null && v.venda >= metaSuper;
       const faixa = bateuSuper ? 'super' : bateuMeta ? 'meta' : 'abaixo';
@@ -345,7 +353,7 @@ router.get('/metas-equipe', async (req, res) => {
         }).sort((a, b) => b.kits_qtd - a.kits_qtd);
       }
     } catch (e) { /* ERP/base de kits indisponível: segue sem caixas */ }
-    const payload = { erp: true, competencia: comp, faixas: { base, meta: metaP, super: superP },
+    const payload = { erp: true, competencia: comp, base_tempo: baseTempo, dias_mes: diasMes, faixas: { base, meta: metaP, super: superP },
       loja: lojaEff, loja_nome: lojaEff ? (u.loja_id === lojaEff ? u.loja_nome : null) : null,
       travadoNaLoja: !ehGestao, vendedores, caixas, kitCfg };
     try { cacheGravar('fat', emp, qCache, payload); } catch (e) { /* cache falhou: responde normal */ }

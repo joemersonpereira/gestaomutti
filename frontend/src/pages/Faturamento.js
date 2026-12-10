@@ -844,21 +844,30 @@ function Comparativo({ API, loja, canal }) {
 // ── 🎯 Acompanhamento da equipe (supervisor E gerente) — cada colaborador × meta/super + indicadores ──
 // Leitura (NÃO é o cadastro de metas, que fica em Premiações › Metas da equipe). Gestão escolhe
 // rede/loja; gerente/subgerente fica travado na própria loja (o backend força a loja).
-function AcompanhaEquipe({ API, usuario, loja, canal, ini, fim, escopo, gestao }) {
+function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   const lojaEff = gestao ? loja : (usuario?.loja_id || loja);
   const [d, setD] = useState(null);
   const [ind, setInd] = useState(null); // indicadores reais da premiação (/vendas/indicador-realizado)
   const [carreg, setCarreg] = useState(false);
-  // mês/ano da competência do período (indicador-realizado é mensal)
-  const compMA = (() => { const s = (fim && /^\d{4}-\d{2}/.test(fim)) ? fim : new Date().toISOString(); return { mes: Number(s.slice(5, 7)), ano: Number(s.slice(0, 4)) }; })();
+  // Acompanhamento de meta NÃO usa período livre: meta só faz sentido por DIA ou por MÊS. (Joe 2026-12-10)
+  const [baseTempo, setBaseTempo] = useState('mes'); // 'mes' | 'dia'
+  const [comp, setComp] = useState(() => new Date().toISOString().slice(0, 7)); // competência (mês da meta)
+  const curMonth = new Date().toISOString().slice(0, 7);
+  const diaHoje = new Date().toISOString().slice(0, 10);
+  const ehMesAtual = comp === curMonth;
+  const [cy, cm] = comp.split('-').map(Number);
+  const ultDiaMes = String(new Date(cy, cm, 0).getDate()).padStart(2, '0');
+  const diaRef = ehMesAtual ? diaHoje : `${comp}-${ultDiaMes}`; // 'dia': hoje (mês atual) ou último dia (mês passado)
+  const per = baseTempo === 'dia' ? { ini: diaRef, fim: diaRef } : { ini: `${comp}-01`, fim: ehMesAtual ? diaHoje : `${comp}-${ultDiaMes}` };
+  const compMA = { mes: cm, ano: cy };
   const carregar = useCallback(() => {
     setCarreg(true);
-    API.get('/faturamento/metas-equipe', { params: { loja: lojaEff || undefined, canal, ini: ini || undefined, fim: fim || undefined } })
+    API.get('/faturamento/metas-equipe', { params: { loja: lojaEff || undefined, canal, base: baseTempo, ini: per.ini, fim: per.fim } })
       .then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false));
     // indicadores reais só fazem sentido por LOJA (realizado × meta cadastrada por colaborador)
     if (lojaEff) API.get('/vendas/indicador-realizado', { params: { loja_id: lojaEff, mes: compMA.mes, ano: compMA.ano } }).then(r => setInd(r.data)).catch(() => setInd(null));
     else setInd(null);
-  }, [API, lojaEff, canal, ini, fim, compMA.mes, compMA.ano]);
+  }, [API, lojaEff, canal, baseTempo, per.ini, per.fim, compMA.mes, compMA.ano]);
   useEffect(() => { carregar(); }, [carregar]);
   if (carreg && !d) return <div style={c.card}>⏳ Carregando metas da equipe…</div>;
   if (!d) return <div style={c.card}>⚠️ Não foi possível carregar as metas da equipe.</div>;
@@ -892,8 +901,17 @@ function AcompanhaEquipe({ API, usuario, loja, canal, ini, fim, escopo, gestao }
     <div>
       <div style={c.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ fontWeight: 800, fontSize: 14 }}>🎯 Metas da equipe <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— cada colaborador × meta, super meta e indicadores (competência {d.competencia})</span></div>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>🎯 Metas da equipe <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— cada colaborador × meta, super meta e indicadores</span></div>
           <span style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b' }}>{d.travadoNaLoja ? '🏪 ' + (d.loja_nome || 'sua loja') : escopo}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+          <div style={{ display: 'inline-flex', border: '1px solid #e3e8ea', borderRadius: 9, overflow: 'hidden' }}>
+            {[['mes', '📅 Mês'], ['dia', '📆 Dia']].map(([k, l]) => <button key={k} onClick={() => setBaseTempo(k)} style={{ padding: '6px 13px', fontSize: 12.5, fontWeight: 700, border: 'none', cursor: 'pointer', background: baseTempo === k ? '#0E7C5A' : '#fff', color: baseTempo === k ? '#fff' : '#475569' }}>{l}</button>)}
+          </div>
+          <label style={{ fontSize: 12, color: '#64748b', display: 'inline-flex', gap: 6, alignItems: 'center' }}>competência<input type="month" value={comp} onChange={e => setComp(e.target.value || curMonth)} style={{ ...c.inp, padding: '5px 7px' }} /></label>
+          <span style={{ fontSize: 11.5, color: '#94a3b8' }}>{baseTempo === 'dia'
+            ? `venda de ${ehMesAtual ? 'HOJE' : 'um dia do mês'} × meta do dia (meta mensal ÷ ${d.dias_mes || 30} dias)`
+            : `venda do MÊS × meta mensal${ehMesAtual ? ' (acumulado até hoje)' : ''}`}</span>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
           <Stat label="🏆 Bateram a SUPER" valor={num(bSuper)} cor="#7c3aed" />
