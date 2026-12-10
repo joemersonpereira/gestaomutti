@@ -1000,6 +1000,10 @@ function CampanhasSupervisor({ API }) {
       premio: p.itens.reduce((a, x) => a + (x.premio || 0), 0) })).sort((a, b) => val(b) - val(a));
   })();
   const maxV = Math.max(1, ...lojas.map(val));
+  // Escopo da campanha: 'rede' = PÓDIO ÚNICO (1 ranking de todos os vendedores da rede) · 'loja' = pódio por loja.
+  const escopoComp = (rank && rank.escopo) || (rank && rank.competicao && rank.competicao.escopo) || (compSel && compSel.escopo) || 'loja';
+  const rede = (rank && rank.vendedor_rede) || []; // pódio único (rede) — prêmio já por posição na rede
+  const maxR = Math.max(1, ...rede.map(val));
   const medal = ['🥇', '🥈', '🥉'];
   const dBR = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
   return (
@@ -1013,7 +1017,20 @@ function CampanhasSupervisor({ API }) {
       </div>
       {carreg && !rank && <div style={c.card}>⏳ Apurando no ERP…</div>}
       {rank && rank.erro && <div style={c.card}>⚠️ {rank.erro}</div>}
-      {rank && !rank.erro && <div style={c.card}>
+      {rank && !rank.erro && escopoComp === 'rede' && <div style={c.card}>
+        <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>🏆 Pódio da rede <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— ranking único de todos os vendedores da rede (quem está em 1º e 2º no geral)</span></div>
+        {rede.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendas nesta campanha ainda.</div> :
+          rede.slice(0, 20).map((v, i) => { const w = val(v) / maxR * 100; return (
+          <div key={v.colaborador_id || i} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, opacity: v.qualificou === false ? .55 : 1 }}>
+            <span style={{ width: 28, fontSize: 13, textAlign: 'right' }}>{medal[i] || (i + 1) + 'º'}</span>
+            <span style={{ width: 200, fontSize: 12.5, color: '#334', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.nome}{v.loja_nome ? <span style={{ color: '#94a3b8', fontWeight: 400 }}> · {v.loja_nome}</span> : ''}</span>
+            <div style={{ flex: 1, background: '#f1f5f9', borderRadius: 6, height: 22, position: 'relative', minWidth: 140 }}>
+              <div style={{ width: Math.max(w, 1) + '%', height: '100%', background: i === 0 ? '#0E7C5A' : i <= 2 ? '#2E9B7A' : '#7FB7A3', borderRadius: 6 }} />
+              <span style={{ position: 'absolute', left: 8, top: 3, fontSize: 11.5, fontWeight: 700, color: w > 30 ? '#fff' : '#333' }}>{fmtVal(val(v))}{v.premio ? ' · 🏆 ' + brl0(v.premio) : ''}{v.qualificou === false ? ' · não atingiu o mínimo' : ''}</span>
+            </div>
+          </div>); })}
+      </div>}
+      {rank && !rank.erro && escopoComp !== 'rede' && <div style={c.card}>
         <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>🏪 Como cada loja está <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— clique numa loja pra ver o pódio dos vendedores</span></div>
         {lojas.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendas nesta campanha ainda.</div> :
           lojas.map((l, i) => { const w = val(l) / maxV * 100; const aberto = expLoja === l.loja_id; const pod = podioDe(l.loja_id); return (
