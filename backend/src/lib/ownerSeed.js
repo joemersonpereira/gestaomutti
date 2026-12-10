@@ -25,7 +25,16 @@ const OWNER_NOME_N = norm(OWNER_NOME);
 
 function ehDono(colab) {
   if (!colab) return false;
-  return norm(colab.nome) === OWNER_NOME_N || String(colab.email || '').trim().toLowerCase() === OWNER_EMAIL;
+  const n = norm(colab.nome);
+  const em = String(colab.email || '').trim().toLowerCase();
+  if (n === OWNER_NOME_N || em === OWNER_EMAIL) return true;
+  // Robustez (Joe 2026-12-10): o dono LOGA com e-mail @grupomutti.com.br (≠ do gmail do cadastro
+  // que era o default) e tem registro duplicado do ERP com grafia variável — por isso o match exato
+  // falhava e ele nunca virava Diretor Geral (Supervisão sumia). Casa pelo NOME distintivo dele
+  // (Joemerson + um sobrenome) OU e-mail que começa com "joemerson". Específico o bastante.
+  if (n.includes('JOEMERSON') && (n.includes('PEREIRA') || n.includes('SILVA'))) return true;
+  if (/^joemerson/.test(em)) return true;
+  return false;
 }
 
 // NO LOGIN: se o colaborador autenticado é o dono e não é Diretor, promove e devolve o novo cargo.

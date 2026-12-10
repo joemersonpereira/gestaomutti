@@ -189,8 +189,10 @@ const REMOVIDOS = new Set([
   'visao360', 'capacitacao', 'documentos-rh', 'ocorrencias', 'beneficios', 'clima', 'desligamentos', 'canal-escuta', 'painel-rh',
   // Gestão
   'relatorios', 'avaliacao-admin', 'ranking',
-  // Supervisão (inteira) + Atendimento Online — 'metas' VOLTOU como menu dedicado (Joe 2026-12-05)
-  'supervisor', 'auditoria', 'premiacao-equipe', 'entrega',
+  // Atendimento Online — 'metas' VOLTOU como menu dedicado (Joe 2026-12-05).
+  // 'supervisor' (🌐 Supervisão) VOLTOU ao menu (Joe 2026-12-10): estava aqui e por isso ficava
+  // escondido de TODO MUNDO (REMOVIDOS filtra antes do cargo) — nenhum re-login/cargo resolvia.
+  'auditoria', 'premiacao-equipe', 'entrega',
   // Comercial — Trade & Fornecedores (Trade Marketing voltou ao menu 2026-10-16 — pedido do Joe)
   'acordos',
   // Logística / Configurações
