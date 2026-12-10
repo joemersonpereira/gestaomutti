@@ -257,11 +257,12 @@ function AbaCadernos({ API, brl }) {
         <button onClick={apurar} style={{ ...s.tab, marginLeft: 'auto' }}>🔄 Tentar de novo</button>
       </div>}
       {!erro && apurando && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando venda por caderno…</div>}
-      {!erro && !apurando && sel === null && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando seleção…</div>}
-      {!erro && !apurando && !dados && sel && !sel.length && (
-        <div style={{ ...s.card, textAlign: 'center', color: '#64748b', padding: '26px 1rem' }}>
-          <div style={{ fontSize: 15, fontWeight: 700 }}>Nenhum caderno selecionado</div>
-          <div style={{ fontSize: 12.5, marginTop: 4 }}>Clique em <b>⚙️ Selecionar cadernos</b> e escolha 1 ou mais cadernos de oferta para apurar.</div>
+      {!erro && !apurando && !dados && (!sel || !sel.length) && (
+        <div style={{ ...s.card, textAlign: 'center', color: '#64748b', padding: '28px 1rem' }}>
+          <div style={{ fontSize: 24, marginBottom: 6 }}>📒</div>
+          <div style={{ fontSize: 15, fontWeight: 700 }}>Escolha o caderno de oferta</div>
+          <div style={{ fontSize: 12.5, marginTop: 4, marginBottom: 14 }}>Selecione 1 ou mais cadernos ativos do ERP para apurar a venda por loja/vendedor/caixa.</div>
+          <button onClick={() => setGerindo(true)} style={{ ...s.tab, ...s.tabOn, fontSize: 14, padding: '9px 20px' }}>⚙️ Selecionar cadernos</button>
         </div>
       )}
       {!erro && !apurando && !dados && sel && sel.length > 0 && (
@@ -324,8 +325,10 @@ function GerirCadernos({ API, onFechar }) {
   const [sel, setSel] = useState(new Set());
   const [nomes, setNomes] = useState({});
   const [salvando, setSalvando] = useState(false);
+  const [msg, setMsg] = useState('');
   useEffect(() => {
-    API.get('/painel/sup-cadernos').then(r => {
+    // lista do ERP com teto de tempo: se o ERP demorar, cai no catch e mostra lista vazia (sem travar).
+    API.get('/painel/sup-cadernos', { timeout: 25000 }).then(r => {
       setDisp(r.data.disponiveis || []);
       const s0 = new Set((r.data.selecionados || []).map(x => String(x.id)));
       const nm = {}; (r.data.selecionados || []).forEach(x => { nm[String(x.id)] = x.nome; });
@@ -335,9 +338,12 @@ function GerirCadernos({ API, onFechar }) {
   }, [API]);
   const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
   const salvar = () => {
-    setSalvando(true);
+    setSalvando(true); setMsg('');
     const cadernos = [...sel].map(id => ({ id, nome: nomes[id] || '' }));
-    API.post('/painel/sup-cadernos', { cadernos }).then(() => onFechar(true)).catch(() => setSalvando(false));
+    // salvar é só banco local (rápido) — teto de 15s só por segurança; mostra o erro em vez de travar calado.
+    API.post('/painel/sup-cadernos', { cadernos }, { timeout: 15000 })
+      .then(() => onFechar(true))
+      .catch(e => { setSalvando(false); setMsg(e?.response?.data?.erro || (e?.code === 'ECONNABORTED' ? 'Demorou demais para salvar — tente de novo.' : 'Não consegui salvar a seleção. Tente de novo.')); });
   };
   return (
     <div onClick={() => onFechar(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,30,25,.45)', zIndex: 60, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '6vh 1rem', overflowY: 'auto' }}>
@@ -357,6 +363,7 @@ function GerirCadernos({ API, onFechar }) {
                   <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{c.ini}→{c.fim} · {c.itens} itens</span>
                 </label>); })}
             </div>}
+        {msg && <div style={{ fontSize: 12.5, color: '#C0392B', background: '#fdecea', border: '1px solid #f0c4c0', borderRadius: 8, padding: '7px 10px', marginTop: 10 }}>⚠️ {msg}</div>}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
           <button onClick={() => onFechar(false)} style={{ ...s.tab }}>cancelar</button>
           <button onClick={salvar} disabled={salvando} style={{ ...s.tab, ...s.tabOn, opacity: salvando ? 0.6 : 1 }}>{salvando ? 'salvando…' : 'Salvar seleção'}</button>

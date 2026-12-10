@@ -1021,7 +1021,9 @@ router.get('/sup-cadernos', async (req, res) => {
   if (req.query.so_selecao === '1') return res.json({ selecionados, habilitado: habilitado() });
   let disponiveis = [];
   const ck = { desde: req.query.desde || '' };
-  try { disponiveis = await comTimeout(indErp.listarCadernosOferta(req.query.desde || null), 20000); }
+  // teto curto (10s): se o ERP demorar, libera a conexão e serve a última lista salva, em vez de
+  // segurar o slot do navegador e travar as outras chamadas (inclusive o salvar). (Joe 2026-12-10)
+  try { disponiveis = await comTimeout(indErp.listarCadernosOferta(req.query.desde || null), 10000); }
   catch (e) { console.error('[painel/sup-cadernos] ERP:', e.message); }
   // ERP OK → guarda a lista boa. ERP falhou/voltou vazio → serve a ÚLTIMA lista salva, pra o
   // seletor não sumir quando a conexão tropeça (Joe 2026-12-10). A lista de cadernos muda devagar.
