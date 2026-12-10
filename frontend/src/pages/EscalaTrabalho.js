@@ -251,15 +251,24 @@ function DiaView({ grade, corLoja, diaSel }) {
     if (c.t === 'trab' || c.t === 'plantao') { (porLoja[c.loja] = porLoja[c.loja] || []).push({ ...p, _c: c }); }
     else if (c.t === 'folga') folga++; else if (c.t === 'fe') ferias++; else if (c.t === 'fer') fer++;
   });
-  Object.values(porLoja).forEach(arr => arr.sort((a, b) => entradaNum(a.horario) - entradaNum(b.horario) || String(a.nome).localeCompare(String(b.nome))));
+  // horário EFETIVO no dia: volante assume o horário de quem ele cobre (não o dele).
+  const effHor = p => (p.volante && p._c && p._c.cobreHorario) ? p._c.cobreHorario : (p.horario || '');
+  Object.values(porLoja).forEach(arr => arr.sort((a, b) => entradaNum(effHor(a)) - entradaNum(effHor(b)) || String(a.nome).localeCompare(String(b.nome))));
   const lojasComGente = (grade.lojas || []).filter(l => (porLoja[l.id] || []).length);
   const totalTrab = Object.values(porLoja).reduce((s, a) => s + a.length, 0);
   // 4 tipos de estagiário separados (Joe 2026-12-09): caixa da entrega · suporte do online · geral.
-  const papel = (p) => p.estagiario
-    ? (p.tambemCaixa ? 'Estag. caixa entrega' : (p.tambemOnline ? 'Estag. suporte online' : 'Estagiário'))
-    : (p.funcao || (p.volante ? 'Volante' : ''));
-  // grupo por horário (ou disponibilidade/plantão) — vira o subcabeçalho dentro de cada loja.
-  const grupoKey = (p) => p.horario || (p.disponibilidade ? 'Disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'Plantão' : 'Sem horário'));
+  const papel = (p) => {
+    // volante cobrindo alguém: mostra o POSTO que ele assume + "cobre Fulano" (não "Volante" genérico).
+    if (p.volante && p._c && p._c.cobreNome) return (p._c.cobreFuncao || 'Cobertura') + ' · cobre ' + String(p._c.cobreNome).split(' ').slice(0, 2).join(' ');
+    return p.estagiario
+      ? (p.tambemCaixa ? 'Estag. caixa entrega' : (p.tambemOnline ? 'Estag. suporte online' : 'Estagiário'))
+      : (p.funcao || (p.volante ? 'Volante' : ''));
+  };
+  // grupo por horário — volante NÃO tem horário fixo: assume o de quem cobre; sem folga pra cobrir = "Sem cobertura".
+  const grupoKey = (p) => {
+    if (p.volante) { if (p._c && p._c.cobreHorario) return p._c.cobreHorario; if (p._c && p._c.semCobertura) return 'Sem cobertura'; }
+    return p.horario || (p.disponibilidade ? 'Disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'Plantão' : 'Sem horário'));
+  };
   return (
     <div style={{ ...UI.card }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>

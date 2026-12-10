@@ -62,7 +62,34 @@ router.get('/grade', (req, res) => ok(res, () => {
   // assim o grid mostra o horário da pessoa ao lado do nome e distingue volante/estagiário.
   const pes = {}; try { esc.listarPessoas(emp(req), a.cidade).forEach(p => { pes[p.colaborador_id] = p; }); } catch { /* ignore */ }
   const cel = (g.payload.cel || []).map(c => { const p = pes[c.id] || {};
-    return { ...c, horario: p.horario_semana || '', disponibilidade: p.disponibilidade || '', estagiario: !!p.estagiario, tambemOnline: !!p.tambem_online, tambemCaixa: !!p.tambem_caixa }; });
+    return { ...c, volante: !!p.volante, lojaBase: p.loja_base_id || null, horario: p.horario_semana || '', disponibilidade: p.disponibilidade || '', funcao: p.funcao_escala || '', estagiario: !!p.estagiario, tambemOnline: !!p.tambem_online, tambemCaixa: !!p.tambem_caixa }; });
+
+  // COBERTURA DO VOLANTE (Joe 2026-12-10): volante NÃO tem horário fixo — no dia, ele assume o
+  // horário/posto de QUEM ESTÁ DE FOLGA na turma principal daquela loja. Monto, por dia, a fila de
+  // folgas por loja (efetivos, não-volante/não-estagiário) e atribuo cada volante que trabalha ali a
+  // uma folga a cobrir. Sem folga pra cobrir → o volante não ganha horário fantasma (semCobertura).
+  const TRABV = new Set(['trab', 'plantao']);
+  const folgaQ = {}; // folgaQ[iso][lojaBase] = [{nome,horario,funcao}]
+  for (const c of cel) {
+    if (c.volante || c.estagiario || !c.lojaBase) continue;
+    for (const d of (c.dias || [])) {
+      if (d.t !== 'folga') continue;
+      (folgaQ[d.iso] = folgaQ[d.iso] || {});
+      (folgaQ[d.iso][c.lojaBase] = folgaQ[d.iso][c.lojaBase] || []).push({ nome: c.nome, horario: c.horario, funcao: c.funcao });
+    }
+  }
+  for (const iso of Object.keys(folgaQ)) for (const l of Object.keys(folgaQ[iso]))
+    folgaQ[iso][l].sort((x, y) => String(x.horario).localeCompare(String(y.horario)));
+  for (const c of cel) {
+    if (!c.volante) continue;
+    for (const d of (c.dias || [])) {
+      if (!TRABV.has(d.t) || !d.loja) continue;
+      const fila = (folgaQ[d.iso] && folgaQ[d.iso][d.loja]) || [];
+      const cobre = fila.shift();           // consome: cada folga é coberta por 1 volante
+      if (cobre) { d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || ''; }
+      else d.semCobertura = true;           // volante trabalhando sem folga pra cobrir → sem horário fixo
+    }
+  }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };
 }));
 router.get('/alertas', (req, res) => ok(res, () => { const a = alvo(req); return al.alertas(emp(req), a.cidade, a.ano, a.mes); }));
