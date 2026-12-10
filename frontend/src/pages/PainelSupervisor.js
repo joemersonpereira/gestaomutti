@@ -327,14 +327,17 @@ function GerirCadernos({ API, onFechar }) {
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState('');
   useEffect(() => {
-    // lista do ERP com teto de tempo: se o ERP demorar, cai no catch e mostra lista vazia (sem travar).
-    API.get('/painel/sup-cadernos', { timeout: 25000 }).then(r => {
-      setDisp(r.data.disponiveis || []);
-      const s0 = new Set((r.data.selecionados || []).map(x => String(x.id)));
-      const nm = {}; (r.data.selecionados || []).forEach(x => { nm[String(x.id)] = x.nome; });
-      (r.data.disponiveis || []).forEach(x => { nm[String(x.id)] = x.nome; });
+    // Lista do ERP vem de /vendas/cadernos-oferta — o MESMO endpoint que a tela de Competições usa
+    // e que JÁ funciona (o /painel/sup-cadernos engasgava só aqui). Seleção vem do banco local. (Joe 2026-12-10)
+    Promise.all([
+      API.get('/vendas/cadernos-oferta', { timeout: 25000 }).then(r => r.data.cadernos || []).catch(() => []),
+      API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 }).then(r => r.data.selecionados || []).catch(() => []),
+    ]).then(([disp, selec]) => {
+      setDisp(disp);
+      const s0 = new Set(selec.map(x => String(x.id)));
+      const nm = {}; selec.forEach(x => { nm[String(x.id)] = x.nome; }); disp.forEach(x => { nm[String(x.id)] = x.nome; });
       setSel(s0); setNomes(nm);
-    }).catch(() => setDisp([]));
+    });
   }, [API]);
   const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
   const salvar = () => {

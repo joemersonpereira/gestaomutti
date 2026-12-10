@@ -1019,16 +1019,20 @@ router.get('/sup-cadernos', async (req, res) => {
   const selecionados = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=? ORDER BY nome').all(emp);
   // atalho: só a seleção (banco local, sem tocar no ERP) — a tela usa p/ decidir se vai apurar. (Joe 2026-12-10)
   if (req.query.so_selecao === '1') return res.json({ selecionados, habilitado: habilitado() });
-  let disponiveis = [];
   const ck = { desde: req.query.desde || '' };
-  // teto curto (10s): se o ERP demorar, libera a conexão e serve a última lista salva, em vez de
-  // segurar o slot do navegador e travar as outras chamadas (inclusive o salvar). (Joe 2026-12-10)
-  try { disponiveis = await comTimeout(indErp.listarCadernosOferta(req.query.desde || null), 10000); }
+  const refresca = () => indErp.listarCadernosOferta(req.query.desde || null)
+    .then(lst => { if (lst && lst.length) { try { cacheGravar('supcad', emp, ck, lst); } catch (_) { /* cache off */ } } })
+    .catch(e => console.error('[painel/sup-cadernos] refresh:', e.message));
+  // 1) JÁ tem snapshot salvo? Serve NA HORA e atualiza o snapshot em segundo plano — o ERP lento
+  //    nunca mais trava o seletor. A lista de cadernos muda devagar. (Joe 2026-12-10)
+  let stale = null;
+  try { const st = cacheLerStale('supcad', emp, ck); if (st && Array.isArray(st.payload) && st.payload.length) stale = st.payload; } catch (_) { /* sem snapshot */ }
+  if (stale) { res.json({ disponiveis: stale, selecionados, habilitado: habilitado(), deCache: true }); refresca(); return; }
+  // 2) PRIMEIRA carga (sem snapshot): espera o ERP (teto 20s) pra semear o snapshot.
+  let disponiveis = [];
+  try { disponiveis = await comTimeout(indErp.listarCadernosOferta(req.query.desde || null), 20000); }
   catch (e) { console.error('[painel/sup-cadernos] ERP:', e.message); }
-  // ERP OK → guarda a lista boa. ERP falhou/voltou vazio → serve a ÚLTIMA lista salva, pra o
-  // seletor não sumir quando a conexão tropeça (Joe 2026-12-10). A lista de cadernos muda devagar.
   if (disponiveis && disponiveis.length) { try { cacheGravar('supcad', emp, ck, disponiveis); } catch (_) { /* cache off */ } }
-  else { try { const st = cacheLerStale('supcad', emp, ck); if (st && Array.isArray(st.payload) && st.payload.length) disponiveis = st.payload; } catch (_) { /* sem snapshot */ } }
   res.json({ disponiveis, selecionados, habilitado: habilitado() });
 });
 
