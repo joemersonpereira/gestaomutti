@@ -274,24 +274,29 @@ setTimeout(() => {
     const seed = require('./lib/escalaSeedHorario');
     const gen = require('./lib/escalaGerador');
     const empresas = [...new Set(db.prepare('SELECT empresa_id FROM lojas').all().map(r => r.empresa_id))];
+    // Flag do GERADOR (independente do seed): bumpar quando a LÓGICA do gerador muda, pra regerar a grade
+    // no boot SEM re-semear turmas. v2 (Joe 2026-12-10): volante só trabalha pra cobrir folga (acaba o
+    // "turno fantasma"/sem cobertura). Regenera MANTENDO ajustes manuais (gerar c/ manterManuais) e sem
+    // apagar a grade — só reotimiza as células não-travadas com o custo novo.
+    const GENFLAG = 'escala_grade_regen_v2';
     empresas.forEach(eid => {
       try {
-        const jaTinha = !!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, seed.FLAG);
+        const seedNovo = !db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, seed.FLAG);
         seed.semearSePreciso(eid);
-        // Primeira vez desta versão do seed (ex.: v4 = mínimo operacional): a GRADE SALVA ficou velha.
-        // Regenera o mês atual sozinho, por cidade com turma — assim o deploy já mostra a escala certa
-        // sem o Joe clicar em "Reconstruir" (Joe 2026-12-10).
-        if (!jaTinha) {
+        const regenFeito = !!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, GENFLAG);
+        // Regenera quando o seed é novo (turmas novas) OU quando a lógica do gerador mudou (flag nova).
+        if (seedNovo || !regenFeito) {
           const now = new Date(); const ano = now.getFullYear(); const mes = now.getMonth() + 1;
           const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
             WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
           cidades.forEach(cid => {
             try {
-              db.prepare('DELETE FROM esc_grade WHERE empresa_id=? AND cidade=?').run(eid, cid);
-              gen.gerar(eid, cid, ano, mes, {});
-              console.log(`[escala] grade ${cid} ${mes}/${ano} regerada no boot (seed novo)`);
+              gen.gerar(eid, cid, ano, mes, {}); // manterManuais=true: preserva células travadas pela gestão
+              console.log(`[escala] grade ${cid} ${mes}/${ano} regerada no boot (lógica nova do gerador)`);
             } catch (e) { console.error('[escala-regen]', cid, e.message); }
           });
+          db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?)
+            ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(eid, GENFLAG, new Date().toISOString().slice(0, 10));
         }
       } catch (e) { console.error('[escala-seed]', eid, e.message); }
     });

@@ -21,6 +21,8 @@ const PESOS = {
   foraBaseFechaNoite: 40,// idem, pra quem fecha à noite
   folgaFaltante: 90,     // semana com menos folgas que o regime (tuning; CLT art.67 descanso semanal)
   folgasNaoSeguidas: 2,  // as 2 folgas da semana não seguidas (5x2)
+  volanteSemCobertura: 30,// volante trabalhando numa loja/dia SEM folga de fixo pra cobrir (turno fantasma).
+  //   < faltaPessoa(100): buraco real ainda puxa o volante. > excesso(2): sem buraco, ele folga. (Joe 2026-12-10)
   // divisão justa de domingos/feriados: 3*(n-1)^2 por pessoa
 };
 
@@ -188,12 +190,17 @@ function custoDia(ctx, cel, di) {
     const loja = lojas[lid]; const dem = demandaDia(loja, dias[di], feriados);
     if (!dem.abre) continue;
     let n = 0, caixa = 0, perf = 0, entreg = 0, online = 0, fecha = 0;
+    let volTrab = 0, folgasFixos = 0; // volantes trabalhando aqui × folgas de fixos desta loja (vagas a cobrir)
     for (let pi = 0; pi < pessoas.length; pi++) {
-      const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
+      const cl = cel[pi][di];
       const p = pessoas[pi];
+      // folga de um FIXO da base = vaga que um volante pode assumir naquele dia
+      if (cl.t === 'folga' && !p.volante && !p.estagiario && p.lojaBase === lid) folgasFixos++;
+      if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
       // estagiário comum é mão EXTRA: não satisfaz necessidade nem função. Estagiário VOLANTE (cobreEfetivo) conta.
       if (p.estagiario && !p.cobreEfetivo) continue;
       n++;
+      if (p.volante) volTrab++;
       if (p.funcao === 'Caixa' || p.tambemCaixa) caixa++;
       if (p.funcao === 'Perfumaria') perf++;
       if (p.funcao === 'Entregador') entreg++;
@@ -201,6 +208,8 @@ function custoDia(ctx, cel, di) {
       if (p.fechaNoite) fecha++;
     }
     if (n < dem.nec) c += (dem.nec - n) * PESOS.faltaPessoa; else c += (n - dem.nec) * PESOS.excesso;
+    // volante só existe pra cobrir folga: trabalhando além das folgas de fixo daquela loja = turno fantasma
+    if (volTrab > folgasFixos) c += (volTrab - folgasFixos) * PESOS.volanteSemCobertura;
     if (caixa < dem.minCaixa) c += (dem.minCaixa - caixa) * PESOS.faltaFuncao;
     if (perf < dem.minPerf) c += (dem.minPerf - perf) * PESOS.faltaFuncao;
     if (entreg < dem.minEntreg) c += (dem.minEntreg - entreg) * PESOS.faltaEntregMoto; // entregador PODE folgar: moto-táxi supre (peso baixo, Joe 2026-12-09)
@@ -231,6 +240,9 @@ function custoPessoa(ctx, cel, pi) {
     const folgaDias = idxs.filter(di => row[di].t === 'folga');
     // regime = nº EXATO de folgas/semana (5x2→2, 6x1→1): penaliza desvio nos dois sentidos, senão o
     // otimizador deixaria o excedente de pessoas ocioso em folga em vez de distribuir o trabalho.
+    // O VOLANTE segue o MESMO regime (é funcionário de tempo integral, não banco de reserva — Joe:
+    // "não tá sobra de pessoas"). A diferença dele é não ter posto fixo: trabalha o 5x2 cobrindo a folga
+    // de alguém a cada dia (trava volanteSemCobertura no custoDia roteia o dia de trabalho dele pro buraco).
     const desvio = Math.abs(folgaDias.length - folgasReq);
     if (desvio > 0) c += desvio * PESOS.folgaFaltante;
     if (folgasReq === 2 && folgaDias.length >= 2) { // penaliza folgas não seguidas (consecutivas é melhor)
