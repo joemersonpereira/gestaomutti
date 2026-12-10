@@ -257,7 +257,7 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
     tem: true, mes, ano,
     pct_meta: foto.pct_meta, pct_super: foto.pct_super, nota_indicadores: foto.nota_indicadores,
     indicadores_trava_ok: foto.indicadores_trava_ok,
-    meta_rs, super_rs, falta_meta_rs, falta_super_rs,
+    meta_rs, super_rs, falta_meta_rs, falta_super_rs, vendido_rs: r2(foto.vendido),
     meta_dia_rs, super_dia_rs, vendido_hoje, pct_meta_dia, pct_super_dia,
     meta_mes_batida: falta_meta_rs <= 0,
     premio_teto, deixa_de_ganhar,

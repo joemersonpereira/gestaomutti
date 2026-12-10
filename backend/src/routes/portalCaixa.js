@@ -540,4 +540,17 @@ router.get('/faturamento', exigePortal, async (req, res) => {
   }
 });
 
+// ── ACOMPANHAMENTO DE VENDAS (Meus Alvos) — tela PADRÃO do colaborador no portal unificado. (Joe 2026-12-10)
+// Mesma montagem do /vendas/meu-premio (meta/venda/faixa/premiação + indicadores). Gated pela trava de ponto.
+router.get('/meu-premio', exigePortal, async (req, res) => {
+  const s = req.portal;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || (hoje.getMonth() + 1);
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  try {
+    const premio = await require('./vendas').montarMeuPremio(EMP, s.colaborador_id, s.loja_id, mes, ano);
+    res.json({ ok: true, nome: s.nome, primeiro_nome: String(s.nome || '').split(' ')[0], mes, ano, ...premio });
+  } catch (e) { console.error('[portalCaixa/meu-premio]', e.message); res.status(500).json({ ok: false, erro: 'Falha ao montar o acompanhamento de vendas.' }); }
+});
+
 module.exports = router;
