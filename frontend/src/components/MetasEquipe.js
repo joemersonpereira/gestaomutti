@@ -227,14 +227,18 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
   const perfUid = new Set(perfs.filter(p => p.erp_usuario_id != null).map(p => String(p.erp_usuario_id)));
   const perfPid = new Set(perfs.filter(p => p.erp_pessoa_id != null).map(p => String(p.erp_pessoa_id)));
   const ehPerf = v => perfUid.has(String(v.usuarioId)) || (v.pessoaId != null && perfPid.has(String(v.pessoaId)));
-  const perfDe = v => perfs.find(p => String(p.erp_usuario_id) === String(v.usuarioId) || (v.pessoaId != null && String(p.erp_pessoa_id) === String(v.pessoaId)));
   const vends = vendsAll.filter(v => !ehPerf(v));   // EQUIPE (sem perfumista)
-  const perfVends = vendsAll.filter(ehPerf);        // perfumistas vendendo no período (fora do bolo)
   const dentro = vends.filter(v => !fora.has(String(v.usuarioId)));
   const somaBase = dentro.reduce((a, v) => a + (v.venda || 0), 0);
   const parte = v => somaBase ? (v.venda || 0) / somaBase : 0;
-  const calcMeta = v => baliza.meta != null ? Math.round(baliza.meta * parte(v)) : null;
-  const calcSuper = v => baliza.super != null ? Math.round(baliza.super * parte(v)) : null;
+  // a meta da perfumaria JÁ FAZ PARTE da meta da loja → desconta do balizador antes de ratear,
+  // pra equipe + perfumista fechar o total da loja (Joe 2026-12-10). Soma todas as perfumistas da loja.
+  const perfMetaSoma = perfs.reduce((a, p) => a + (Number(p.valor_meta) || 0), 0);
+  const perfSuperSoma = perfs.reduce((a, p) => a + (Number(p.valor_super_meta) || 0), 0);
+  const balMeta = baliza.meta != null ? Math.max(0, baliza.meta - perfMetaSoma) : null;   // sobra p/ a equipe
+  const balSuper = baliza.super != null ? Math.max(0, baliza.super - perfSuperSoma) : null;
+  const calcMeta = v => balMeta != null ? Math.round(balMeta * parte(v)) : null;
+  const calcSuper = v => balSuper != null ? Math.round(balSuper * parte(v)) : null;
   // valor EFETIVO: override manual tem prioridade sobre o calculado pelo rateio
   const metaEf = v => { const e = edit[String(v.usuarioId)]; return (e && e.meta !== '' && e.meta != null) ? Number(e.meta) : calcMeta(v); };
   const superEf = v => { const e = edit[String(v.usuarioId)]; return (e && e.super !== '' && e.super != null) ? Number(e.super) : calcSuper(v); };
@@ -272,17 +276,19 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
       <div style={{ background: '#f0f7f4', border: '1px solid #cdeadd', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12.5 }}>
         {baliza.meta == null && baliza.super == null
           ? <span style={{ color: '#b45309', fontWeight: 600 }}>⚠️ Esta loja ainda não tem meta de venda em {ymLabel(comp)}. Lance no nível <b>🏪 Loja</b> — ela é o balizador do rateio.</span>
-          : <span>Balizador ({ymLabel(comp)}): <b>meta {brl0(baliza.meta)}</b>{baliza.super != null && <> · <b>super {brl0(baliza.super)}</b></>}. Rateado entre <b>{dentro.length}</b> vendedores pela participação de venda no período. Tire alguém e a meta é redistribuída; ou edite a Meta/Super na mão.</span>}
+          : <span>Balizador da loja ({ymLabel(comp)}): <b>meta {brl0(baliza.meta)}</b>{baliza.super != null && <> · <b>super {brl0(baliza.super)}</b></>}.
+              {perfMetaSoma > 0 && <> Tira a <b>perfumaria</b> ({brl0(perfMetaSoma)}{perfSuperSoma > 0 ? ` · super ${brl0(perfSuperSoma)}` : ''}) → sobra p/ a <b>equipe</b> {brl0(balMeta)}{balSuper != null && <> · super {brl0(balSuper)}</>}, que é o que se rateia.</>}
+              {' '}Rateado entre <b>{dentro.length}</b> vendedores pela participação de venda. Tire alguém e redistribui; ou edite na mão.</span>}
       </div>
-      {perfVends.length > 0 && <div style={{ background: '#fbf3fb', border: '1px solid #ecd4ec', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12.5, color: '#7a2e7a' }}>
-        💄 <b>{perfVends.length === 1 ? 'Perfumista detectada' : 'Perfumistas detectadas'}</b> nesta loja — já tirada(s) do bolo da equipe. Cada uma tem a <b>meta própria de perfumaria</b>, lançada à parte (modo "perfumista"):
+      {perfs.length > 0 && <div style={{ background: '#fbf3fb', border: '1px solid #ecd4ec', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12.5, color: '#7a2e7a' }}>
+        💄 <b>{perfs.length === 1 ? 'Perfumista' : 'Perfumistas'}</b> desta loja — fora do bolo da equipe (a meta de perfumaria já foi descontada do balizador acima). Meta própria dos grupos dela (modo "perfumista"):
         <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {perfVends.map(v => { const p = perfDe(v); return <div key={v.usuarioId} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <b>{v.nome}</b>
-            <span style={{ color: p && p.valor_meta != null ? '#15803d' : '#b45309' }}>
-              {p && p.valor_meta != null ? `meta perfumaria ${brl0(p.valor_meta)}${p.valor_super_meta != null ? ` · super ${brl0(p.valor_super_meta)}` : ''}` : '⚠️ sem meta de perfumaria lançada — lance em Premiações › Metas (modo perfumista)'}
+          {perfs.map(p => <div key={p.colaborador_id} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <b>{p.nome}</b>
+            <span style={{ color: p.valor_meta != null ? '#15803d' : '#b45309' }}>
+              {p.valor_meta != null ? `meta perfumaria ${brl0(p.valor_meta)}${p.valor_super_meta != null ? ` · super ${brl0(p.valor_super_meta)}` : ''}` : '⚠️ sem meta de perfumaria lançada — lance no Passo 1 acima'}
             </span>
-          </div>; })}
+          </div>)}
         </div>
       </div>}
       {msg && <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: msg.startsWith('⚠️') || msg.startsWith('Lance') || msg.startsWith('Deixe') || msg.startsWith('Sem') ? '#b45309' : '#15803d' }}>{msg}</div>}
@@ -318,7 +324,10 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
             <td style={{ ...c.td, textAlign: 'right' }}>{baliza.super != null ? brl0(somaSuperEf) : '—'}</td>
           </tr></tfoot>
         </table></div>}
-      {baliza.meta != null && Math.abs(somaMetaEf - baliza.meta) > Math.max(50, baliza.meta * 0.005) && <div style={{ fontSize: 11.5, color: '#b45309', marginTop: 6, fontWeight: 600 }}>⚠️ A soma das metas editadas ({brl0(somaMetaEf)}) está diferente do balizador da loja ({brl0(baliza.meta)}).</div>}
+      {baliza.meta != null && <div style={{ fontSize: 11.5, marginTop: 6, color: '#64748b' }}>
+        Conta: equipe <b>{brl0(somaMetaEf)}</b>{perfMetaSoma > 0 && <> + perfumaria <b>{brl0(perfMetaSoma)}</b> = <b>{brl0(somaMetaEf + perfMetaSoma)}</b> <span style={{ color: '#94a3b8' }}>(meta da loja {brl0(baliza.meta)})</span></>}
+        {balMeta != null && Math.abs(somaMetaEf - balMeta) > Math.max(50, balMeta * 0.005) && <span style={{ color: '#b45309', fontWeight: 700 }}> · ⚠️ a soma da equipe difere da parte dela ({brl0(balMeta)}) — ajuste as metas editadas.</span>}
+      </div>}
       <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 8 }}>💄 A <b>perfumista</b> é separada automaticamente ao escolher a loja: ela não puxa fatia da meta da equipe e tem a <b>meta própria dos grupos dela</b> (modo "perfumista"), com premiação 1%/1,5%/2% — aparece em <b>Meus Alvos</b> e no fechamento. A Meta/Super de cada vendedor vêm do rateio, mas você pode <b>editar na mão</b>.</div>
     </div>
   );
