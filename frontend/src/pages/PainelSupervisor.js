@@ -341,6 +341,10 @@ function GerirCadernos({ API, onFechar }) {
   }, [API]);
   const qdo = s => { s = String(s || ''); return s.length >= 16 ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : s; };
   const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
+  // A seleção já salva (banco local) aparece MESMO com o ERP fora — pega os ids escolhidos que não vieram
+  // na lista viva do ERP e mostra pelo nome guardado. Assim o supervisor nunca "perde" o que já marcou. (Joe 2026-12-10)
+  const extras = disp ? [...sel].filter(id => !disp.some(c => String(c.id) === id)).map(id => ({ id, nome: nomes[id] || ('Caderno ' + id), _salvo: true })) : [];
+  const linhas = [...(disp || []), ...extras];
   const salvar = () => {
     setSalvando(true); setMsg('');
     const cadernos = [...sel].map(id => ({ id, nome: nomes[id] || '' }));
@@ -357,15 +361,15 @@ function GerirCadernos({ API, onFechar }) {
           <button onClick={() => onFechar(false)} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', fontSize: 20, cursor: 'pointer', color: '#94a3b8' }}>×</button>
         </div>
         <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Escolha quais cadernos ativos do ERP aparecem na venda por caderno. ({sel.size} selecionado{sel.size === 1 ? '' : 's'})</div>
-        {fonte && fonte.stale && disp && disp.length > 0 && <div style={{ fontSize: 12, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>📴 ERP fora agora — lista salva{fonte.atualizado_em ? ` da última conexão (${qdo(fonte.atualizado_em)})` : ''}. Quando voltar, é só reabrir.</div>}
+        {fonte && (fonte.stale || fonte.erro) && <div style={{ fontSize: 12, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>📴 ERP fora agora{fonte.atualizado_em ? ` (última conexão ${qdo(fonte.atualizado_em)})` : ''} — {extras.length ? 'mostrando a sua seleção já salva. Pra adicionar/ver novos cadernos, reabra quando o ERP voltar.' : 'não dá pra listar os cadernos agora. Assim que voltar, reabra que a lista aparece.'}</div>}
         {disp === null ? <div style={{ color: '#888', fontSize: 13 }}>carregando cadernos do ERP…</div>
-          : !disp.length ? <div style={{ fontSize: 13, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '10px 12px' }}>{(fonte && (fonte.erro || fonte.stale)) ? <>📴 <b>ERP fora agora</b> — não consegui trazer os cadernos{fonte.atualizado_em ? ` (última conexão: ${qdo(fonte.atualizado_em)})` : ''}. Assim que o ERP voltar, reabra esta janela que a lista aparece.</> : 'Nenhum caderno ativo encontrado no ERP.'}</div>
+          : !linhas.length ? <div style={{ fontSize: 13, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '10px 12px' }}>{(fonte && (fonte.erro || fonte.stale)) ? <>📴 <b>ERP fora agora</b> — não consegui trazer os cadernos{fonte.atualizado_em ? ` (última conexão: ${qdo(fonte.atualizado_em)})` : ''}. Assim que o ERP voltar, reabra esta janela que a lista aparece.</> : 'Nenhum caderno ativo encontrado no ERP.'}</div>
             : <div style={{ maxHeight: '48vh', overflowY: 'auto', border: '1px solid #eef0f4', borderRadius: 10 }}>
-              {disp.map(c => { const id = String(c.id); const on = sel.has(id); return (
+              {linhas.map(c => { const id = String(c.id); const on = sel.has(id); return (
                 <label key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderBottom: '1px solid #f4f6f8', cursor: 'pointer', background: on ? '#f1f9f5' : '#fff' }}>
                   <input type="checkbox" checked={on} onChange={() => toggle(id)} />
                   <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{c.nome}</span>
-                  <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{c.ini}→{c.fim} · {c.itens} itens</span>
+                  <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{c._salvo ? 'salvo · ERP fora' : `${c.ini}→${c.fim} · ${c.itens} itens`}</span>
                 </label>); })}
             </div>}
         {msg && <div style={{ fontSize: 12.5, color: '#C0392B', background: '#fdecea', border: '1px solid #f0c4c0', borderRadius: 8, padding: '7px 10px', marginTop: 10 }}>⚠️ {msg}</div>}

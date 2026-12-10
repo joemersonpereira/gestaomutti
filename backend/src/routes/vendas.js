@@ -214,11 +214,17 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
       { pct: p.faixas.sup, rotulo: `Super ${p.faixas.sup}%`, cond: 'Bateu a super meta dos seus grupos + indicadores' },
     ].map(n => ({ ...n, valor: r2((n.pct / 100) * p.venda_grupos), atual: n.pct === p.premiacao_grupos_pct }));
     const proxG = niveisG.find(n => n.pct > p.premiacao_grupos_pct) || null;
+    // Ritmo diário da PERFUMARIA (quanto precisa vender por dia útil restante p/ bater a meta dos grupos).
+    // Mesmos dias não úteis que o geral usa (dias_nao_uteis da loja) → ritmo consistente.
+    const ferPf = (() => { try { return db.prepare(`SELECT data FROM dias_nao_uteis WHERE empresa_id=? AND loja_id=? AND CAST(strftime('%m', data) AS INTEGER)=? AND CAST(strftime('%Y', data) AS INTEGER)=?`).all(empresa_id, loja_id, mes, ano).map(r => r.data); } catch (_) { return []; } })();
+    const ritmoPfDia = r2(calc.ritmoPonderado(p.meta_grupos, p.venda_grupos, mes, ano, ferPf));
+    const ritmoPfSuperDia = r2(calc.ritmoPonderado(p.super_grupos, p.venda_grupos, mes, ano, ferPf));
     perfumista = {
       tem_meta: p.tem_meta,
       grupos: p.grupos,
       venda_grupos: r2(p.venda_grupos), meta_grupos: p.meta_grupos, super_grupos: p.super_grupos,
       falta_grupos: p.falta_grupos, pct_meta_grupos: p.pct_meta_grupos, pct_super_grupos: p.pct_super_grupos,
+      ritmo_dia: ritmoPfDia, ritmo_super_dia: ritmoPfSuperDia,
       premiacao_grupos_pct: p.premiacao_grupos_pct, premiacao_grupos_valor: gruposValor,
       premiacao_fixa_pct: p.premiacao_fixa_pct, faixas: p.faixas,
       escada_grupos: {

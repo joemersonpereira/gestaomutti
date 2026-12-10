@@ -207,23 +207,34 @@ function AcompanhamentoView({ token, Topo, trata, card }) {
               <div style={{ fontSize: 28, fontWeight: 800, color: MARCA }}>{brl(d.total_previsto)}</div>
               {d.deixa_de_ganhar > 0 && <div style={{ fontSize: 11.5, color: '#B7791F', marginTop: 2 }}>Você está deixando {brl(d.deixa_de_ganhar)} na mesa — dá pra subir de faixa.</div>}
             </div>
-            <div style={{ ...card, padding: 16 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🎯 Sua meta de venda</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <KPI lbl="Vendido" val={brl0(d.vendido_rs)} sub={d.pct_meta != null ? d.pct_meta + '% da meta' : ''} cor={MARCA} />
-                <KPI lbl="Meta" val={brl0(d.meta_rs)} />
-                <KPI lbl="Super meta" val={brl0(d.super_rs)} />
-                <KPI lbl="Faixa premiação" val={(d.premiacao_pct || 0) + '%'} sub={d.indicadores_trava_ok ? 'indicadores ok' : 'falta indicador'} cor={(d.premiacao_pct || 0) >= superPct ? '#7c3aed' : '#15803d'} />
+            {d.meta_rs > 0 ? (
+              <div style={{ ...card, padding: 16 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🎯 Sua meta de venda</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <KPI lbl="Vendido" val={brl0(d.vendido_rs)} sub={d.pct_meta != null ? <b style={{ color: (d.pct_meta >= 100 ? '#15803d' : '#b45309') }}>{d.pct_meta}% da meta</b> : ''} cor={MARCA} />
+                  <KPI lbl="Falta p/ meta" val={d.falta_meta_rs > 0 ? brl0(d.falta_meta_rs) : '✓ batida'} sub={d.falta_meta_rs > 0 && d.meta_dia_rs ? `~${brl0(d.meta_dia_rs)}/dia útil` : `meta ${brl0(d.meta_rs)}`} cor={d.falta_meta_rs > 0 ? '#b45309' : '#15803d'} />
+                  <KPI lbl="Faixa premiação" val={(d.premiacao_pct || 0) + '%'} sub={d.indicadores_trava_ok ? 'indicadores ok' : 'falta indicador'} cor={(d.premiacao_pct || 0) >= superPct ? '#7c3aed' : '#15803d'} />
+                </div>
+                {d.falta_meta_rs > 0 && d.meta_dia_rs ? <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8 }}>Pra bater, venda <b>~{brl0(d.meta_dia_rs)}/dia útil</b> no que falta do mês. Super meta: {brl0(d.super_rs)}.</div> : null}
               </div>
-              {d.falta_meta_rs > 0 && <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8 }}>Faltam <b>{brl0(d.falta_meta_rs)}</b> p/ a meta{d.meta_dia_rs ? ` · ~${brl0(d.meta_dia_rs)}/dia útil` : ''}.</div>}
-            </div>
+            ) : (
+              <div style={{ ...card, padding: 16 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🎯 Sua venda no mês</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <KPI lbl="Vendido (todos os grupos)" val={brl0(d.vendido_rs)} cor={MARCA} />
+                  <KPI lbl="Faixa premiação" val={(d.premiacao_pct || 0) + '%'} sub={d.indicadores_trava_ok ? 'indicadores ok' : 'falta indicador'} cor={(d.premiacao_pct || 0) >= superPct ? '#7c3aed' : '#15803d'} />
+                </div>
+                {pf && <div style={{ fontSize: 11.5, color: '#9d174d', marginTop: 8 }}>Sua meta é de <b>perfumaria</b> — é ela que baliza sua premiação. Veja abaixo 👇</div>}
+              </div>
+            )}
             {pf && <div style={{ ...card, padding: 16, border: '1px solid #fbcfe8' }}>
               <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10, color: '#9d174d' }}>💄 Perfumaria (sua meta de perfumista)</div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <KPI lbl="Vendido perfumaria" val={brl0(pf.venda_grupos)} sub={pf.pct_meta_grupos != null ? pf.pct_meta_grupos + '% da meta' : ''} cor="#9d174d" />
-                <KPI lbl="Meta perfumaria" val={brl0(pf.meta_grupos)} />
+                <KPI lbl="Vendido perfumaria" val={brl0(pf.venda_grupos)} sub={pf.pct_meta_grupos != null ? <b style={{ color: (pf.pct_meta_grupos >= 100 ? '#15803d' : '#b45309') }}>{pf.pct_meta_grupos}% da meta</b> : ''} cor="#9d174d" />
+                <KPI lbl="Falta p/ meta" val={pf.falta_grupos > 0 ? brl0(pf.falta_grupos) : '✓ batida'} sub={pf.falta_grupos > 0 && pf.ritmo_dia ? `~${brl0(pf.ritmo_dia)}/dia útil` : `meta ${brl0(pf.meta_grupos)}`} cor={pf.falta_grupos > 0 ? '#b45309' : '#15803d'} />
                 <KPI lbl="Premiação grupos" val={(pf.premiacao_grupos_pct || 0) + '%'} sub={brl(pf.premiacao_grupos_valor)} cor="#9d174d" />
               </div>
+              {pf.tem_meta && pf.falta_grupos > 0 && pf.ritmo_dia ? <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8 }}>Pra bater a meta de perfumaria, venda <b>~{brl0(pf.ritmo_dia)}/dia útil</b> de perfumaria no que falta do mês.</div> : null}
               {!pf.tem_meta && <div style={{ fontSize: 11.5, color: '#B7791F', marginTop: 8 }}>Sem meta de perfumista lançada neste mês.</div>}
             </div>}
             {Array.isArray(d.indicadores) && d.indicadores.length > 0 && <div style={{ ...card, padding: 16 }}>
