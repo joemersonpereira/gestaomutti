@@ -1329,7 +1329,10 @@ function PodioCompeticao({ API, comp, onFechar }) {
             <span style={{ fontSize: 10, color: '#94a3b8', display: 'block' }}>{brl(x.rs)} <span style={{ color: '#cbd5e1' }}>←</span> {x.base_rs ? brl(x.base_rs) : 'sem base'}</span>
           </span>
         : <span style={{ fontSize: 12, color: '#555', width: 110, textAlign: 'right' }}>{valOf(x)}</span>}
-      <span style={{ fontSize: 12, fontWeight: 700, color: x.premio > 0 ? '#15803d' : '#bbb', width: 90, textAlign: 'right' }}>{x.premio > 0 ? brl(x.premio) : '—'}</span>
+      <span style={{ fontSize: 12, fontWeight: 700, width: 128, textAlign: 'right' }}>
+        <span style={{ color: x.premio > 0 ? '#15803d' : '#bbb' }}>{x.premio > 0 ? brl(x.premio) : (x.premio_brinde ? '' : '—')}</span>
+        {x.premio_brinde ? <span style={{ display: 'block', fontSize: 10.5, fontWeight: 600, color: '#9a6f12' }} title={x.premio_brinde}>🎁 {x.premio_brinde}</span> : null}
+      </span>
     </div>
   );
   return (
@@ -1516,13 +1519,16 @@ function Competicoes({ API, usuario, lojas, ehLanca }) {
             {form.premio_modelo === 'podio' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {(form.premio_config.posicoes || []).map((p, i) => (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 12, width: 60, color: '#444' }}>{p.pos}º lugar</span>
                     <span style={{ fontSize: 12, color: '#888' }}>R$</span>
-                    <input type="number" style={{ ...inp, width: 110 }} value={p.valor} onChange={e => { const ps = [...form.premio_config.posicoes]; ps[i] = { ...ps[i], valor: e.target.value }; setForm({ ...form, premio_config: { posicoes: ps } }); }} />
+                    <input type="number" placeholder="valor" style={{ ...inp, width: 100 }} value={p.valor || ''} onChange={e => { const ps = [...form.premio_config.posicoes]; ps[i] = { ...ps[i], valor: e.target.value }; setForm({ ...form, premio_config: { posicoes: ps } }); }} />
+                    <span style={{ fontSize: 12, color: '#bbb' }}>e/ou</span>
+                    <input type="text" placeholder="🎁 brinde (ex.: smartwatch)" style={{ ...inp, width: 200 }} value={p.brinde || ''} onChange={e => { const ps = [...form.premio_config.posicoes]; ps[i] = { ...ps[i], brinde: e.target.value }; setForm({ ...form, premio_config: { posicoes: ps } }); }} />
                     {(form.premio_config.posicoes.length > 1) && <button type="button" onClick={() => setForm({ ...form, premio_config: { posicoes: form.premio_config.posicoes.filter((_, j) => j !== i) } })} style={{ ...s.btnMini, borderColor: '#bbb', color: '#999' }}>remover</button>}
                   </div>
                 ))}
+                <div style={{ fontSize: 10.5, color: '#94a3b8' }}>Cada colocação pode ter valor em R$, um brinde, ou os dois.</div>
                 <button type="button" onClick={() => { const ps = [...(form.premio_config.posicoes || [])]; ps.push({ pos: ps.length + 1, valor: '' }); setForm({ ...form, premio_config: { posicoes: ps } }); }} style={{ ...s.btnMini, alignSelf: 'flex-start' }}>+ colocação</button>
               </div>
             )}
@@ -1600,7 +1606,7 @@ function Competicoes({ API, usuario, lojas, ehLanca }) {
                     <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 4 }}>
                       {(c.periodo_ini || '').slice(0, 10)} → {(c.periodo_fim || '').slice(0, 10)} · {c.escopo === 'rede' ? 'rede (pódio único)' : 'por loja'} · {c.publico} · {c.medida === 'crescimento' ? '📈 crescimento %' : c.medida === 'valor' ? 'R$' : 'unidades'} · {modeloLbl}
                       {c.medida === 'crescimento' && c.base_ini ? <span> · base {(c.base_ini || '').slice(0, 10)} → {(c.base_fim || '').slice(0, 10)}</span> : ''}
-                      {c.premio_modelo === 'podio' && (c.premio_config.posicoes || []).length ? ' · ' + c.premio_config.posicoes.map(p => `${p.pos}º ${brl(p.valor)}`).join(' / ') : ''}
+                      {c.premio_modelo === 'podio' && (c.premio_config.posicoes || []).length ? ' · ' + c.premio_config.posicoes.map(p => `${p.pos}º ${[Number(p.valor) > 0 ? brl(p.valor) : '', p.brinde ? '🎁 ' + p.brinde : ''].filter(Boolean).join(' + ') || '—'}`).join(' / ') : ''}
                       {c.min_para_valer ? ` · pra valer ≥ ${c.medida === 'valor' ? brl(c.min_para_valer) : Number(c.min_para_valer).toLocaleString('pt-BR') + ' un'}` : ''}
                     </div>
                     {podioId === c.id && <PodioCompeticao API={API} comp={c} onFechar={() => setPodioId(null)} />}

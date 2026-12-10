@@ -645,7 +645,9 @@ function _rankear(itens, medida, modelo, cfg, minimo) {
     const pos = i + 1;
     const qualificou = val(x) >= piso && (!ehCresc || x.cresc != null); // sem base → não qualifica no crescimento
     const premio = qualificou ? Math.round(_premioDe(modelo, cfg, pos, x.un, x.rs, x.cresc) * 100) / 100 : 0;
-    return { ...x, pos, premio, qualificou };
+    // brinde (só no pódio): texto por colocação, além/no lugar do valor em R$
+    const premio_brinde = (qualificou && modelo === 'podio') ? (((cfg.posicoes || []).find(p => Number(p.pos) === pos) || {}).brinde || '') : '';
+    return { ...x, pos, premio, premio_brinde, qualificou };
   });
 }
 // Dias entre duas datas (ate é exclusivo: dia seguinte ao fim), mínimo 1.

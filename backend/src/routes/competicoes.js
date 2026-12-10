@@ -23,7 +23,7 @@ function normConfig(modelo, cfg) {
   cfg = cfg || {};
   if (modelo === 'podio') {
     const pos = Array.isArray(cfg.posicoes) ? cfg.posicoes : [];
-    return { posicoes: pos.map(p => ({ pos: Number(p.pos) || 0, valor: Number(p.valor) || 0 })).filter(p => p.pos > 0).sort((a, b) => a.pos - b.pos) };
+    return { posicoes: pos.map(p => ({ pos: Number(p.pos) || 0, valor: Number(p.valor) || 0, brinde: p.brinde ? String(p.brinde).trim().slice(0, 120) : '' })).filter(p => p.pos > 0).sort((a, b) => a.pos - b.pos) };
   }
   if (modelo === 'por_unidade') return { valor: Number(cfg.valor) || 0 };
   if (modelo === 'meta_un_valor') return { un: Number(cfg.un) || 0, valor: Number(cfg.valor) || 0 };
