@@ -41,6 +41,14 @@ function ler(base, empresaId, q) {
   try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em, stale: false }; } catch { return null; }
 }
 
+// Lê o ÚLTIMO snapshot salvo IGNORANDO o TTL e o ?forcar — p/ servir quando a busca ao vivo FALHA
+// (ERP/VPS fora). Melhor mostrar o dado da última conexão (defasado, avisado) do que tela cega. (Joe 2026-12-10)
+function lerStale(base, empresaId, q) {
+  const row = db.prepare('SELECT payload, atualizado_em FROM erp_cache WHERE chave=?').get(chaveDe(base, empresaId, q));
+  if (!row) return null;
+  try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em }; } catch { return null; }
+}
+
 function gravar(base, empresaId, q, payload) {
   const at = agoraUtc();
   db.prepare(`INSERT INTO erp_cache (chave, empresa_id, payload, atualizado_em) VALUES (?,?,?,?)
@@ -71,7 +79,11 @@ function wrapCache(base) {
       const payload = await fn(req);
       const at = gravar(base, emp, req.query, payload);
       res.json(comMeta(payload, { atualizado_em: at, deCache: false }));
-    } catch (e) { res.status(502).json({ erro: e.message }); }
+    } catch (e) {
+      // busca ao vivo falhou (ERP fora): serve o último snapshot salvo em vez de erro/tela cega.
+      try { const st = lerStale(base, req.usuario.empresa_id, req.query); if (st) return res.json(comMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: e.message })); } catch (_) { /* sem snapshot */ }
+      res.status(502).json({ erro: e.message });
+    }
   };
 }
 
@@ -101,10 +113,14 @@ function cacheMiddleware(modulo, { skip, keyUser } = {}) {
     if (hit) return res.json(comMeta(hit.payload, { atualizado_em: hit.atualizado_em, deCache: true, stale: hit.stale }));
     const orig = res.json.bind(res);
     res.json = (body) => {
-      if (res.statusCode < 400 && body && !(typeof body === 'object' && body.erro)) {
+      const ehErro = res.statusCode >= 400 || (body && typeof body === 'object' && body.erro);
+      if (!ehErro) {
         try { const at = gravar(base, emp, req.query, body); return orig(comMeta(body, { atualizado_em: at, deCache: false })); }
         catch (e) { /* cache falhou: responde normal */ }
+        return orig(body);
       }
+      // ERP fora / erro: serve o último snapshot salvo (defasado, avisado) em vez de tela cega. (Joe 2026-12-10)
+      try { const st = lerStale(base, emp, req.query); if (st) { res.statusCode = 200; return orig(comMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: (body && body.erro) || 'ERP indisponível' })); } } catch (_) { /* sem snapshot */ }
       return orig(body);
     };
     next();
@@ -119,4 +135,4 @@ function invalidarMiddleware(prefixo) {
   };
 }
 
-module.exports = { ler, gravar, chaveDe, periodoVolatil, comMeta, wrapCache, wrapInvalidar, invalidar, cacheMiddleware, invalidarMiddleware };
+module.exports = { ler, lerStale, gravar, chaveDe, periodoVolatil, comMeta, wrapCache, wrapInvalidar, invalidar, cacheMiddleware, invalidarMiddleware };

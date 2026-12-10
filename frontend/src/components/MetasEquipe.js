@@ -29,6 +29,8 @@ const c = {
 };
 const MES_LBL = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const ymLabel = ym => { if (!ym) return ''; const [a, m] = ym.split('-'); return MES_LBL[Number(m) - 1] + '/' + a.slice(2); };
+// "2026-12-10 15:43:51" (UTC do cache) → "10/12 12:43" local, p/ avisar de que conexão é o dado salvo.
+const fmtQuando = utc => { if (!utc) return ''; const d = new Date(utc.replace(' ', 'T') + 'Z'); if (isNaN(d)) return utc; const p = n => String(n).padStart(2, '0'); return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 // lista N competências 'YYYY-MM' a partir de uma competência inicial (inclusive)
 function compsFrente(compIni, n) {
   const [a, m] = compIni.split('-').map(Number); const out = []; const d = new Date(a, m - 1, 1);
@@ -412,6 +414,9 @@ export default function MetasEquipe() {
         {nivBtn('loja', '🏪 Loja')}{nivBtn('equipe', '🧑‍💼 Equipe')}{nivBtn('rede', '🌐 Rede')}
       </div>
 
+      {d?.cache?.stale && <div style={{ ...c.card, background: '#FEF3C7', border: '1px solid #FACC15', color: '#854d0e', fontSize: 12.5, padding: '9px 12px', display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
+        📴 <span><b>ERP fora agora</b> — mostrando os últimos dados salvos (última conexão: <b>{fmtQuando(d.cache.atualizado_em)}</b>). As metas já lançadas não dependem do ERP; a <b>participação de venda</b> aqui é a da última conexão.</span>
+      </div>}
       {carreg && !d && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
       {d && d.erp === false && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
       {!carreg && !d && <div style={{ ...c.card, color: '#b45309' }}>⚠️ Não consegui carregar a venda do ERP agora — por isso "Venda no período" e "Média 6m" ficam vazios. Clique em <b>🔄 Atualizar</b>. Se persistir, a conexão do ERP com a VPS pode estar fora. (As metas já salvas continuam aparecendo.)</div>}
