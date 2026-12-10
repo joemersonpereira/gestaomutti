@@ -2300,6 +2300,8 @@ function calBody(b) {
   const sets = [], vals = [], bool = ['patrocinavel', 'no_trade'];
   CAL_CAMPOS.forEach(k => { if (b[k] !== undefined) { sets.push(`${k}=?`); vals.push(bool.includes(k) ? (b[k] ? 1 : 0) : (b[k] === '' ? null : b[k])); } });
   if (b.escopo_ref !== undefined) { sets.push('escopo_ref=?'); vals.push(b.escopo_ref == null ? null : JSON.stringify(b.escopo_ref).slice(0, 8000)); }
+  // lojas participantes: array de loja_id. Vazio/null = TODAS participam (grava NULL).
+  if (b.lojas !== undefined) { const arr = Array.isArray(b.lojas) ? b.lojas.filter(Boolean) : []; sets.push('lojas=?'); vals.push(arr.length ? JSON.stringify(arr).slice(0, 4000) : null); }
   if (b.excecoes !== undefined) { const arr = Array.isArray(b.excecoes) ? [...new Set(b.excecoes.map(x => String(x).slice(0, 10)).filter(Boolean))].sort() : []; sets.push('excecoes_json=?'); vals.push(JSON.stringify(arr).slice(0, 8000)); }
   return { sets, vals };
 }
@@ -2307,9 +2309,9 @@ router.get('/portal/calendario', (req, res) => {
   const emp = req.usuario.empresa_id;
   const rows = db.prepare(`SELECT id, nome, tipo, categoria, recorrencia, dia_semana, dia_mes, data, data_ini, data_fim,
       descricao, cor, COALESCE(patrocinavel,1) patrocinavel, COALESCE(no_trade,0) no_trade, preco, plano_id, patrocinador_nome, venda_id,
-      escopo_tipo, escopo_ref, excecoes_json, (comprov_foto IS NOT NULL) AS tem_comprov, (slogan_foto IS NOT NULL) AS tem_slogan, comprov_em, status, ordem
+      escopo_tipo, escopo_ref, excecoes_json, lojas, (comprov_foto IS NOT NULL) AS tem_comprov, (slogan_foto IS NOT NULL) AS tem_slogan, comprov_em, status, ordem
     FROM tmkt_calendario WHERE empresa_id=? ORDER BY COALESCE(data, data_ini), ordem, nome`).all(emp);
-  res.json({ ok: true, eventos: rows.map(e => ({ ...e, patrocinavel: !!e.patrocinavel, no_trade: !!e.no_trade, tem_comprov: !!e.tem_comprov, tem_slogan: !!e.tem_slogan, escopo_ref: (() => { try { return JSON.parse(e.escopo_ref || '[]'); } catch { return []; } })(), excecoes: (() => { try { return JSON.parse(e.excecoes_json || '[]'); } catch { return []; } })() })) });
+  res.json({ ok: true, eventos: rows.map(e => ({ ...e, patrocinavel: !!e.patrocinavel, no_trade: !!e.no_trade, tem_comprov: !!e.tem_comprov, tem_slogan: !!e.tem_slogan, escopo_ref: (() => { try { return JSON.parse(e.escopo_ref || '[]'); } catch { return []; } })(), excecoes: (() => { try { return JSON.parse(e.excecoes_json || '[]'); } catch { return []; } })(), lojas: (() => { try { return JSON.parse(e.lojas || '[]'); } catch { return []; } })() })) });
 });
 router.post('/portal/calendario', exigePerfil(...GESTAO), (req, res) => {
   const emp = req.usuario.empresa_id, b = req.body || {};

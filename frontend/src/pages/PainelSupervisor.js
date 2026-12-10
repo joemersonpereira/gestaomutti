@@ -389,14 +389,25 @@ function AbaCampanhas({ API, mes, ano }) {
     }).catch(() => {});
   }, [API, mes, ano, carregarAcoes]);
   useEffect(() => { carregar(); }, [carregar]);
-  const marcasCamp = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}`] = x.valor; }); return m; }, [d]);
-  const campDe = (loja, ev) => { const k = `${loja}|${ev}`; return k in ov ? ov[k] : marcasCamp[k]; };
-  const toggleCamp = (loja, ev, nome) => {
-    const atual = campDe(loja, ev);
+  // chave por loja + evento + DATA da ocorrência (cada semana é uma marca própria)
+  const marcasCamp = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}|${x.data}`] = x.valor; }); return m; }, [d]);
+  // agrupa as ocorrências (ex.: 1 evento semanal → várias semanas) por evento, em ordem de data
+  const gruposCamp = useMemo(() => {
+    const g = [], idx = {};
+    (d && d.eventos || []).forEach(o => {
+      if (!(o.id in idx)) { idx[o.id] = g.length; g.push({ id: o.id, nome: o.nome, tipo: o.tipo, recorrencia: o.recorrencia, lojas: o.lojas || [], ocorr: [] }); }
+      g[idx[o.id]].ocorr.push(o);
+    });
+    g.forEach(x => x.ocorr.sort((a, b) => String(a.data).localeCompare(String(b.data))));
+    return g;
+  }, [d]);
+  const campDe = (loja, ev, data) => { const k = `${loja}|${ev}|${data}`; return k in ov ? ov[k] : marcasCamp[k]; };
+  const toggleCamp = (loja, ev, data, nome) => {
+    const atual = campDe(loja, ev, data);
     const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
-    setOv(o => ({ ...o, [`${loja}|${ev}`]: prox }));
-    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data: dataMes, ref_id: ev }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data: dataMes, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
+    setOv(o => ({ ...o, [`${loja}|${ev}|${data}`]: prox }));
+    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data, ref_id: ev }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
   };
   // avalia UMA ação de UMA loja (ref_id = sup_acao.id). valor=null limpa.
   const setAvalAcao = (loja, acaoId, valor) => {
@@ -416,6 +427,8 @@ function AbaCampanhas({ API, mes, ano }) {
   const btnGerir = { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 7, cursor: 'pointer', border: '1px solid #cbd5e1', background: '#fff', color: '#475569' };
   const btnAdd = { fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 7, cursor: 'pointer', border: 'none', background: '#1E874B', color: '#fff' };
   const btnDel = { fontSize: 12, fontWeight: 700, padding: '4px 9px', borderRadius: 7, cursor: 'pointer', border: '1px solid #f0c4c0', background: '#fdecea', color: '#C0392B' };
+  const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const fmtDia = sdata => { if (!sdata) return ''; const [y, m, dd] = sdata.split('-').map(Number); return `${WD[new Date(y, m - 1, dd).getDay()]} ${pad(dd)}/${pad(m)}`; };
   return (
     <div>
       <div style={s.card}>
@@ -466,17 +479,29 @@ function AbaCampanhas({ API, mes, ano }) {
 
       <div style={s.card}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>📣 Execução de campanhas <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· do calendário de Marketing — marque quem executou (alimenta o indicador Campanhas)</span></div>
-        {!d.eventos.length && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>Nenhuma campanha/evento no calendário deste mês.</div>}
-        {d.eventos.map(ev => (
-          <div key={ev.id} style={{ borderTop: '1px solid #f1f3f5', padding: '10px 0' }}>
-            <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.nome} <span style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 500 }}>· {ev.tipo}{ev.recorrencia && ev.recorrencia !== 'unico' ? ` · ${ev.recorrencia}` : ev.data ? ` · ${ev.data}` : ''}</span></div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-              {d.lojas.map(l => { const on = campDe(l.id, ev.id); return (
-                <button key={l.id} onClick={() => toggleCamp(l.id, ev.id, ev.nome)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
-                  {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
+        {!gruposCamp.length && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 8 }}>Nenhuma campanha/evento no calendário deste mês.</div>}
+        {gruposCamp.map(ev => {
+          const lojasPart = ev.lojas.length ? d.lojas.filter(l => ev.lojas.includes(l.id)) : d.lojas;
+          const semanal = ev.recorrencia === 'semanal';
+          return (
+            <div key={ev.id} style={{ borderTop: '1px solid #f1f3f5', padding: '10px 0' }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>{ev.nome}
+                <span style={{ fontSize: 10.5, color: '#94a3b8', fontWeight: 500 }}> · {ev.tipo}{ev.recorrencia && ev.recorrencia !== 'unico' ? ` · ${ev.recorrencia}` : ''}</span>
+                {ev.lojas.length > 0 && <span style={{ fontSize: 10.5, color: '#0E7C5A', fontWeight: 600 }}> · só {lojasPart.length} loja{lojasPart.length > 1 ? 's' : ''}</span>}
+              </div>
+              {ev.ocorr.map(oc => (
+                <div key={oc.data} style={{ marginTop: 6 }}>
+                  {semanal && <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, marginBottom: 3 }}>🗓️ {fmtDia(oc.data)}</div>}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {lojasPart.map(l => { const on = campDe(l.id, ev.id, oc.data); return (
+                      <button key={l.id} onClick={() => toggleCamp(l.id, ev.id, oc.data, ev.nome)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
+                        {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
+                  </div>
+                </div>
+              ))}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -1013,20 +1013,21 @@ function CrmOutreach({ API, tipo, id }) {
 
 function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
   const [id, setId] = useState(idInicial);
-  const [e, setE] = useState(evento || { nome: '', tipo: 'tematico', categoria: '', recorrencia: 'semanal', dia_semana: 1, dia_mes: 1, data: '', data_ini: '', data_fim: '', descricao: '', cor: '#2E5C9E', no_trade: 1, patrocinavel: 1, preco: '', status: 'ativo', excecoes: [] });
+  const [e, setE] = useState(evento || { nome: '', tipo: 'tematico', categoria: '', recorrencia: 'semanal', dia_semana: 1, dia_mes: 1, data: '', data_ini: '', data_fim: '', descricao: '', cor: '#2E5C9E', no_trade: 1, patrocinavel: 1, preco: '', status: 'ativo', excecoes: [], lojas: (evento && evento.lojas) || [] });
   const [novaExc, setNovaExc] = useState('');
   const [espacos, setEspacos] = useState([]); const [posicoes, setPosicoes] = useState([]); const [buscaPos, setBuscaPos] = useState('');
+  const [lojasAll, setLojasAll] = useState([]); // lojas p/ escolher quais participam da ação
   const [acoes, setAcoes] = useState([]); // ações de marketing penduradas neste tema (programacao_id)
   const [soTema, setSoTema] = useState(null); // sell-out consolidado do tema
   const set = (k, v) => setE(x => ({ ...x, [k]: v }));
   const carregarLinks = useCallback(aid => API.get(`/trademkt/portal/calendario/${aid}/espacos`).then(r => setEspacos(r.data.espacos)).catch(() => { }), [API]);
-  useEffect(() => { API.get('/trademkt/portal/posicoes').then(r => setPosicoes(r.data.posicoes || [])).catch(() => { }); if (id) carregarLinks(id); }, [API, id, carregarLinks]);
+  useEffect(() => { API.get('/trademkt/portal/posicoes').then(r => setPosicoes(r.data.posicoes || [])).catch(() => { }); API.get('/compras/lojas').then(r => setLojasAll(r.data.lojas || [])).catch(() => { }); if (id) carregarLinks(id); }, [API, id, carregarLinks]);
   useEffect(() => { if (id) { API.get('/mkt/agenda', { params: { programacao_id: id } }).then(r => setAcoes(r.data.itens || [])).catch(() => {}); API.get(`/mkt/programacao/${id}/sellout`).then(r => setSoTema(r.data)).catch(() => setSoTema(null)); } }, [API, id]);
   // Abriu por id (clique numa programação do calendário) sem o objeto: carrega os campos pra não salvar em branco.
   useEffect(() => {
     if (idInicial && !evento) API.get('/trademkt/portal/calendario').then(r => {
       const f = (r.data.eventos || []).find(x => x.id === idInicial);
-      if (f) setE({ nome: f.nome || '', tipo: f.tipo || 'tematico', categoria: f.categoria || '', recorrencia: f.recorrencia || 'semanal', dia_semana: f.dia_semana ?? 1, dia_mes: f.dia_mes ?? 1, data: f.data || '', data_ini: f.data_ini || '', data_fim: f.data_fim || '', descricao: f.descricao || '', cor: f.cor || '#2E5C9E', no_trade: f.no_trade ? 1 : 0, patrocinavel: f.patrocinavel ? 1 : 0, preco: f.preco ?? '', status: f.status || 'ativo', excecoes: f.excecoes || [] });
+      if (f) setE({ nome: f.nome || '', tipo: f.tipo || 'tematico', categoria: f.categoria || '', recorrencia: f.recorrencia || 'semanal', dia_semana: f.dia_semana ?? 1, dia_mes: f.dia_mes ?? 1, data: f.data || '', data_ini: f.data_ini || '', data_fim: f.data_fim || '', descricao: f.descricao || '', cor: f.cor || '#2E5C9E', no_trade: f.no_trade ? 1 : 0, patrocinavel: f.patrocinavel ? 1 : 0, preco: f.preco ?? '', status: f.status || 'ativo', excecoes: f.excecoes || [], lojas: f.lojas || [] });
     }).catch(() => {});
   }, [API, idInicial, evento]);
   const salvar = () => {
@@ -1050,6 +1051,7 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
   const apurar = () => { setSell('...'); API.get(`/trademkt/portal/calendario/${id}/sellout`).then(r => setSell(r.data)).catch(() => setSell({ erro: true })); };
   const addRef = x => { if (!(e.escopo_ref || []).some(r => String(r.id) === String(x.id))) set('escopo_ref', [...(e.escopo_ref || []), x]); };
   const rmRef = i => set('escopo_ref', (e.escopo_ref || []).filter((_, k) => k !== i));
+  const toggleLojaPart = lid => set('lojas', (e.lojas || []).includes(lid) ? (e.lojas || []).filter(x => x !== lid) : [...(e.lojas || []), lid]);
   const rec = e.recorrencia;
   return <div onClick={onClose} style={s.overlay}><div onClick={ev => ev.stopPropagation()} style={{ ...s.modal, maxWidth: 560, overflowX: 'hidden' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}><b style={{ fontSize: 15 }}>🗓️ {id ? 'Editar' : 'Novo'} evento</b><button onClick={onClose} style={s.btnMini}>✕</button></div>
@@ -1088,6 +1090,14 @@ function CalEditor({ API, id: idInicial, evento, onClose, onSaved }) {
         </div> : <div style={{ fontSize: 11, color: '#b08440', marginTop: 6 }}>Nenhuma data pulada. Dica: no calendário, clique no dia e use <b>⊘ pular este dia</b> no evento — ou adicione a data acima.</div>}
       </div> : <div style={{ fontSize: 11.5, color: '#94a3b8' }}>💡 Salve o evento pra poder pular datas específicas da recorrência.</div>)}
       <label style={s.lbl}>Descrição<textarea value={e.descricao || ''} onChange={ev => set('descricao', ev.target.value)} rows={2} placeholder="o que é, o que a marca ganha patrocinando esse dia…" style={{ ...s.inp, resize: 'vertical' }} /></label>
+      <div style={s.lbl}>
+        <span>🏬 Lojas que participam <span style={{ fontWeight: 400, color: '#94a3b8' }}>(vazio = todas)</span></span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+          {lojasAll.map(l => { const on = (e.lojas || []).includes(l.id); return (
+            <button type="button" key={l.id} onClick={() => toggleLojaPart(l.id)} style={{ fontSize: 11.5, fontWeight: 600, padding: '4px 9px', borderRadius: 999, cursor: 'pointer', border: `1px solid ${on ? '#0E7C5A' : '#d7e3dd'}`, background: on ? '#E6F4EC' : '#fff', color: on ? '#0E7C5A' : '#64748b' }}>{on ? '✓ ' : ''}{l.nome}</button>); })}
+        </div>
+        {(e.lojas || []).length > 0 && <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 3 }}>Só essas lojas aparecem pra avaliar no Supervisão. Deixe vazio pra incluir todas.</div>}
+      </div>
       <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center', background: e.no_trade ? '#E6F4EC' : '#f1f5f9', padding: '8px 10px', borderRadius: 8 }}><input type="checkbox" checked={!!e.no_trade} onChange={ev => set('no_trade', ev.target.checked)} /><b>Aparece no Trade</b> — pode ser comercializado (o fornecedor vê e patrocina)</label>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         {e.no_trade && <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={!!e.patrocinavel} onChange={ev => set('patrocinavel', ev.target.checked)} />Patrocinável</label>}

@@ -45,15 +45,32 @@ function lojasAtivas(empresaId) {
 
 // Eventos do calendário de Marketing relevantes no mês (recorrentes sempre; únicos se o
 // período cai no mês). Base do validador de CAMPANHAS (reusa tmkt_calendario — Joe 2026-12-08).
+// Devolve OCORRÊNCIAS do mês, não eventos: um evento 'semanal' vira uma ocorrência por data da
+// semana (dia_semana 0=dom..6=sáb); 'mensal' vira 1 no dia_mes; 'unico' a data dele. Cada
+// ocorrência traz `data` (YYYY-MM-DD) p/ o supervisor marcar a execução DAQUELA semana/dia
+// (sup_validacao: tipo='campanha', ref_id=evento, data=data da ocorrência → 1 marca por semana).
 function eventosDoMes(empresaId, mes, ano) {
   const ini = primeiroDia(mes, ano), fim = ultimoDia(mes, ano);
-  const rows = db.prepare(`SELECT id, nome, tipo, recorrencia, data, data_ini, data_fim
+  const ndias = new Date(ano, mes, 0).getDate();
+  const rows = db.prepare(`SELECT id, nome, tipo, recorrencia, dia_semana, dia_mes, data, data_ini, data_fim, lojas
     FROM tmkt_calendario WHERE empresa_id=? AND (status IS NULL OR status='ativo') ORDER BY ordem, nome`).all(empresaId);
-  return rows.filter(e => {
-    if (e.recorrencia && e.recorrencia !== 'unico' && e.recorrencia !== 'nenhuma') return true; // semanal/mensal
-    const d = e.data || e.data_ini, d2 = e.data_fim || e.data || e.data_ini;
-    return d && d <= fim && d2 >= ini; // único: sobrepõe o mês
-  }).map(e => ({ id: e.id, nome: e.nome, tipo: e.tipo, recorrencia: e.recorrencia, data: e.data || e.data_ini || null, data_fim: e.data_fim || null }));
+  const dia = d => `${ano}-${pad(mes)}-${pad(d)}`;
+  // lojas participantes: array de loja_id; [] (vazio/null) = TODAS participam.
+  const mk = (e, data) => ({ id: e.id, nome: e.nome, tipo: e.tipo, recorrencia: e.recorrencia, data, lojas: (() => { try { const a = JSON.parse(e.lojas || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } })() });
+  const out = [];
+  for (const e of rows) {
+    const rec = e.recorrencia;
+    if (rec === 'semanal' && e.dia_semana != null) {
+      for (let d = 1; d <= ndias; d++) if (new Date(ano, mes - 1, d).getDay() === e.dia_semana) out.push(mk(e, dia(d)));
+    } else if (rec === 'mensal' && e.dia_mes != null) {
+      out.push(mk(e, dia(Math.min(e.dia_mes, ndias))));
+    } else {
+      const d = e.data || e.data_ini, d2 = e.data_fim || e.data || e.data_ini;
+      if (d && d <= fim && d2 >= ini) out.push(mk(e, d));                        // único: cai no mês
+      else if (rec && rec !== 'unico' && rec !== 'nenhuma') out.push(mk(e, ini)); // recorrente sem dia definido: 1x/mês
+    }
+  }
+  return out;
 }
 
 // Upsert de uma validação. ref_id='' quando não há evento (NULL quebraria o UNIQUE no SQLite).
