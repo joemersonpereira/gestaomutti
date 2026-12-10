@@ -44,7 +44,7 @@ function ler(base, empresaId, q) {
 // Params de DATA (janela do período): mudam a chave todo dia. Pra ter um "último bom" por filtro que
 // NÃO depende da data, a gente ignora esses na chave estável. (Joe 2026-12-10)
 const PARAMS_DATA = new Set(['ini', 'fim', 'ate', 'rini', 'rfim', 'data', 'dataInicial', 'dataFinal', 'dataInicio',
-  'posicao', 'competencia', 'mesAno', 'ano', 'mes', 'meses', 'dias', 'desde', 'ini1', 'fim1', 'ini2', 'fim2']);
+  'posicao', 'competencia', 'comp', 'mesAno', 'ano', 'mes', 'meses', 'dias', 'dia', 'desde', 'ini1', 'fim1', 'ini2', 'fim2']);
 // Chave "último bom" do filtro: mesma base/empresa/filtros, SEM a janela de data. Um só snapshot por
 // combinação de filtros, sempre o mais recente — pra nunca deixar a tela cega quando a data muda.
 function chaveEstavel(base, empresaId, q) {
