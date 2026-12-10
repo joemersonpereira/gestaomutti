@@ -273,23 +273,38 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
     const pid = col && col.erp_pessoa_id != null ? Number(col.erp_pessoa_id) : null;
     if (pid != null) {
       const fatMetas = require('../lib/faturamentoMetas');
+      const ec = require('../lib/erpCache');
       const comp = `${ano}-${String(mes).padStart(2, '0')}`;
-      const fat = await require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id });
-      const vrow = ((fat && fat.erp !== false && fat.porVendedor) || []).find(v => v.pessoaId === pid);
-      if (vrow && vrow.usuarioId != null) {
-        const alvo = String(vrow.usuarioId);
+      // 1) ERP no ar: pega venda + mapa pessoaId→usuarioId e GUARDA o mapa (resiste ao pisca do ERP).
+      let fat = null; try { fat = await require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id }); } catch (_) { fat = null; }
+      let usuarioId = null, vendaLive = null;
+      if (fat && fat.erp !== false && Array.isArray(fat.porVendedor)) {
+        const mapa = {}; fat.porVendedor.forEach(v => { if (v.pessoaId != null && v.usuarioId != null) mapa[v.pessoaId] = v.usuarioId; });
+        try { ec.gravar('vendmap', empresa_id, { loja: loja_id }, mapa); } catch (_) { /* cache opcional */ }
+        const vrow = fat.porVendedor.find(v => v.pessoaId === pid);
+        if (vrow) { usuarioId = vrow.usuarioId != null ? vrow.usuarioId : null; vendaLive = vrow.venda != null ? r2(vrow.venda) : null; }
+      }
+      // 2) ERP fora / não achou: usa o mapa salvo p/ ainda resolver a meta (local) e mostrar meta/super/dia.
+      if (usuarioId == null) { try { const st = ec.lerStale('vendmap', empresa_id, { loja: loja_id }); if (st && st.payload && st.payload[pid] != null) usuarioId = st.payload[pid]; } catch (_) { /* sem mapa */ } }
+      if (usuarioId != null) {
+        const alvo = String(usuarioId);
         const metaV = fatMetas.metaEfetiva(empresa_id, { canal: 'todos', escopo: 'vendedor', alvo, competencia: comp, indicador: 'venda' });
         const superV = fatMetas.metaEfetiva(empresa_id, { canal: 'todos', escopo: 'vendedor', alvo, competencia: comp, indicador: 'venda_super' });
         if (metaV != null && Number(metaV) > 0) {
-          const mV = Number(metaV), sV = superV != null ? Number(superV) : null, vendOf = r2(vrow.venda);
+          const mV = Number(metaV), sV = superV != null ? Number(superV) : null;
+          // venda: ao vivo se veio; senão a última que o foto conseguiu (cache/local). null = sem venda agora.
+          const vendOf = vendaLive != null ? vendaLive : (foto.vendido != null ? r2(foto.vendido) : null);
+          const temVenda = vendOf != null;
+          const vBase = temVenda ? vendOf : 0;
           const ferOf = (() => { try { return db.prepare(`SELECT data FROM dias_nao_uteis WHERE empresa_id=? AND loja_id=? AND CAST(strftime('%m', data) AS INTEGER)=? AND CAST(strftime('%Y', data) AS INTEGER)=?`).all(empresa_id, loja_id, mes, ano).map(r => r.data); } catch (_) { return []; } })();
           meta_oficial = {
-            meta_rs: r2(mV), super_rs: sV != null ? r2(sV) : null, vendido_rs: vendOf,
-            pct_meta: Math.round((vendOf / mV) * 100),
-            pct_super: sV ? Math.round((vendOf / sV) * 100) : null,
-            meta_dia_rs: r2(calc.ritmoPonderado(mV, vendOf, mes, ano, ferOf)),
-            super_dia_rs: sV ? r2(calc.ritmoPonderado(sV, vendOf, mes, ano, ferOf)) : null,
-            meta_mes_batida: vendOf >= mV,
+            meta_rs: r2(mV), super_rs: sV != null ? r2(sV) : null,
+            vendido_rs: temVenda ? vendOf : null, tem_venda: temVenda,       // meta/super sempre; venda pode faltar no pisca
+            pct_meta: temVenda ? Math.round((vBase / mV) * 100) : null,
+            pct_super: (temVenda && sV) ? Math.round((vBase / sV) * 100) : null,
+            meta_dia_rs: r2(calc.ritmoPonderado(mV, vBase, mes, ano, ferOf)),  // "venda hoje p/ a meta" — sempre
+            super_dia_rs: sV ? r2(calc.ritmoPonderado(sV, vBase, mes, ano, ferOf)) : null,
+            meta_mes_batida: temVenda && vBase >= mV,
           };
         }
       }

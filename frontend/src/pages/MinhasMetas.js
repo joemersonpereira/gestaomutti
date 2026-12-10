@@ -50,7 +50,7 @@ export default function MinhasMetas({ embutido = false, api: apiProp, usuario: u
       <MinhaPosicao API={API} />
 
       {/* Gráfico da meta + "quanto vender hoje" — logo no topo (Joe 2026-12-05). */}
-      {metas.length === 0 && <div style={s.card}><div style={{ fontSize: 12, color: '#999' }}>Você ainda não tem metas lançadas.</div></div>}
+      {metas.length === 0 && !(premio && premio.tem && ((premio.meta_oficial && premio.meta_oficial.meta_rs > 0) || premio.meta_rs > 0 || (premio.eh_perfumista && premio.perfumista && premio.perfumista.tem_meta))) && <div style={s.card}><div style={{ fontSize: 12, color: '#999' }}>Você ainda não tem metas lançadas.</div></div>}
 
       {metas.map(m => {
         const aceita = m.status_aceite === 'aceito';
@@ -215,6 +215,7 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
   const mDiaMeta = mo ? mo.meta_dia_rs : p.meta_dia_rs;
   const mDiaSuper = mo ? mo.super_dia_rs : p.super_dia_rs;
   const mBatida = mo ? mo.meta_mes_batida : p.meta_mes_batida;
+  const mTemVenda = mo ? !!mo.tem_venda : true; // false = ERP piscando: mostra meta/super/dia, % fica "atualizando"
   const item = (label, val, sub) => (
     <div style={{ flex: 1, minWidth: 130, background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: '10px 12px' }}>
       <div style={{ fontSize: 11, color: '#666' }}>{label}</div>
@@ -241,11 +242,12 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
           Prefere a META OFICIAL (lançada pela gestão por vendedor) — mesmo % do Acompanhamento. */}
       {mMeta > 0 && (
         <div style={{ background: '#F6FAF4', border: '1px solid #DDEBD6', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
+          {/* Gráfico: onde você está em relação à META e à SUPER META */}
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
             <div style={{ flex: 1, minWidth: 140 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <span style={{ fontSize: 11, color: '#666' }}>Meta do mês</span>
-                <span style={{ fontSize: 22, fontWeight: 800, color: metaCor(mPctMeta) }}>{mPctMeta}%</span>
+                <span style={{ fontSize: 22, fontWeight: 800, color: metaCor(mPctMeta) }}>{(!mTemVenda || mPctMeta == null) ? '…' : mPctMeta + '%'}</span>
               </div>
               <div style={{ height: 8, background: '#e7efe3', borderRadius: 5, overflow: 'hidden', marginTop: 4 }}>
                 <div style={{ height: '100%', width: `${Math.min(100, mPctMeta || 0)}%`, background: metaCor(mPctMeta) }} />
@@ -254,20 +256,32 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
             <div style={{ flex: 1, minWidth: 140 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
                 <span style={{ fontSize: 11, color: '#666' }}>Super meta</span>
-                <span style={{ fontSize: 22, fontWeight: 800, color: metaCor(mPctSuper) }}>{mPctSuper == null ? '—' : mPctSuper + '%'}</span>
+                <span style={{ fontSize: 22, fontWeight: 800, color: metaCor(mPctSuper) }}>{(!mTemVenda || mPctSuper == null) ? '…' : mPctSuper + '%'}</span>
               </div>
               <div style={{ height: 8, background: '#e7efe3', borderRadius: 5, overflow: 'hidden', marginTop: 4 }}>
                 <div style={{ height: '100%', width: `${Math.min(100, mPctSuper || 0)}%`, background: metaCor(mPctSuper) }} />
               </div>
             </div>
           </div>
-          {!mBatida ? (
-            <div style={{ marginTop: 8, fontSize: 12.5, color: '#3B6D11' }}>Pra bater a <strong>meta</strong>, venda hoje <strong style={{ fontSize: 15 }}>{brl(mDiaMeta)}</strong></div>
-          ) : mDiaSuper > 0 ? (
-            <div style={{ marginTop: 8, fontSize: 12.5, color: '#BA7517' }}>🎉 Meta batida! Pra chegar na <strong>super meta</strong>, venda hoje <strong style={{ fontSize: 15 }}>{brl(mDiaSuper)}</strong></div>
-          ) : (
-            <div style={{ marginTop: 8, fontSize: 12.5, color: '#3B6D11', fontWeight: 700 }}>🏆 Super meta batida! Excelente.</div>
-          )}
+          {/* Quanto precisa vender HOJE — META e SUPER META, sempre (vem da meta, não da venda do dia) */}
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
+            {!mBatida && mDiaMeta > 0 && (
+              <div style={{ flex: 1, minWidth: 150, background: '#fff', border: '1px solid #DDEBD6', borderRadius: 8, padding: '8px 10px' }}>
+                <div style={{ fontSize: 11, color: '#666' }}>Venda hoje pra bater a <b>meta</b></div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#3B6D11' }}>{brl(mDiaMeta)}<span style={{ fontSize: 11, fontWeight: 500, color: '#999' }}> /dia</span></div>
+              </div>
+            )}
+            {mDiaSuper > 0 && (
+              <div style={{ flex: 1, minWidth: 150, background: '#fff', border: '1px solid #EBDCB6', borderRadius: 8, padding: '8px 10px' }}>
+                <div style={{ fontSize: 11, color: '#666' }}>Venda hoje pra bater a <b>super meta</b></div>
+                <div style={{ fontSize: 18, fontWeight: 800, color: '#BA7517' }}>{brl(mDiaSuper)}<span style={{ fontSize: 11, fontWeight: 500, color: '#999' }}> /dia</span></div>
+              </div>
+            )}
+            {mBatida && !(mDiaSuper > 0) && (
+              <div style={{ flex: 1, fontSize: 12.5, color: '#3B6D11', fontWeight: 700, alignSelf: 'center' }}>🏆 Super meta batida! Excelente.</div>
+            )}
+          </div>
+          {!mTemVenda && <div style={{ fontSize: 10.5, color: '#999', marginTop: 6 }}>⏳ Atualizando sua venda do mês — a meta e o quanto vender por dia já estão certos.</div>}
         </div>
       )}
 

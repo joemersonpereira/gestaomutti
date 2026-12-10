@@ -195,10 +195,12 @@ function MeusAlvosView({ token, sessao, resumo, Topo }) {
   }, [token]);
   const papel = sessao?.papel || resumo?.papel;
   const usuario = { id: resumo?.colaborador_id || null, loja_id: sessao?.loja_id || resumo?.loja_id || null, nome: sessao?.nome || resumo?.nome || '', funcao: papel === 'gerente' ? 'Gerente' : 'Vendedor', premiacao_gestao: papel === 'gerente' ? 'gerente' : null };
-  return <>
+  // Largura FIXA e centralizada (igual aos cards do portal): sem isso o MinhasMetas embutido espalhava
+  // full-width e a tela "crescia" de forma inconsistente com o cabeçalho. (Joe 2026-12-10)
+  return <div style={{ maxWidth: 640, margin: '0 auto' }}>
     <Topo><div style={{ fontSize: 12, color: '#64748b' }}>Seu acompanhamento de vendas, metas e premiação — ao vivo do Alpha 7.</div></Topo>
     <MinhasMetas embutido semAceite api={papi} usuario={usuario} />
-  </>;
+  </div>;
 }
 
 function CaixaView({ resumo: resumo0, token, Topo }) {
