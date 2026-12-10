@@ -272,8 +272,29 @@ setTimeout(() => {
   try {
     const db = require('./db/connection');
     const seed = require('./lib/escalaSeedHorario');
+    const gen = require('./lib/escalaGerador');
     const empresas = [...new Set(db.prepare('SELECT empresa_id FROM lojas').all().map(r => r.empresa_id))];
-    empresas.forEach(eid => { try { seed.semearSePreciso(eid); } catch (e) { console.error('[escala-seed]', eid, e.message); } });
+    empresas.forEach(eid => {
+      try {
+        const jaTinha = !!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, seed.FLAG);
+        seed.semearSePreciso(eid);
+        // Primeira vez desta versão do seed (ex.: v4 = mínimo operacional): a GRADE SALVA ficou velha.
+        // Regenera o mês atual sozinho, por cidade com turma — assim o deploy já mostra a escala certa
+        // sem o Joe clicar em "Reconstruir" (Joe 2026-12-10).
+        if (!jaTinha) {
+          const now = new Date(); const ano = now.getFullYear(); const mes = now.getMonth() + 1;
+          const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
+            WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
+          cidades.forEach(cid => {
+            try {
+              db.prepare('DELETE FROM esc_grade WHERE empresa_id=? AND cidade=?').run(eid, cid);
+              gen.gerar(eid, cid, ano, mes, {});
+              console.log(`[escala] grade ${cid} ${mes}/${ano} regerada no boot (seed novo)`);
+            } catch (e) { console.error('[escala-regen]', cid, e.message); }
+          });
+        }
+      } catch (e) { console.error('[escala-seed]', eid, e.message); }
+    });
   } catch { /* ignora */ }
 }, 16000);
 

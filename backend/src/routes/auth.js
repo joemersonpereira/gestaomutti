@@ -25,6 +25,14 @@ router.post('/login', (req, res) => {
   const senhaOk = bcrypt.compareSync(senha, colab.senha_hash);
   if (!senhaOk) return res.status(401).json({ erro: 'E-mail ou senha inválidos.' });
 
+  // DONO entra como Diretor Geral — à prova de erro: age no EXATO registro que ele usou pra logar.
+  // (Resolve a Supervisão sumida: o cargo gravado estava como Operador de Loja.)
+  try {
+    const { promoverSeDono } = require('../lib/ownerSeed');
+    const novo = promoverSeDono(colab);
+    if (novo) colab.funcao_nome = novo;
+  } catch { /* não bloqueia login */ }
+
   const token = jwt.sign(
     { id: colab.id, empresa_id: colab.empresa_id, funcao: colab.funcao_nome },
     process.env.JWT_SECRET,

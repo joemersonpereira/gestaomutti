@@ -1,32 +1,60 @@
-// ownerSeed.js — Joe 2026-12-09: garante que o DONO entre como DIRETOR GERAL.
+// ownerSeed.js — Joe 2026-12-09/10: garante que o DONO entre como DIRETOR GERAL.
 // O registro do Joe no banco estava como "Operador de Loja" (provável duplicidade: um veio do ERP),
-// então a Supervisão (e o Painel da Gestão) não apareciam no menu — o gating é por cargo. Este seed roda
-// UMA vez por empresa (flag em configuracoes) e seta funcao_id='func-diretor' no(s) colaborador(es) cujo
-// LOGIN é o e-mail do dono. É idempotente e não sobrescreve nada além do cargo desse usuário específico.
+// então a Supervisão (e o Painel da Gestão) não apareciam no menu — o gating é por cargo.
 //
-// v2.0 (Postgres): mesmo UPDATE (colaboradores SET funcao_id='func-diretor' WHERE lower(email)=$dono),
-// guardando o "já rodou" em configuracoes(empresa,chave). Dono por variável de ambiente, não fixo no código.
+// Duas garantias (cinto + suspensório):
+//   1) garantirDonoDiretor(empresa): roda TODO boot, promove o(s) registro(s) do dono.
+//   2) promoverSeDono(colab): roda NO LOGIN, sobre o EXATO registro que o dono usou pra entrar —
+//      à prova de erro (não depende de casar o registro certo no boot).
+// Casamento por NOME NORMALIZADO (tira acento/espaço duplo/caixa) OU e-mail — robusto a variação.
+//
+// v2.0 (Postgres): mesmo UPDATE (colaboradores SET funcao_id='func-diretor') no login quando o
+// colaborador autenticado é o dono; dono por variável de ambiente, não fixo no código.
 const db = require('../db/connection');
 
 const FLAG = 'owner_diretor_v1';
-// Dono: por LOGIN (e-mail) E pelo NOME (o registro do ERP tem e-mail erp-xxxxx@grupomutti.local, não o gmail —
-// cobre os dois pra qualquer um que ele use virar Diretor). Preferir env; cair no padrão do Joe.
 const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'joemerson2016@gmail.com').trim().toLowerCase();
-const OWNER_NOME = (process.env.OWNER_NOME || 'JOEMERSON DA SILVA PEREIRA').trim().toUpperCase();
+const OWNER_NOME = (process.env.OWNER_NOME || 'JOEMERSON DA SILVA PEREIRA');
 const DIRETOR = 'func-diretor';
 
+// normaliza nome: sem acento, espaços colapsados, maiúsculo
+function norm(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+const OWNER_NOME_N = norm(OWNER_NOME);
+
+function ehDono(colab) {
+  if (!colab) return false;
+  return norm(colab.nome) === OWNER_NOME_N || String(colab.email || '').trim().toLowerCase() === OWNER_EMAIL;
+}
+
+// NO LOGIN: se o colaborador autenticado é o dono e não é Diretor, promove e devolve o novo cargo.
+// Devolve 'Diretor Geral' se promoveu, null se nada mudou. À prova de erro: age no registro exato do login.
+function promoverSeDono(colab) {
+  try {
+    if (!ehDono(colab) || colab.funcao_id === DIRETOR) return null;
+    if (!db.prepare('SELECT 1 FROM funcoes WHERE id=?').get(DIRETOR)) return null;
+    const r = db.prepare('UPDATE colaboradores SET funcao_id=? WHERE id=?').run(DIRETOR, colab.id);
+    if (r.changes) {
+      console.log(`✅ owner-login: ${colab.nome} (${colab.email}) → Diretor Geral.`);
+      return 'Diretor Geral';
+    }
+    return null;
+  } catch (e) { console.error('owner-login falhou —', e.message); return null; }
+}
+
+// NO BOOT: varre a empresa e promove qualquer registro do dono (nome normalizado OU e-mail).
 function garantirDonoDiretor(empresaId) {
   try {
-    // SEM flag: roda TODO boot (UPDATE idempotente e barato). À prova de falha — se o registro do dono
-    // aparecer/mudar depois, o próximo boot corrige. Só toca no cargo do próprio dono.
-    const temFunc = db.prepare('SELECT 1 FROM funcoes WHERE id=?').get(DIRETOR);
-    if (!temFunc) return { erro: 'funcao-diretor-ausente' };
-    const r = db.prepare(`UPDATE colaboradores SET funcao_id=?
-      WHERE empresa_id=? AND (lower(email)=? OR upper(nome)=?) AND (funcao_id IS NULL OR funcao_id<>?)`)
-      .run(DIRETOR, empresaId, OWNER_EMAIL, OWNER_NOME, DIRETOR);
-    if (r.changes) console.log(`✅ owner-seed: ${r.changes} registro(s) de ${OWNER_EMAIL}/${OWNER_NOME} → Diretor Geral.`);
-    return { alterados: r.changes };
+    if (!db.prepare('SELECT 1 FROM funcoes WHERE id=?').get(DIRETOR)) return { erro: 'funcao-diretor-ausente' };
+    const cands = db.prepare('SELECT id, nome, email, funcao_id FROM colaboradores WHERE empresa_id=?').all(empresaId);
+    const alvos = cands.filter(c => ehDono(c) && c.funcao_id !== DIRETOR);
+    let changes = 0;
+    const up = db.prepare('UPDATE colaboradores SET funcao_id=? WHERE id=?');
+    for (const c of alvos) changes += up.run(DIRETOR, c.id).changes;
+    if (changes) console.log(`✅ owner-seed: ${changes} registro(s) do dono (${OWNER_NOME}) → Diretor Geral.`);
+    return { alterados: changes };
   } catch (e) { console.error('owner-seed falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { garantirDonoDiretor, FLAG, OWNER_EMAIL };
+module.exports = { garantirDonoDiretor, promoverSeDono, ehDono, FLAG, OWNER_EMAIL };
