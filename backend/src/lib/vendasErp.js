@@ -593,6 +593,53 @@ async function vendaPorCadernoLojas(unis, cadernoIds, desde, ate) {
   return rows.map(r => ({ caderno_id: String(r.cid), nome: r.nome, unidades: Number(r.un) || 0, valor: Number(r.rs) || 0 }));
 }
 
+// Detalhe de 1 caderno: quebra a venda por LOJA, VENDEDOR e CAIXA (unidades + R$).
+// Uma varredura só no itemvenda (GROUPING SETS); nomes de vendedor/caixa vêm do ERP em lote,
+// e o nome da loja do próprio app. Usado pelo drill-down da aba Cadernos (Joe 2026-12-10).
+async function vendaCadernoDetalhe(unis, cadernoIds, desde, ate) {
+  const vazio = { porLoja: [], porVendedor: [], porCaixa: [] };
+  const ids = (cadernoIds || []).map(Number).filter(Boolean);
+  const us = (unis || []).map(Number).filter(Boolean);
+  if (!habilitado() || !us.length || !ids.length) return vazio;
+  const rows = await erpQuery(`
+    SELECT GROUPING(v.unidadenegocioid) gl, GROUPING(v.usuarioid) gv, GROUPING(v.caixaid) gc,
+           v.unidadenegocioid loja, v.usuarioid vend, v.caixaid caixa,
+           COALESCE(SUM(iv.quantidade),0) un, COALESCE(SUM(iv.valortotal),0) rs
+    FROM itemvenda iv
+      JOIN venda v ON v.id=iv.vendaid
+      JOIN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($1::bigint[])) ic
+        ON ic.embalagemid = iv.embalagemid
+    WHERE v.status IN ('F','D') AND iv.status='F'
+      AND v.unidadenegocioid = ANY($2::int[])
+      AND v.datahorafechamento >= $3::date AND v.datahorafechamento < ($4::date + interval '1 day')
+    GROUP BY GROUPING SETS ((v.unidadenegocioid),(v.usuarioid),(v.caixaid))`, [ids, us, desde, ate]);
+  const porLoja = [], vRaw = [], cRaw = [];
+  for (const r of rows) {
+    const un = Number(r.un) || 0, rs = Number(r.rs) || 0;
+    if (Number(r.gl) === 0) porLoja.push({ id: String(r.loja), unidades: un, valor: rs });
+    else if (Number(r.gv) === 0) vRaw.push({ id: r.vend == null ? null : String(r.vend), unidades: un, valor: rs });
+    else if (Number(r.gc) === 0) cRaw.push({ id: r.caixa == null ? null : String(r.caixa), unidades: un, valor: rs });
+  }
+  const nomeLoja = new Map(db.prepare('SELECT erp_unidadenegocio_id uid, nome FROM lojas').all().map(l => [String(l.uid), l.nome]));
+  let nomeVend = new Map(), nomeCaixa = new Map();
+  const vendIds = vRaw.map(x => x.id).filter(Boolean).map(Number);
+  const caixaIds = cRaw.map(x => x.id).filter(Boolean).map(Number);
+  if (vendIds.length) {
+    const vr = await erpQuery('SELECT u.id, COALESCE(p.nome, u.apelido) nome FROM usuario u LEFT JOIN pessoa p ON p.id=u.pessoaid WHERE u.id = ANY($1::bigint[])', [vendIds]);
+    nomeVend = new Map(vr.map(x => [String(x.id), String(x.nome || '').trim()]));
+  }
+  if (caixaIds.length) {
+    const cr = await erpQuery('SELECT id, descricao, numero FROM caixa WHERE id = ANY($1::bigint[])', [caixaIds]);
+    nomeCaixa = new Map(cr.map(x => [String(x.id), String(x.descricao || ('Caixa ' + x.numero) || '').trim()]));
+  }
+  const ord = a => a.sort((x, y) => y.valor - x.valor);
+  return {
+    porLoja: ord(porLoja.map(x => ({ rotulo: nomeLoja.get(x.id) || ('Loja ' + x.id), unidades: x.unidades, valor: x.valor }))),
+    porVendedor: ord(vRaw.map(x => ({ rotulo: x.id ? (nomeVend.get(x.id) || ('Usuário ' + x.id)) : 'Sem vendedor', unidades: x.unidades, valor: x.valor }))),
+    porCaixa: ord(cRaw.map(x => ({ rotulo: x.id ? (nomeCaixa.get(x.id) || ('Caixa ' + x.id)) : 'Sem caixa', unidades: x.unidades, valor: x.valor }))),
+  };
+}
+
 // Total de vendas de uma loja num intervalo livre [deISO, ateISO] (inclusivo em ambos os dias).
 async function totalLojaIntervalo(lojaId, deISO, ateISO) {
   const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(lojaId);
@@ -836,6 +883,6 @@ module.exports = {
   detalheVendasMes, serieMensalLoja, totalLojaIntervalo, serieMensalVendedoresLoja,
   mediaGruposLoja, vendasGruposVendedor, vendasGruposLojaMes,
   mapaGruposVendedoresLojaMes, mapaGruposVendedoresLojaMesSync,
-  unidadesCadernosLojaMes, unidadesCadernosVendedor, vendaPorCadernoLojas,
+  unidadesCadernosLojaMes, unidadesCadernosVendedor, vendaPorCadernoLojas, vendaCadernoDetalhe,
   competicaoRanking, buscarFabricantes, buscarProdutos, buscarGruposRemarcacao,
 };

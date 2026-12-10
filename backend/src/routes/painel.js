@@ -1008,6 +1008,9 @@ router.get('/supervisor-metas', async (req, res) => {
 // Seleção SEPARADA (tabela sup_caderno_sel, migr 453) + venda R$/un por caderno curado.
 // GET lista: disponíveis (ERP) + selecionados (local). POST salva seleção (gestão).
 // GET venda: apura R$/unidades por caderno nas lojas/período escolhidos.
+// Timeout anti-trava: se o ERP não responder, devolve erro (tela mostra aviso) em vez de
+// deixar o "Apurando…" girando pra sempre (Joe 2026-12-10).
+const comTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('o ERP não respondeu a tempo')), ms))]);
 router.get('/sup-cadernos', async (req, res) => {
   const emp = req.usuario.empresa_id;
   const selecionados = db.prepare('SELECT caderno_id id, nome FROM sup_caderno_sel WHERE empresa_id=? ORDER BY nome').all(emp);
@@ -1039,7 +1042,7 @@ router.get('/sup-cadernos/venda', async (req, res) => {
   if (!(valida(desde) && valida(ate))) { const hoje = new Date(); const d = Math.max(1, Number(req.query.dias) || 30); desde = iso(new Date(hoje.getTime() - d * 864e5)); ate = iso(hoje); }
   const unis = unisEmpresa(emp, req.query.lojas);
   let apur = [];
-  try { apur = await vendasErp.vendaPorCadernoLojas(unis, sel.map(s => s.id), desde, ate); }
+  try { apur = await comTimeout(vendasErp.vendaPorCadernoLojas(unis, sel.map(s => s.id), desde, ate), 25000); }
   catch (e) { console.error('[painel/sup-cadernos/venda]', e.message); return res.status(500).json({ erro: 'Falha ao apurar no ERP: ' + e.message }); }
   const porId = new Map(apur.map(a => [String(a.caderno_id), a]));
   // junta com a seleção p/ mostrar os cadernos SEM venda como 0 também
@@ -1047,6 +1050,22 @@ router.get('/sup-cadernos/venda', async (req, res) => {
     .sort((x, y) => y.valor - x.valor);
   const total = cadernos.reduce((t, c) => ({ valor: t.valor + c.valor, unidades: t.unidades + c.unidades }), { valor: 0, unidades: 0 });
   res.json({ cadernos, total, periodo: { de: desde, ate }, habilitado: habilitado() });
+});
+
+// GET detalhe de UM caderno: quebra a venda por LOJA, VENDEDOR e CAIXA (drill-down da aba).
+router.get('/sup-cadernos/detalhe', async (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const cad = String(req.query.caderno || '').trim();
+  if (!cad) return res.status(400).json({ erro: 'Informe o caderno.' });
+  const valida = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const iso = d => d.toISOString().slice(0, 10);
+  let desde = req.query.de, ate = req.query.ate;
+  if (!(valida(desde) && valida(ate))) { const hoje = new Date(); const d = Math.max(1, Number(req.query.dias) || 30); desde = iso(new Date(hoje.getTime() - d * 864e5)); ate = iso(hoje); }
+  const unis = unisEmpresa(emp, req.query.lojas);
+  try {
+    const det = await comTimeout(vendasErp.vendaCadernoDetalhe(unis, [cad], desde, ate), 25000);
+    res.json({ ...det, periodo: { de: desde, ate } });
+  } catch (e) { console.error('[painel/sup-cadernos/detalhe]', e.message); return res.status(500).json({ erro: 'Falha ao apurar no ERP: ' + e.message }); }
 });
 
 // ── Supervisão › Validadores (checklist/campanhas/ações) — Joe 2026-12-08 ─────

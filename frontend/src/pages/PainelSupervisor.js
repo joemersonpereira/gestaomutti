@@ -171,22 +171,61 @@ function AbaMetas({ API, mes, ano, brl }) {
   );
 }
 
+// Mini-ranking de uma dimensão do caderno (loja / vendedor / caixa) com barra.
+function Quebra({ titulo, itens, brl, un }) {
+  const max = itens && itens.length ? Math.max(...itens.map(i => i.valor), 1) : 1;
+  return (
+    <div style={{ background: '#fff', border: '1px solid #e8efec', borderRadius: 8, padding: 10 }}>
+      <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6, color: '#334155' }}>{titulo}</div>
+      {(!itens || !itens.length) ? <div style={{ fontSize: 12, color: '#94a3b8' }}>Sem venda no período.</div> :
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          {itens.slice(0, 12).map((i, k) => (
+            <div key={k}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, gap: 8 }}>
+                <span title={i.rotulo} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.rotulo}</span>
+                <span style={{ fontWeight: 700, whiteSpace: 'nowrap', color: '#334155' }}>{brl(i.valor)} · {un(i.unidades)} un</span>
+              </div>
+              <div style={{ height: 5, borderRadius: 4, background: '#eef2f0', marginTop: 2 }}><div style={{ height: 5, borderRadius: 4, width: `${Math.round(i.valor / max * 100)}%`, background: '#2E5C9E' }} /></div>
+            </div>
+          ))}
+        </div>}
+    </div>
+  );
+}
+
 // 📒 Venda por CADERNO de oferta (curado pelo supervisor) — R$ + unidades, loja/rede + período.
+// Clique numa linha abre a quebra por loja / vendedor / caixa (drill-down ao vivo do ERP).
 function AbaCadernos({ API, brl }) {
   const per = usePeriodo('mes_atual');
   const [lojas, setLojas] = useState(''); // CSV ('' = todas)
   const [dados, setDados] = useState(null);
   const [erro, setErro] = useState(false);
   const [gerindo, setGerindo] = useState(false);
+  const [aberto, setAberto] = useState(null);   // caderno_id expandido (drill-down loja/vendedor/caixa)
+  const [det, setDet] = useState({});            // caderno_id -> {porLoja,porVendedor,porCaixa} | 'load' | 'erro'
+
+  const paramsAtuais = useCallback(() => {
+    const p = per.params.ini ? { de: per.params.ini, ate: per.params.fim } : { dias: per.params.dias };
+    if (lojas) p.lojas = lojas;
+    return p;
+  }, [per.params, lojas]);
 
   const carregar = useCallback(() => {
     if (!per.params) return; // custom sem datas
-    setDados(null); setErro(false);
-    const p = per.params.ini ? { de: per.params.ini, ate: per.params.fim } : { dias: per.params.dias };
-    if (lojas) p.lojas = lojas;
-    API.get('/painel/sup-cadernos/venda', { params: p }).then(r => setDados(r.data)).catch(() => setErro(true));
-  }, [API, per.params, lojas]);
+    setDados(null); setErro(false); setAberto(null); setDet({});
+    API.get('/painel/sup-cadernos/venda', { params: paramsAtuais() }).then(r => setDados(r.data)).catch(() => setErro(true));
+  }, [API, per.params, paramsAtuais]);
   useEffect(() => { carregar(); }, [carregar]);
+
+  const abrir = (cadId) => {
+    if (aberto === cadId) { setAberto(null); return; }
+    setAberto(cadId);
+    if (!det[cadId]) {
+      setDet(s => ({ ...s, [cadId]: 'load' }));
+      API.get('/painel/sup-cadernos/detalhe', { params: { ...paramsAtuais(), caderno: cadId } })
+        .then(r => setDet(s => ({ ...s, [cadId]: r.data }))).catch(() => setDet(s => ({ ...s, [cadId]: 'erro' })));
+    }
+  };
 
   const maxVal = dados && dados.cadernos && dados.cadernos.length ? Math.max(...dados.cadernos.map(c => c.valor), 1) : 1;
   const un = n => Number(n || 0).toLocaleString('pt-BR');
@@ -220,16 +259,29 @@ function AbaCadernos({ API, brl }) {
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead><tr style={{ color: '#7a8a8c' }}>{['Caderno de oferta', 'Venda (R$)', 'Unidades', ''].map((h, i) => <th key={i} style={{ padding: '6px 8px', textAlign: i === 0 ? 'left' : i === 3 ? 'left' : 'right', fontWeight: 700 }}>{h}</th>)}</tr></thead>
-                <tbody>{dados.cadernos.map(c => (
-                  <tr key={c.caderno_id} style={{ borderTop: '1px solid #f1f3f5' }}>
-                    <td style={{ padding: '6px 8px', fontWeight: 600 }}>{c.nome}</td>
-                    <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>{brl(c.valor)}</td>
-                    <td style={{ padding: '6px 8px', textAlign: 'right', color: '#64748b' }}>{un(c.unidades)} un</td>
-                    <td style={{ padding: '6px 8px', width: 120 }}><div style={{ height: 8, borderRadius: 5, background: '#eef2f0' }}><div style={{ height: 8, borderRadius: 5, width: `${Math.round(c.valor / maxVal * 100)}%`, background: '#1E874B' }} /></div></td>
-                  </tr>))}</tbody>
+                <tbody>{dados.cadernos.map(c => {
+                  const ab = aberto === c.caderno_id; const d = det[c.caderno_id];
+                  return (<React.Fragment key={c.caderno_id}>
+                    <tr onClick={() => abrir(c.caderno_id)} style={{ borderTop: '1px solid #f1f3f5', cursor: 'pointer', background: ab ? '#f6faf8' : 'transparent' }}>
+                      <td style={{ padding: '6px 8px', fontWeight: 600 }}><span style={{ color: '#1E874B', marginRight: 6 }}>{ab ? '▾' : '▸'}</span>{c.nome}</td>
+                      <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>{brl(c.valor)}</td>
+                      <td style={{ padding: '6px 8px', textAlign: 'right', color: '#64748b' }}>{un(c.unidades)} un</td>
+                      <td style={{ padding: '6px 8px', width: 120 }}><div style={{ height: 8, borderRadius: 5, background: '#eef2f0' }}><div style={{ height: 8, borderRadius: 5, width: `${Math.round(c.valor / maxVal * 100)}%`, background: '#1E874B' }} /></div></td>
+                    </tr>
+                    {ab && <tr><td colSpan={4} style={{ padding: '2px 8px 14px', background: '#f6faf8' }}>
+                      {d === 'load' && <div style={{ color: '#888', padding: '8px 2px' }}>Apurando loja / vendedor / caixa…</div>}
+                      {d === 'erro' && <div style={{ color: '#b45309', padding: '8px 2px' }}>Não foi possível detalhar este caderno agora.</div>}
+                      {d && d !== 'load' && d !== 'erro' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                        <Quebra titulo="🏪 Por loja" itens={d.porLoja} brl={brl} un={un} />
+                        <Quebra titulo="🧑‍⚕️ Por vendedor" itens={d.porVendedor} brl={brl} un={un} />
+                        <Quebra titulo="🧾 Por caixa" itens={d.porCaixa} brl={brl} un={un} />
+                      </div>}
+                    </td></tr>}
+                  </React.Fragment>);
+                })}</tbody>
               </table>
             </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Venda dos itens de cada caderno (pela embalagem) no período e nas lojas selecionadas — ao vivo do ERP.</div>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Venda dos itens de cada caderno (pela embalagem) no período e nas lojas selecionadas — ao vivo do ERP. <b>Clique num caderno</b> para ver a quebra por loja, vendedor e caixa.</div>
           </div>
         </>
       )}
