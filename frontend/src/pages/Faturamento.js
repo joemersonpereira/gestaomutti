@@ -142,6 +142,8 @@ export default function Faturamento({ canal = 'todos' } = {}) {
       {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ ...c.card, color: '#b45309' }}>⚠️ Não consegui carregar os dados do ERP agora (conexão fora ou sobrecarregada). Clique em <b>🔄 Atualizar</b>. Se persistir, a conexão do ERP com a VPS pode estar fora.
         {gestao && erroErp && <div style={{ marginTop: 8, fontSize: 12, color: '#7c2d12', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 6, padding: '6px 9px', fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word' }}>🔧 Detalhe técnico (só gestão): {erroErp}</div>}</div>}
 
+      {d && d.cache && d.cache.stale && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — a tela mostra os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (até ${String(d.cache.atualizado_em).slice(5, 16).replace('-', '/').replace('T', ' ')})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
+
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}
         {aba === 'horario' && <PorHorario API={API} loja={loja} online={online} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} />}

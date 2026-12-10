@@ -70,7 +70,7 @@ async function garantirPool() {
     pool = new Pool({
       host: CFG.host, port: CFG.port, user: u.user, password: u.password,
       database: dbName, max: 4, idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 20000, statement_timeout: 30000,
+      connectionTimeoutMillis: 8000, statement_timeout: 25000,
     });
     pool.on('error', (e) => { console.error('[ERP] erro no pool:', e.message); });
     console.log(`[ERP] conectado ao banco ${dbName} (${CFG.host}) como ${u.user}`);
@@ -113,8 +113,13 @@ async function erpQueryDireto(sql, params = []) {
     await voltarAoPrincipal();
   }
   let ultimoErro;
+  // Teto TOTAL da consulta (conexão+fallbacks): se o ERP está fora, falha rápido em vez de pendurar
+  // ~60-80s (3 usuários × timeout) e estourar o proxy ("Network Error" na tela). Assim a rota volta
+  // a tempo e o cache serve o último dado salvo. Cabível por env (ERP_DEADLINE_MS). (Joe 2026-12-10)
+  const prazoFinal = Date.now() + (Number(process.env.ERP_DEADLINE_MS) || 18000);
   // +1 tentativa para o caso de outra query concorrente já ter trocado de usuário.
   for (let tentativa = 0; tentativa <= USUARIOS.length; tentativa++) {
+    if (Date.now() > prazoFinal) throw ultimoErro || new Error('ERP sem resposta (teto de tempo atingido)');
     const idxAntes = ativo;
     try {
       const p = await garantirPool();
