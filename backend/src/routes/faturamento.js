@@ -8,7 +8,7 @@ const fatMetas = require('../lib/faturamentoMetas');
 const { lojasEmpresa, unisEmpresa } = require('../lib/escopoCompras');
 const { erpQuery, habilitado } = require('../db/erp');
 const db = require('../db/connection');
-const { cacheMiddleware: _ccMw, invalidarMiddleware: _ccInv, ler: cacheLer, gravar: cacheGravar } = require('../lib/erpCache');
+const { cacheMiddleware: _ccMw, invalidarMiddleware: _ccInv, ler: cacheLer, gravar: cacheGravar, lerStale: cacheLerStale, comMeta: cacheComMeta } = require('../lib/erpCache');
 const fatCache = _ccMw('fat');
 const fatInval = _ccInv('fat:');
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Financeiro'];
@@ -276,6 +276,7 @@ router.delete('/metas', exigePerfil(...GESTAO), fatInval, (req, res) => res.json
 //   competência, resolvendo meta efetiva (competência específica → padrão comp='') em memória.
 const GERENCIA = ['Gerente', 'Subgerente'];
 router.get('/metas-equipe', async (req, res) => {
+  let empRef = null, qCacheRef = null; // p/ servir stale no catch se o ERP estourar
   try {
     const u = req.usuario;
     const ehGestao = GESTAO.includes(u.funcao_nome);
@@ -290,6 +291,7 @@ router.get('/metas-equipe', async (req, res) => {
     const lojaEff = ehGestao ? (req.query.loja || '') : (u.loja_id || '');
     // cache manual pela loja EFETIVA (o middleware fatCache keya pela querystring e vazaria entre gerentes)
     const qCache = { b: 'equipe', loja: lojaEff, canal, base: baseTempo, dias: req.query.dias || '', ini: req.query.ini || '', fim: req.query.fim || '', forcar: req.query.forcar };
+    empRef = emp; qCacheRef = qCache;
     const hit = cacheLer('fat', emp, qCache);
     if (hit) return res.json(hit.payload);
     const fat = await faturamento(emp, { lojaId: lojaEff, dias: req.query.dias, ini: req.query.ini || '', fim: req.query.fim || '', canal: req.query.canal });
@@ -358,7 +360,15 @@ router.get('/metas-equipe', async (req, res) => {
       travadoNaLoja: !ehGestao, vendedores, caixas, kitCfg };
     try { cacheGravar('fat', emp, qCache, payload); } catch (e) { /* cache falhou: responde normal */ }
     res.json(payload);
-  } catch (e) { res.status(500).json({ erro: e.message }); }
+  } catch (e) {
+    console.error('[faturamento/metas-equipe]', e.message);
+    // ERP fora: em vez de tela cega, serve o ÚLTIMO dado salvo (metas + venda da última conexão),
+    // avisado como defasado. Assim as metas cadastradas continuam aparecendo. (Joe 2026-12-10)
+    try {
+      if (qCacheRef) { const st = cacheLerStale('fat', empRef, qCacheRef); if (st) return res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: e.message })); }
+    } catch (_) { /* sem snapshot salvo */ }
+    return res.status(500).json({ erro: e.message });
+  }
 });
 
 // ── Filipeta (encarte) do Trivio no painel de Faturamento — Joe 2026-12-05 ──

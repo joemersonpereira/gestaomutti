@@ -903,6 +903,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   };
   return (
     <div>
+      {d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os últimos dados salvos{d.cache.atualizado_em ? ` (última conexão: ${String(d.cache.atualizado_em).slice(5, 16).replace('-', '/').replace('T', ' ')})` : ''}. As metas cadastradas continuam valendo.</div>}
       <div style={c.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ fontWeight: 800, fontSize: 14 }}>🎯 Metas da equipe <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— cada colaborador × meta, super meta e indicadores</span></div>
