@@ -474,6 +474,7 @@ router.get('/perfumistas', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'G
       const col = db.prepare('SELECT perfumista_grupos FROM colaboradores WHERE id=?').get(p.id);
       return {
         colaborador_id: p.id, nome: p.nome, grupos,
+        erp_usuario_id: p.erp_usuario_id, erp_pessoa_id: p.erp_pessoa_id, // p/ casar com o vendedor do ERP (tira do bolo)
         grupos_proprios: !!(col && col.perfumista_grupos), // true = tem grupos no cadastro (senão usa o padrão)
         meta_id: m ? m.id : null, valor_meta: m ? m.valor_meta : null, valor_super_meta: m ? m.valor_super_meta : null,
       };
