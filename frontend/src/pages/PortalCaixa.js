@@ -142,6 +142,10 @@ function FaturamentoView({ token, papel, Topo, trata, card }) {
     {loading ? <div style={{ ...card, padding: 18, color: '#94a3b8', fontSize: 13 }}>carregando faturamento…</div>
       : !r || r.ok === false ? <div style={{ ...card, padding: 16, color: '#b45309', background: '#fff7ed', fontSize: 13 }}>⚠️ {(r && r.erro) || 'Faturamento indisponível agora.'}</div>
       : papel === 'gerente' ? <>
+        <div style={{ ...card, padding: 16, background: '#eff6ff', border: '1px solid #bfdbfe' }}>
+          <div style={{ fontSize: 13.5, fontWeight: 800, color: '#1e3a8a', marginBottom: 4 }}>💻 Faturamento completo — acesse pelo computador</div>
+          <div style={{ fontSize: 12.5, color: '#334155', lineHeight: 1.5 }}>As telas detalhadas de Faturamento (<b>Visão geral, Por horário, Por vendedor, Comparativo e Campanhas</b>) são feitas pra tela grande e não cabem bem no celular. Entre no sistema pelo computador em <b>gestao.farmaciasmutti.com.br</b> → menu <b>Faturamento</b>. Aqui no portal fica o <b>resumo rápido da(s) sua(s) loja(s)</b> 👇</div>
+        </div>
         <div style={{ ...card, padding: 16 }}>
           <div style={{ fontSize: 12, color: '#64748b' }}>Total da rede ({lojas.length} loja{lojas.length !== 1 ? 's' : ''})</div>
           <div style={{ fontSize: 26, fontWeight: 800, color: MARCA }}>{brl(r.total_rede)}</div>

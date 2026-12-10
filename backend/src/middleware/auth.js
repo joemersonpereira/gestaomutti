@@ -10,16 +10,17 @@ function marcarPresenca(colabId) {
   try { db.prepare(`UPDATE colaboradores SET last_seen=datetime('now') WHERE id=?`).run(colabId); } catch { /* ignora */ }
 }
 
-function auth(req, res, next) {
+async function auth(req, res, next) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ erro: 'Token não informado.' });
   }
   const token = header.split(' ')[1];
+  let colab;
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET);
     // Busca colaborador ativo
-    const colab = db.prepare(`
+    colab = db.prepare(`
       SELECT c.*, f.nome as funcao_nome, f.escritorio as escritorio, l.nome as loja_nome
       FROM colaboradores c
       JOIN funcoes f ON f.id = c.funcao_id
@@ -28,11 +29,21 @@ function auth(req, res, next) {
     `).get(payload.id);
     if (!colab) return res.status(401).json({ erro: 'Usuário inativo ou não encontrado.' });
     req.usuario = colab;
-    marcarPresenca(colab.id); // presença online (throttled)
-    next();
   } catch (e) {
     return res.status(401).json({ erro: 'Token inválido ou expirado.' });
   }
+  // Trava de ponto TAMBÉM no acesso pelo computador (Joe 2026-12-10): loja (vendedor/caixa/gerente)
+  // só acessa com o ponto aberto; ESCRITÓRIO e o DONO são isentos. Fail-closed p/ loja; nunca derruba
+  // o acesso por erro interno da própria trava (fail-open só no bug, não no "ponto fechado"). HTTP 423.
+  try {
+    const dono = (() => { try { return require('../lib/ownerSeed').ehDono(colab); } catch (_) { return false; } })();
+    const chk = await require('../lib/pontoTrava').checarPonto({
+      colaboradorId: colab.id, cpf: String(colab.cpf || ''), isentoExtra: dono, chaveConfig: 'app_trava_ponto',
+    });
+    if (!chk.ok) return res.status(423).json({ ponto_bloqueado: true, erro: chk.msg });
+  } catch (e) { /* erro interno da trava não bloqueia o sistema */ }
+  marcarPresenca(colab.id); // presença online (throttled)
+  next();
 }
 
 function exigePerfil(...perfis) {

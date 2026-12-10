@@ -7,7 +7,7 @@ const db = require('../db/connection');
 const { auth } = require('../middleware/auth');
 
 // POST /auth/login
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const { email, senha } = req.body;
   if (!email || !senha) return res.status(400).json({ erro: 'E-mail e senha obrigatórios.' });
 
@@ -32,6 +32,17 @@ router.post('/login', (req, res) => {
     const novo = promoverSeDono(colab);
     if (novo) colab.funcao_nome = novo;
   } catch { /* não bloqueia login */ }
+
+  // Trava de ponto no acesso pelo computador (Joe 2026-12-10): loja (vendedor/caixa/gerente) só
+  // entra com o ponto ABERTO; ESCRITÓRIO (loja base) e o DONO são isentos. Mensagem clara na tela
+  // de login. Erro interno da trava NÃO bloqueia o login (fail-open só no bug, não no "ponto fechado").
+  try {
+    const dono = (() => { try { return require('../lib/ownerSeed').ehDono(colab); } catch (_) { return false; } })();
+    const chk = await require('../lib/pontoTrava').checarPonto({
+      colaboradorId: colab.id, cpf: String(colab.cpf || ''), isentoExtra: dono, chaveConfig: 'app_trava_ponto',
+    });
+    if (!chk.ok) return res.status(423).json({ ponto_bloqueado: true, erro: chk.msg });
+  } catch (e) { /* erro interno da trava não bloqueia o login */ }
 
   const token = jwt.sign(
     { id: colab.id, empresa_id: colab.empresa_id, funcao: colab.funcao_nome },
