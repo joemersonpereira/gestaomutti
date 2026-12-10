@@ -259,8 +259,42 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
   const premio_teto = tetoNivel ? tetoNivel.valor : premiacaoValor;
   const deixa_de_ganhar = r2(Math.max(0, premio_teto - premiacaoValor));
 
+  // ── Meta OFICIAL (a que a gestão lança por vendedor em Faturamento › Metas) ──
+  // É ela que o Acompanhamento (metas-equipe) usa e que o Joe enxerga. Quando existe uma meta
+  // individual lançada, o acompanhamento do colaborador mostra ESTE % (venda × meta individual),
+  // não o rateio por peso da meta da loja. Casa colaborador→pessoaId→usuarioId→faturamento_meta.
+  // Robusto: ERP fora / sem meta individual → null, e a tela cai no pct_meta por rateio. (Joe 2026-12-10)
+  let meta_oficial = null;
+  try {
+    const col = db.prepare('SELECT erp_pessoa_id FROM colaboradores WHERE id=?').get(userId);
+    const pid = col && col.erp_pessoa_id != null ? Number(col.erp_pessoa_id) : null;
+    if (pid != null) {
+      const fatMetas = require('../lib/faturamentoMetas');
+      const comp = `${ano}-${String(mes).padStart(2, '0')}`;
+      const fat = await require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id });
+      const vrow = ((fat && fat.erp !== false && fat.porVendedor) || []).find(v => v.pessoaId === pid);
+      if (vrow && vrow.usuarioId != null) {
+        const alvo = String(vrow.usuarioId);
+        const metaV = fatMetas.metaEfetiva(empresa_id, { canal: 'todos', escopo: 'vendedor', alvo, competencia: comp, indicador: 'venda' });
+        const superV = fatMetas.metaEfetiva(empresa_id, { canal: 'todos', escopo: 'vendedor', alvo, competencia: comp, indicador: 'venda_super' });
+        if (metaV != null && Number(metaV) > 0) {
+          const mV = Number(metaV), sV = superV != null ? Number(superV) : null, vendOf = r2(vrow.venda);
+          const ferOf = (() => { try { return db.prepare(`SELECT data FROM dias_nao_uteis WHERE empresa_id=? AND loja_id=? AND CAST(strftime('%m', data) AS INTEGER)=? AND CAST(strftime('%Y', data) AS INTEGER)=?`).all(empresa_id, loja_id, mes, ano).map(r => r.data); } catch (_) { return []; } })();
+          meta_oficial = {
+            meta_rs: r2(mV), super_rs: sV != null ? r2(sV) : null, vendido_rs: vendOf,
+            pct_meta: Math.round((vendOf / mV) * 100),
+            pct_super: sV ? Math.round((vendOf / sV) * 100) : null,
+            meta_dia_rs: r2(calc.ritmoPonderado(mV, vendOf, mes, ano, ferOf)),
+            super_dia_rs: sV ? r2(calc.ritmoPonderado(sV, vendOf, mes, ano, ferOf)) : null,
+            meta_mes_batida: vendOf >= mV,
+          };
+        }
+      }
+    }
+  } catch (e) { console.error('[montarMeuPremio] meta_oficial:', e.message); }
+
   return {
-    tem: true, mes, ano,
+    tem: true, mes, ano, meta_oficial,
     pct_meta: foto.pct_meta, pct_super: foto.pct_super, nota_indicadores: foto.nota_indicadores,
     indicadores_trava_ok: foto.indicadores_trava_ok,
     meta_rs, super_rs, falta_meta_rs, falta_super_rs, vendido_rs: r2(foto.vendido),
