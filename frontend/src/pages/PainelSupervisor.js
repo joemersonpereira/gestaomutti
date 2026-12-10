@@ -367,7 +367,6 @@ function AbaChecklist({ API, mes, ano }) {
 
 // 📣 Validador de CAMPANHAS (eventos do calendário de Marketing) + ações de loja (arrumação/
 // engajamento). Campanha → indicador "campanhas_cumpridas"; arrumação/engajamento → Organização.
-const RATING = [['Ótimo', 100, '#1E874B'], ['Bom', 85, '#3B8A3B'], ['Regular', 70, '#BA7517'], ['Fraco', 50, '#C0392B'], ['—', null, '#94a3b8']];
 function AbaCampanhas({ API, mes, ano }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
@@ -409,12 +408,15 @@ function AbaCampanhas({ API, mes, ano }) {
     if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data, ref_id: ev }).catch(() => {});
     else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
   };
-  // avalia UMA ação de UMA loja (ref_id = sup_acao.id). valor=null limpa.
-  const setAvalAcao = (loja, acaoId, valor) => {
+  // marca Sim/Não de UMA ação de UMA loja (ref_id = sup_acao.id). Mesmo toque do calendário:
+  // vazio → ✓ Sim (100) → ✗ Não (0) → vazio. (Joe 2026-12-10: sim/não, não mais Ótimo/Bom/…)
+  const toggleAcao = (loja, acaoId) => {
     const k = `${loja}|${acaoId}`;
-    setAcaoMarcas(m => { const n = { ...m }; if (valor === null) delete n[k]; else n[k] = valor; return n; });
-    if (valor === null) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId, valor }).catch(() => {});
+    const atual = acaoMarcas[k];
+    const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
+    setAcaoMarcas(m => { const n = { ...m }; if (prox === undefined) delete n[k]; else n[k] = prox; return n; });
+    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId }).catch(() => {});
+    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId, valor: prox }).catch(() => {});
   };
   const addAcao = () => { const n = novaAcao.trim(); if (!n) return; API.post('/painel/sup-acoes', { nome: n }).then(() => { setNovaAcao(''); carregarAcoes(); }).catch(() => {}); };
   const renomearAcao = (id, nome) => { const n = (nome || '').trim(); if (!n) return; API.post('/painel/sup-acoes', { id, nome: n }).then(carregarAcoes).catch(() => {}); };
@@ -422,7 +424,6 @@ function AbaCampanhas({ API, mes, ano }) {
   if (erro) return <div style={s.card}>Não foi possível carregar o validador de campanhas.</div>;
   if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando campanhas do mês…</div>;
   const lojaChip = (on, cor) => ({ fontSize: 11, fontWeight: 700, padding: '4px 9px', borderRadius: 14, cursor: 'pointer', border: `1px solid ${on === undefined ? '#d7e3dd' : cor}`, background: on === undefined ? '#fff' : on >= 100 ? '#e9f7ef' : '#fdecea', color: on === undefined ? '#8aa' : cor });
-  const corAval = v => { const r = RATING.find(x => x[1] === v); return r ? r[2] : '#94a3b8'; };
   const inpAcao = { fontSize: 12.5, padding: '5px 8px', borderRadius: 6, border: '1px solid #d7e3dd' };
   const btnGerir = { fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 7, cursor: 'pointer', border: '1px solid #cbd5e1', background: '#fff', color: '#475569' };
   const btnAdd = { fontSize: 11.5, fontWeight: 700, padding: '5px 11px', borderRadius: 7, cursor: 'pointer', border: 'none', background: '#1E874B', color: '#fff' };
@@ -454,25 +455,18 @@ function AbaCampanhas({ API, mes, ano }) {
         )}
 
         {!acoesList.length ? <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 10 }}>Nenhuma ação cadastrada. Clique em “⚙️ Gerenciar ações” para criar a lista.</div> : (
-          <div style={{ overflowX: 'auto', marginTop: 10 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-              <thead><tr style={{ color: '#7a8a8c' }}>
-                <th style={{ textAlign: 'left', padding: '4px 8px', fontWeight: 700, position: 'sticky', left: 0, background: '#fff' }}>Loja</th>
-                {acoesList.map(a => <th key={a.id} style={{ textAlign: 'left', padding: '4px 8px', fontWeight: 700, whiteSpace: 'nowrap' }}>{a.nome}</th>)}
-              </tr></thead>
-              <tbody>{d.lojas.map(l => (
-                <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
-                  <td style={{ padding: '6px 8px', fontWeight: 600, whiteSpace: 'nowrap', position: 'sticky', left: 0, background: '#fff' }}>{l.nome}</td>
-                  {acoesList.map(a => { const cur = acaoMarcas[`${l.id}|${a.id}`]; const cor = corAval(cur); return (
-                    <td key={a.id} style={{ padding: '5px 8px' }}>
-                      <select value={cur == null ? '' : cur} onChange={e => setAvalAcao(l.id, a.id, e.target.value === '' ? null : Number(e.target.value))}
-                        style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 6px', borderRadius: 7, border: `1px solid ${cur == null ? '#e2e8f0' : cor}`, background: cur == null ? '#fff' : cor, color: cur == null ? '#94a3b8' : '#fff', cursor: 'pointer' }}>
-                        <option value="">—</option>
-                        {RATING.filter(r => r[1] !== null).map(([lbl, val]) => <option key={lbl} value={val} style={{ background: '#fff', color: '#333' }}>{lbl}</option>)}
-                      </select>
-                    </td>); })}
-                </tr>))}</tbody>
-            </table>
+          <div style={{ marginTop: 6 }}>
+            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>Toque na loja: vazio → <b style={{ color: '#1E874B' }}>✓ Sim</b> → <b style={{ color: '#C0392B' }}>✗ Não</b> → vazio.</div>
+            {acoesList.map(a => (
+              <div key={a.id} style={{ borderTop: '1px solid #f1f3f5', padding: '9px 0' }}>
+                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 5 }}>{a.nome}</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {d.lojas.map(l => { const on = acaoMarcas[`${l.id}|${a.id}`]; return (
+                    <button key={l.id} onClick={() => toggleAcao(l.id, a.id)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
+                      {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
