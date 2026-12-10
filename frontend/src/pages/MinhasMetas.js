@@ -205,6 +205,7 @@ function MinhaPosicao({ API }) {
 // Premiação prevista + escada 3/4/5% + indicadores clicáveis.
 function PremioPrevisto({ p, atualizadoEm, onExplica }) {
   const cor = n => (n == null ? '#999' : n >= 95 ? '#3B6D11' : n >= 80 ? '#BA7517' : '#993C1D');
+  const metaCor = pct => (pct >= 100 ? '#3B6D11' : pct >= 90 ? '#BA7517' : '#993C1D'); // cor do % da meta
   const item = (label, val, sub) => (
     <div style={{ flex: 1, minWidth: 130, background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: '10px 12px' }}>
       <div style={{ fontSize: 11, color: '#666' }}>{label}</div>
@@ -226,6 +227,40 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
           <div style={{ fontSize: 10, color: '#999' }}>total previsto</div>
         </div>
       </div>
+
+      {/* Meta do mês em % + quanto precisa vender HOJE (R$). Nunca mostra o valor já vendido. */}
+      {p.meta_rs > 0 && (
+        <div style={{ background: '#F6FAF4', border: '1px solid #DDEBD6', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <span style={{ fontSize: 11, color: '#666' }}>Meta do mês</span>
+                <span style={{ fontSize: 22, fontWeight: 800, color: metaCor(p.pct_meta) }}>{p.pct_meta}%</span>
+              </div>
+              <div style={{ height: 8, background: '#e7efe3', borderRadius: 5, overflow: 'hidden', marginTop: 4 }}>
+                <div style={{ height: '100%', width: `${Math.min(100, p.pct_meta || 0)}%`, background: metaCor(p.pct_meta) }} />
+              </div>
+            </div>
+            <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <span style={{ fontSize: 11, color: '#666' }}>Super meta</span>
+                <span style={{ fontSize: 22, fontWeight: 800, color: metaCor(p.pct_super) }}>{p.pct_super}%</span>
+              </div>
+              <div style={{ height: 8, background: '#e7efe3', borderRadius: 5, overflow: 'hidden', marginTop: 4 }}>
+                <div style={{ height: '100%', width: `${Math.min(100, p.pct_super || 0)}%`, background: metaCor(p.pct_super) }} />
+              </div>
+            </div>
+          </div>
+          {!p.meta_mes_batida ? (
+            <div style={{ marginTop: 8, fontSize: 12.5, color: '#3B6D11' }}>Pra bater a <strong>meta</strong>, venda hoje <strong style={{ fontSize: 15 }}>{brl(p.meta_dia_rs)}</strong></div>
+          ) : p.super_dia_rs > 0 ? (
+            <div style={{ marginTop: 8, fontSize: 12.5, color: '#BA7517' }}>🎉 Meta batida! Pra chegar na <strong>super meta</strong>, venda hoje <strong style={{ fontSize: 15 }}>{brl(p.super_dia_rs)}</strong></div>
+          ) : (
+            <div style={{ marginTop: 8, fontSize: 12.5, color: '#3B6D11', fontWeight: 700 }}>🏆 Super meta batida! Excelente.</div>
+          )}
+        </div>
+      )}
+
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
         {item('Premiação de vendas', p.premiacao_valor, perf ? `${p.premiacao_pct}% (travado)` : `${p.premiacao_pct}% · meta ${p.pct_meta}% · super ${p.pct_super}%`)}
         {item('Vitaminas', p.vitaminas_valor, `${p.vitaminas_un} un`)}
@@ -322,6 +357,13 @@ function PremioPerfumista({ p }) {
           </div>
         </div>
       )}
+
+      {/* Perfumista: quanto precisa vender HOJE nos grupos (R$) — nunca o valor já vendido. */}
+      {pf.tem_meta && (pf.pct_meta_grupos < 100 ? (
+        <div style={{ fontSize: 12.5, color: '#6C3483', marginBottom: 10 }}>Pra bater a <strong>meta dos grupos</strong>, venda hoje <strong style={{ fontSize: 15 }}>{brl(pf.ritmo_dia)}</strong></div>
+      ) : pf.ritmo_super_dia > 0 ? (
+        <div style={{ fontSize: 12.5, color: '#8E44AD', marginBottom: 10 }}>🎉 Meta batida! Pra chegar na <strong>super meta</strong>, venda hoje <strong style={{ fontSize: 15 }}>{brl(pf.ritmo_super_dia)}</strong></div>
+      ) : null)}
 
       {g && g.niveis && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: g.proximo ? 10 : 0 }}>
