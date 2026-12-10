@@ -72,6 +72,7 @@ export default function Faturamento({ canal = 'todos' } = {}) {
   const [ini, setIni] = useState(''); const [fim, setFim] = useState('');
   const [d, setD] = useState(null);
   const [carreg, setCarreg] = useState(false);
+  const [erroErp, setErroErp] = useState(''); // msg técnica do ERP (502) — mostrada só p/ gestão
   const [aba, setAba] = useState('geral');
   const ymdLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const _ag = new Date(); const hojeStr = ymdLocal(_ag);
@@ -90,7 +91,7 @@ export default function Faturamento({ canal = 'todos' } = {}) {
   const carregar = useCallback(() => {
     if (!periodoParams) return;
     setCarreg(true);
-    API.get('/faturamento', { params: { loja, canal, ...periodoParams } }).then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false));
+    API.get('/faturamento', { params: { loja, canal, ...periodoParams } }).then(r => { setD(r.data); setErroErp(''); }).catch(e => { setD(null); setErroErp(e?.response?.data?.erro || e?.message || ''); }).finally(() => setCarreg(false));
   }, [API, loja, canal, periodo, ini, fim]); // eslint-disable-line
   useEffect(() => { carregar(); }, [carregar]);
   const escopo = loja ? (lojas.find(l => l.id === loja)?.nome || 'loja') : 'Rede (todas as lojas)';
@@ -134,7 +135,8 @@ export default function Faturamento({ canal = 'todos' } = {}) {
       {carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
       {d && d.erp === false && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
       {d && d.erro && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ {d.erro}</div>}
-      {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ ...c.card, color: '#b45309' }}>⚠️ Não consegui carregar os dados do ERP agora (conexão fora ou sobrecarregada). Clique em <b>🔄 Atualizar</b>. Se persistir, a conexão do ERP com a VPS pode estar fora.</div>}
+      {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ ...c.card, color: '#b45309' }}>⚠️ Não consegui carregar os dados do ERP agora (conexão fora ou sobrecarregada). Clique em <b>🔄 Atualizar</b>. Se persistir, a conexão do ERP com a VPS pode estar fora.
+        {gestao && erroErp && <div style={{ marginTop: 8, fontSize: 12, color: '#7c2d12', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 6, padding: '6px 9px', fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word' }}>🔧 Detalhe técnico (só gestão): {erroErp}</div>}</div>}
 
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}
