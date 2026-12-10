@@ -272,7 +272,7 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
       )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        {item('Premiação de vendas', p.premiacao_valor, perf ? `${p.premiacao_pct}% (travado)` : `${p.premiacao_pct}% · meta ${p.pct_meta}% · super ${p.pct_super}%`)}
+        {item('Premiação de vendas', p.premiacao_valor, perf ? `${p.premiacao_pct}% (travado)` : `${p.premiacao_pct}% · meta ${mPctMeta == null ? '—' : mPctMeta + '%'} · super ${mPctSuper == null ? '—' : mPctSuper + '%'}`)}
         {item('Vitaminas', p.vitaminas_valor, `${p.vitaminas_un} un`)}
         {item('Unidades vendidas', p.uv_valor, null)}
       </div>
@@ -282,12 +282,17 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Sua escada da premiação de vendas</div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {esc.niveis.map(n => (
+            {esc.niveis.map(n => {
+              const ehSuper = /super/i.test(n.rotulo);           // Super 5% → % da super meta; resto → % da meta
+              const pctNivel = ehSuper ? mPctSuper : mPctMeta;
+              const alvoLbl = ehSuper ? 'da super meta' : 'da meta';
+              return (
               <div key={n.pct} title={n.cond} style={{ flex: 1, minWidth: 120, borderRadius: 10, padding: '9px 11px', border: n.atual ? '2px solid #3B6D11' : '1px solid #eee', background: n.atual ? '#EAF3DE' : '#fff' }}>
                 <div style={{ fontSize: 11, color: n.atual ? '#3B6D11' : '#777', fontWeight: n.atual ? 700 : 500 }}>{n.rotulo}{n.atual ? ' • você' : ''}</div>
                 <div style={{ fontSize: 17, fontWeight: 800, color: n.atual ? '#3B6D11' : '#444' }}>{brl(n.valor)}</div>
+                {pctNivel != null && <div style={{ fontSize: 10.5, fontWeight: 700, color: metaCor(pctNivel), marginTop: 2 }}>{pctNivel}% {alvoLbl}</div>}
               </div>
-            ))}
+            ); })}
           </div>
         </div>
       )}
