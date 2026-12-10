@@ -7,6 +7,8 @@ import MinhaAreaLateral from '../components/MinhaAreaLateral';
 const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const brl0 = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
 const num = v => (Number(v) || 0).toLocaleString('pt-BR');
+// data/hora do último snapshot no formato BR (DD/MM HH:MM). atualizado_em = 'YYYY-MM-DD HH:MM:SS'.
+const qdoBR = s => { s = String(s || ''); return s.length >= 16 ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : s; };
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Financeiro'];
 const cmvCor = c => c == null ? '#94a3b8' : c <= 50 ? '#15803d' : c <= 68 ? '#B7791F' : '#C0392B';
 
@@ -142,7 +144,7 @@ export default function Faturamento({ canal = 'todos' } = {}) {
       {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> Ainda não há dados salvos deste filtro para mostrar aqui. Assim que o ERP conectar uma vez, os números ficam guardados e passam a aparecer nesta tela mesmo quando a conexão cair — bastando o aviso de <i>“dados até o horário X”</i>. Tente <b>🔄 Atualizar</b> em instantes.
         {gestao && erroErp && <div style={{ marginTop: 8, fontSize: 12, color: '#7c2d12', background: '#fffbeb', border: '1px solid #fed7aa', borderRadius: 6, padding: '6px 9px', fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word' }}>🔧 Detalhe técnico (só gestão): {erroErp}</div>}</div>}
 
-      {d && d.cache && d.cache.stale && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — a tela mostra os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (até ${String(d.cache.atualizado_em).slice(5, 16).replace('-', '/').replace('T', ' ')})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
+      {d && d.cache && d.cache.stale && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — a tela mostra os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (até ${qdoBR(d.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
 
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}
@@ -876,8 +878,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   }, [API, lojaEff, canal, baseTempo, per.ini, per.fim, compMA.mes, compMA.ano]);
   useEffect(() => { carregar(); }, [carregar]);
   if (carreg && !d) return <div style={c.card}>⏳ Carregando metas da equipe…</div>;
-  if (!d) return <div style={c.card}>⚠️ Não foi possível carregar as metas da equipe.</div>;
-  if (d.erp === false) return <div style={c.card}>⚠️ ERP indisponível no momento.</div>;
+  if (!d || d.erp === false) return <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> {d && d.metasLancadas ? <>As <b>{d.metasLancadas} metas lançadas continuam salvas</b> — só falta a venda do ERP pra comparar.</> : 'As metas lançadas continuam salvas.'} Assim que o ERP voltar, clique em <b>🔄 Atualizar</b> que o acompanhamento aparece (e passa a ficar salvo aqui mesmo offline).</div>;
   const vs = d.vendedores || [];
   const comMeta = vs.filter(v => v.metaVenda != null);
   const bSuper = vs.filter(v => v.bateuSuper).length;
@@ -905,7 +906,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   };
   return (
     <div>
-      {d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os últimos dados salvos{d.cache.atualizado_em ? ` (última conexão: ${String(d.cache.atualizado_em).slice(5, 16).replace('-', '/').replace('T', ' ')})` : ''}. As metas cadastradas continuam valendo.</div>}
+      {d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os últimos dados salvos{d.cache.atualizado_em ? ` (última conexão: ${qdoBR(d.cache.atualizado_em)})` : ''}. As metas cadastradas continuam valendo.</div>}
       <div style={c.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ fontWeight: 800, fontSize: 14 }}>🎯 Metas da equipe <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— cada colaborador × meta, super meta e indicadores</span></div>

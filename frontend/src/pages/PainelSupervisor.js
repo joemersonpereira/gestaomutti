@@ -341,7 +341,7 @@ function GerirCadernos({ API, onFechar }) {
       setSel(s0); setNomes(nm);
     });
   }, [API]);
-  const qdo = s => s ? String(s).slice(5, 16).replace('-', '/').replace('T', ' ') : '';
+  const qdo = s => { s = String(s || ''); return s.length >= 16 ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : s; };
   const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
   const salvar = () => {
     setSalvando(true); setMsg('');

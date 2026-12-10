@@ -276,7 +276,7 @@ router.delete('/metas', exigePerfil(...GESTAO), fatInval, (req, res) => res.json
 //   competência, resolvendo meta efetiva (competência específica → padrão comp='') em memória.
 const GERENCIA = ['Gerente', 'Subgerente'];
 router.get('/metas-equipe', async (req, res) => {
-  let empRef = null, qCacheRef = null; // p/ servir stale no catch se o ERP estourar
+  let empRef = null, qCacheRef = null, nMetasRef = 0; // p/ servir stale/estado calmo no catch se o ERP estourar
   try {
     const u = req.usuario;
     const ehGestao = GESTAO.includes(u.funcao_nome);
@@ -296,13 +296,15 @@ router.get('/metas-equipe', async (req, res) => {
     const diaKey = baseTempo === 'dia' ? (req.query.ini || req.query.fim || '') : '';
     const qCache = { b: 'equipe', loja: lojaEff, canal, base: baseTempo, comp, dia: diaKey, forcar: req.query.forcar };
     empRef = emp; qCacheRef = qCache;
+    // quantas metas já foram lançadas (local, independe do ERP) — p/ o aviso dizer "X metas salvas"
+    try { nMetasRef = db.prepare(`SELECT COUNT(DISTINCT alvo) n FROM faturamento_meta WHERE empresa_id=? AND canal=? AND escopo='vendedor' AND competencia IN (?, '') AND indicador IN ('venda','venda_super')`).get(emp, canal, comp).n; } catch (_) { nMetasRef = 0; }
     const hit = cacheLer('fat', emp, qCache);
     if (hit) return res.json(hit.payload);
     const fat = await faturamento(emp, { lojaId: lojaEff, dias: req.query.dias, ini: req.query.ini || '', fim: req.query.fim || '', canal: req.query.canal });
     if (fat.erp === false) {
       // ERP fora: serve o ÚLTIMO salvo (metas + venda da última conexão), avisado — em vez de tela cega.
       try { const st = cacheLerStale('fat', emp, qCache); if (st) return res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: 'ERP indisponível' })); } catch (_) { /* sem snapshot */ }
-      return res.json({ erp: false, vendedores: [] });
+      return res.json({ erp: false, vendedores: [], metasLancadas: nMetasRef });
     }
     // metas de TODOS os vendedores de uma vez (competência pedida + padrão), resolvendo a efetiva em memória
     const rows = db.prepare(`SELECT alvo, competencia, indicador, meta FROM faturamento_meta
@@ -374,7 +376,9 @@ router.get('/metas-equipe', async (req, res) => {
     try {
       if (qCacheRef) { const st = cacheLerStale('fat', empRef, qCacheRef); if (st) return res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: e.message })); }
     } catch (_) { /* sem snapshot salvo */ }
-    return res.status(500).json({ erro: e.message });
+    // sem snapshot ainda: estado CALMO (200) em vez de erro duro — as metas já lançadas continuam salvas,
+    // só falta a venda do ERP. A tela avisa "sem conexão" sem derrubar nada. (Joe 2026-12-10)
+    return res.json({ erp: false, vendedores: [], metasLancadas: nMetasRef, erro: e.message });
   }
 });
 
