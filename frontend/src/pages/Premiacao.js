@@ -29,6 +29,7 @@ export default function Premiacao() {
   const [perfStatus, setPerfStatus] = useState({ temPerfumista: false, todasLancadas: false }); // fluxo perfumista → equipe
   const [liberarEquipe, setLiberarEquipe] = useState(false); // escape manual do Passo 2
   const [lojaEquipe, setLojaEquipe] = useState(''); // loja escolhida na perfumista → espelha na equipe
+  const [nivelEquipe, setNivelEquipe] = useState('loja'); // sub-aba do Passo 2 (loja/equipe/rede) — p/ mostrar Passo 1 só na Equipe
   const [sugerindo, setSugerindo] = useState(false);
   const [cadernosDisp, setCadernosDisp] = useState(null); // cadernos de oferta do ERP (p/ meta de campanha)
 
@@ -119,26 +120,34 @@ export default function Premiacao() {
       {aba === 'indicadores' && <MetasIndicadores API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} />}
       {aba === 'vitaminas' && <PremiacaoVitaminas API={API} />}
 
-      {aba === 'equipe' && (
-        <>
-          <div style={{ background: '#FAF5FD', border: '1px solid #ECD9F5', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
-            <div style={{ fontWeight: 800, color: '#8E44AD', fontSize: 14, marginBottom: 2 }}>💄 Passo 1 — a perfumista</div>
-            <div style={{ fontSize: 11.5, color: '#8a6a9c' }}>Defina a regra e lance a meta das perfumistas aqui; depois rateie a meta da equipe logo abaixo. A venda dos grupos da perfumista é medida à parte e já fica reservada.</div>
-          </div>
-          <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} onStatus={setPerfStatus} onLoja={setLojaEquipe} />
-          <div style={{ borderTop: '2px dashed #e5e7eb', margin: '20px 0 14px' }} />
-          <div style={{ fontWeight: 800, color: '#0E7C5A', fontSize: 14, marginBottom: 8 }}>🧑‍💼 Passo 2 — a meta da equipe</div>
-          {(liberarEquipe || !perfStatus.temPerfumista || perfStatus.todasLancadas) ? (
-            <MetasEquipe lojaInicial={lojaEquipe} />
-          ) : (
-            <div style={{ background: '#FFF8E6', border: '1px solid #F2D98A', borderRadius: 10, padding: '14px 16px' }}>
-              <div style={{ fontWeight: 700, color: '#8a6d00', fontSize: 13, marginBottom: 6 }}>⏳ Lance a meta das perfumistas acima primeiro</div>
-              <div style={{ fontSize: 11.5, color: '#9a7b1a', marginBottom: 10 }}>Assim o rateio da equipe já reserva a venda dos grupos delas. (Loja sem perfumista libera sozinha.)</div>
-              <button onClick={() => setLiberarEquipe(true)} style={{ ...s.btn, background: '#8a6d00' }}>Liberar meta da equipe mesmo assim</button>
-            </div>
-          )}
-        </>
-      )}
+      {aba === 'equipe' && (() => {
+        const equipeLiberada = liberarEquipe || !perfStatus.temPerfumista || perfStatus.todasLancadas;
+        // A perfumista (Passo 1) só interessa ao rateio da EQUIPE. Mostra só quando a sub-aba Equipe
+        // está ativa — ou quando ainda falta lançar a perfumista (pra não travar o fluxo). (Joe 2026-12-10)
+        const mostrarPerfumista = !equipeLiberada || nivelEquipe === 'equipe';
+        return (
+          <>
+            {mostrarPerfumista && <>
+              <div style={{ background: '#FAF5FD', border: '1px solid #ECD9F5', borderRadius: 10, padding: '10px 12px', marginBottom: 12 }}>
+                <div style={{ fontWeight: 800, color: '#8E44AD', fontSize: 14, marginBottom: 2 }}>💄 Passo 1 — a perfumista</div>
+                <div style={{ fontSize: 11.5, color: '#8a6a9c' }}>Defina a regra e lance a meta das perfumistas aqui; depois rateie a meta da equipe logo abaixo. A venda dos grupos da perfumista é medida à parte e já fica reservada.</div>
+              </div>
+              <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} onStatus={setPerfStatus} onLoja={setLojaEquipe} />
+              <div style={{ borderTop: '2px dashed #e5e7eb', margin: '20px 0 14px' }} />
+              <div style={{ fontWeight: 800, color: '#0E7C5A', fontSize: 14, marginBottom: 8 }}>🧑‍💼 Passo 2 — a meta da equipe</div>
+            </>}
+            {equipeLiberada ? (
+              <MetasEquipe lojaInicial={lojaEquipe} onNivel={setNivelEquipe} />
+            ) : (
+              <div style={{ background: '#FFF8E6', border: '1px solid #F2D98A', borderRadius: 10, padding: '14px 16px' }}>
+                <div style={{ fontWeight: 700, color: '#8a6d00', fontSize: 13, marginBottom: 6 }}>⏳ Lance a meta das perfumistas acima primeiro</div>
+                <div style={{ fontSize: 11.5, color: '#9a7b1a', marginBottom: 10 }}>Assim o rateio da equipe já reserva a venda dos grupos delas. (Loja sem perfumista libera sozinha.)</div>
+                <button onClick={() => setLiberarEquipe(true)} style={{ ...s.btn, background: '#8a6d00' }}>Liberar meta da equipe mesmo assim</button>
+              </div>
+            )}
+          </>
+        );
+      })()}
 
       {aba === 'campanhas' && (<>
       <Competicoes API={API} usuario={usuario} lojas={lojas} ehLanca={ehLanca} />

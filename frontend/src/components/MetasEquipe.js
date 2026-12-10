@@ -394,7 +394,7 @@ function NivelRede({ API, gestao, lojas, d, comp, repN, canal = 'todos' }) {
 // ———————————————————————————————————————————————————————————————————————
 // Wrapper da aba "Metas": Base (loja/período p/ participação) + nível Loja/Equipe/Rede + competência
 // ———————————————————————————————————————————————————————————————————————
-export default function MetasEquipe({ lojaInicial } = {}) {
+export default function MetasEquipe({ lojaInicial, onNivel } = {}) {
   const { API, usuario } = useAuth();
   const gestao = GESTAO.includes(usuario?.funcao);
   const [lojas, setLojas] = useState([]);
@@ -406,6 +406,7 @@ export default function MetasEquipe({ lojaInicial } = {}) {
   const [d, setD] = useState(null);
   const [carreg, setCarreg] = useState(false);
   const [nivel, setNivel] = useState('loja'); // 'loja'|'equipe'|'rede'
+  useEffect(() => { if (onNivel) onNivel(nivel); }, [nivel, onNivel]); // avisa o pai (p/ mostrar Passo 1 só na Equipe)
   const [canal, setCanal] = useState('todos'); // 'todos' (loja/geral) | 'entrega' (online) — Joe 2026-12-05
   const [comp, setComp] = useState(compAtual());
   const [repN, setRepN] = useState(1); // replicar p/ N meses a partir da competência
