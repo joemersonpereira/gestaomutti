@@ -385,11 +385,13 @@ function NivelRede({ API, gestao, lojas, d, comp, repN, canal = 'todos' }) {
 // ———————————————————————————————————————————————————————————————————————
 // Wrapper da aba "Metas": Base (loja/período p/ participação) + nível Loja/Equipe/Rede + competência
 // ———————————————————————————————————————————————————————————————————————
-export default function MetasEquipe() {
+export default function MetasEquipe({ lojaInicial } = {}) {
   const { API, usuario } = useAuth();
   const gestao = GESTAO.includes(usuario?.funcao);
   const [lojas, setLojas] = useState([]);
   const [loja, setLoja] = useState('');
+  // sincroniza com a loja escolhida na seção da perfumista (Passo 1): escolher lá já traz a mesma loja aqui
+  useEffect(() => { if (lojaInicial !== undefined && lojaInicial !== '' && lojaInicial !== loja) setLoja(lojaInicial); }, [lojaInicial]); // eslint-disable-line
   const [periodo, setPeriodo] = useState('30');
   const [ini, setIni] = useState(''); const [fim, setFim] = useState('');
   const [d, setD] = useState(null);

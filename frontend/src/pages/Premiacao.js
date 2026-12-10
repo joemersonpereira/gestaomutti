@@ -28,6 +28,7 @@ export default function Premiacao() {
   const [aba, setAba] = useState('equipe');
   const [perfStatus, setPerfStatus] = useState({ temPerfumista: false, todasLancadas: false }); // fluxo perfumista → equipe
   const [liberarEquipe, setLiberarEquipe] = useState(false); // escape manual do Passo 2
+  const [lojaEquipe, setLojaEquipe] = useState(''); // loja escolhida na perfumista → espelha na equipe
   const [sugerindo, setSugerindo] = useState(false);
   const [cadernosDisp, setCadernosDisp] = useState(null); // cadernos de oferta do ERP (p/ meta de campanha)
 
@@ -124,11 +125,11 @@ export default function Premiacao() {
             <div style={{ fontWeight: 800, color: '#8E44AD', fontSize: 14, marginBottom: 2 }}>💄 Passo 1 — a perfumista</div>
             <div style={{ fontSize: 11.5, color: '#8a6a9c' }}>Defina a regra e lance a meta das perfumistas aqui; depois rateie a meta da equipe logo abaixo. A venda dos grupos da perfumista é medida à parte e já fica reservada.</div>
           </div>
-          <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} onStatus={setPerfStatus} />
+          <PerfumistaPainel API={API} usuario={usuario} lojas={lojas} mes={mes} ano={ano} setMes={setMes} setAno={setAno} onStatus={setPerfStatus} onLoja={setLojaEquipe} />
           <div style={{ borderTop: '2px dashed #e5e7eb', margin: '20px 0 14px' }} />
           <div style={{ fontWeight: 800, color: '#0E7C5A', fontSize: 14, marginBottom: 8 }}>🧑‍💼 Passo 2 — a meta da equipe</div>
           {(liberarEquipe || !perfStatus.temPerfumista || perfStatus.todasLancadas) ? (
-            <MetasEquipe />
+            <MetasEquipe lojaInicial={lojaEquipe} />
           ) : (
             <div style={{ background: '#FFF8E6', border: '1px solid #F2D98A', borderRadius: 10, padding: '14px 16px' }}>
               <div style={{ fontWeight: 700, color: '#8a6d00', fontSize: 13, marginBottom: 6 }}>⏳ Lance a meta das perfumistas acima primeiro</div>
@@ -1086,7 +1087,7 @@ export function abrirTermoCampanha(a) {
 // 💄 Painel da PERFUMISTA (Premiações › Campanhas) — config (grupos padrão + faixas)
 // e lançamento da meta em R$ de cada perfumista da loja. Tudo num lugar só (Joe 2026-12-05).
 // ───────────────────────────────────────────────────────────────────────────
-function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno, onStatus }) {
+function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno, onStatus, onLoja }) {
   const gestao = ['Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'].includes(usuario.funcao);
   const [perf, setPerf] = useState(null);
   const [cfgMsg, setCfgMsg] = useState('');
@@ -1099,6 +1100,8 @@ function PerfumistaPainel({ API, usuario, lojas, mes, ano, setMes, setAno, onSta
 
   useEffect(() => { API.get('/regras/premiacao-pct').then(r => setPerf(r.data.perfumista || null)).catch(() => {}); }, [API]);
   useEffect(() => { if (!lojaId && lojas.length) setLojaId(lojas[0].id); }, [lojas, lojaId]);
+  // avisa o pai da loja escolhida, p/ a seção da equipe (Passo 2) já abrir na MESMA loja (Joe 2026-12-10)
+  useEffect(() => { if (onLoja && lojaId) onLoja(lojaId); }, [lojaId, onLoja]);
 
   const carregar = useCallback(() => {
     if (!lojaId) return;
