@@ -489,7 +489,7 @@ router.get('/perfumistas', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'G
 // pra deduzir o vendido a partir do %). O acompanhamento aparece assim que a meta é
 // lançada — NÃO depende mais do aceite (Joe 2026-12-05); o aceite da premiação (selfie/
 // termo) continua disponível, mas opcional, e não trava a visualização.
-router.get('/minhas', async (req, res) => {
+router.get('/minhas', router.minhasHandler = async (req, res) => {
   const eid = req.usuario.empresa_id, uid = req.usuario.id;
   const linhas = db.prepare(`SELECT m.*, l.nome as loja_nome, camp.nome_campanha as campanha_nome
     FROM metas m LEFT JOIN lojas l ON l.id=m.loja_id

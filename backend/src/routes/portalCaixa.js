@@ -254,7 +254,7 @@ router.get('/meu-resumo', exigePortal, async (req, res) => {
     const byDia = {}; js.forEach(j => { if (j.ref_data) { (byDia[j.ref_data] = byDia[j.ref_data] || []).push(j); } });
     diferencas.forEach(d => { if (byDia[d.data] && byDia[d.data].length) d.justificativa = byDia[d.data][0].texto; });
   } catch (e) { /* sem tabela: segue */ }
-  res.json({ ok: true, nome: s.nome, opNome: opNome || s.nome, papel: s.papel, loja_id: s.loja_id, periodo: { ini, fim }, dataMinima: dmin,
+  res.json({ ok: true, nome: s.nome, opNome: opNome || s.nome, papel: s.papel, loja_id: s.loja_id, colaborador_id: s.colaborador_id, periodo: { ini, fim }, dataMinima: dmin,
     pontos: { saldo, periodo: pontosPeriodo, lancamentos: lanc },
     diferencas, resumoDif, diferencaCobrar, pontosPeriodo, regrasAuto, lojasOperou, erpVinculado: uids.size > 0 });
 });
@@ -552,5 +552,21 @@ router.get('/meu-premio', exigePortal, async (req, res) => {
     res.json({ ok: true, nome: s.nome, primeiro_nome: String(s.nome || '').split(' ')[0], mes, ano, ...premio });
   } catch (e) { console.error('[portalCaixa/meu-premio]', e.message); res.status(500).json({ ok: false, erro: 'Falha ao montar o acompanhamento de vendas.' }); }
 });
+
+// ── "MEUS ALVOS" rico no portal unificado — reaproveita os MESMOS handlers do app autenticado,
+//    montando req.usuario a partir da sessão do portal (CPF). Traz rankings/competições/PBM iguais. (Joe 2026-12-10)
+function usuarioDaSessao(s) {
+  return { empresa_id: EMP, id: s.colaborador_id, loja_id: s.loja_id, nome: s.nome,
+    funcao: s.papel === 'gerente' ? 'Gerente' : 'Vendedor',
+    premiacao_gestao: s.papel === 'gerente' ? 'gerente' : null };
+}
+// resolve o handler em TEMPO DE REQUEST (require lazy) → sem risco de require circular na carga.
+const comoUsuario = (mod, fn) => (req, res) => { req.usuario = usuarioDaSessao(req.portal); return require(mod)[fn](req, res); };
+router.get('/metas-minhas', exigePortal, comoUsuario('./metas', 'minhasHandler'));
+router.get('/competicoes-minhas', exigePortal, comoUsuario('./competicoes', 'minhasHandler'));
+router.get('/competicoes/:id/ranking', exigePortal, comoUsuario('./competicoes', 'rankingHandler'));
+router.get('/minha-posicao', exigePortal, comoUsuario('./certificados', 'minhaPosicaoHandler'));
+router.get('/meu-pbm', exigePortal, comoUsuario('./vendas', 'meuPbmHandler'));
+router.post('/pbm-justificar', exigePortal, comoUsuario('./vendas', 'pbmJustificarHandler'));
 
 module.exports = router;

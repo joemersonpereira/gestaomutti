@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import MinhasMetas from './MinhasMetas';
 
 // Página PÚBLICA (sem login) — portal do caixa/gerente por CPF. URL: /portal-caixa.
 // Backend: /api/portal (acesso por CPF → token). CAIXA vê pontos + diferenças; GERENTE vê os caixas
@@ -7,8 +8,6 @@ const MARCA = '#0E7C5A';
 const soDig = s => String(s || '').replace(/\D/g, '');
 const fmtCpf = v => soDig(v).slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
 const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
-const brl0 = v => 'R$ ' + Math.round(Number(v) || 0).toLocaleString('pt-BR');
-const num = v => (Number(v) || 0).toLocaleString('pt-BR');
 const dataBr = s => s ? String(s).slice(0, 10).split('-').reverse().join('/') : '';
 const inp = { width: '100%', border: '1px solid #d7dee0', borderRadius: 10, padding: '11px 12px', fontSize: 15, boxSizing: 'border-box' };
 const TK = { get: () => { try { return sessionStorage.getItem('portalcx') || ''; } catch { return ''; } }, set: t => { try { t ? sessionStorage.setItem('portalcx', t) : sessionStorage.removeItem('portalcx'); } catch { /* */ } } };
@@ -40,7 +39,7 @@ export default function PortalCaixa() {
     <div style={wrap}><div style={card}>
       <div style={{ background: `linear-gradient(100deg,${MARCA},#0b6e59)`, color: '#fff', padding: '22px' }}>
         <div style={{ fontSize: 13, opacity: .9 }}>Grupo Mutti</div>
-        <h1 style={{ fontSize: 22, margin: '4px 0 2px' }}>Portal do Colaborador</h1>
+        <h1 style={{ fontSize: 22, margin: '4px 0 2px' }}>Meus Alvos</h1>
         <p style={{ fontSize: 13.5, margin: 0, opacity: .92 }}>Entre com seu CPF. Você vê suas vendas, metas e premiação; quem é caixa também vê suas diferenças, e o gerente, a loja.</p>
       </div>
       <div style={{ padding: 20, display: 'grid', gap: 13 }}>
@@ -85,7 +84,7 @@ function PortalLogado({ token, sessao, setSessao, onExpira, onSair, card, wrap }
     <div style={wrap}>
       <div style={{ ...card }}>
         <div style={{ background: `linear-gradient(100deg,${MARCA},#0b6e59)`, color: '#fff', padding: '16px 20px', display: 'flex', alignItems: 'center' }}>
-          <div><div style={{ fontSize: 12, opacity: .9 }}>Portal do Colaborador</div><div style={{ fontSize: 18, fontWeight: 800 }}>{sessao?.nome || resumo?.nome || '—'}</div></div>
+          <div><div style={{ fontSize: 12, opacity: .9 }}>Meus Alvos</div><div style={{ fontSize: 18, fontWeight: 800 }}>{sessao?.nome || resumo?.nome || '—'}</div></div>
           <button onClick={onSair} style={{ marginLeft: 'auto', background: 'rgba(255,255,255,.2)', color: '#fff', border: 'none', borderRadius: 8, padding: '6px 11px', fontSize: 12.5, cursor: 'pointer' }}>sair</button>
         </div>
         <div style={{ padding: '26px 20px', textAlign: 'center' }}>
@@ -118,7 +117,7 @@ function PortalLogado({ token, sessao, setSessao, onExpira, onSair, card, wrap }
       {aba === 'faturamento' ? <FaturamentoView key={'fat' + recarga} token={token} papel={papel} Topo={Topo} trata={trata} card={card} />
         : aba === 'operacao' && papel === 'gerente' ? <GerenteView key={'ger' + recarga} token={token} sessao={sessao} Topo={Topo} trata={trata} card={card} />
         : aba === 'caixa' ? <CaixaView key={'cx' + recarga} resumo={resumo} token={token} Topo={Topo} />
-        : aba === 'alvos' ? <AcompanhamentoView key={'alv' + recarga} token={token} Topo={Topo} trata={trata} card={card} />
+        : aba === 'alvos' ? <MeusAlvosView key={'alv' + recarga} token={token} sessao={sessao} resumo={resumo} Topo={Topo} />
         : <div style={{ ...card, padding: 18, color: '#94a3b8', fontSize: 13 }}>carregando…</div>}
     </div>
   );
@@ -174,85 +173,27 @@ function FaturamentoView({ token, papel, Topo, trata, card }) {
   </>;
 }
 
-// Acompanhamento de vendas do colaborador (Meus Alvos) — tela PADRÃO do portal unificado, mobile-first. (Joe 2026-12-10)
-function AcompanhamentoView({ token, Topo, trata, card }) {
-  const hoje = new Date();
-  const [mes, setMes] = useState(hoje.toISOString().slice(0, 7));
-  const [d, setD] = useState(null); const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    setLoading(true); const [a, m] = mes.split('-');
-    api('/meu-premio?mes=' + Number(m) + '&ano=' + Number(a), { token })
-      .then(r => { setD(r); setLoading(false); }).catch(e => { setLoading(false); trata(e); });
-  }, [token, mes]); // eslint-disable-line
-  const pf = d && d.perfumista;
-  const KPI = ({ lbl, val, sub, cor }) => (
-    <div style={{ background: '#f8fafc', borderRadius: 10, padding: '12px 14px', flex: 1, minWidth: 120 }}>
-      <div style={{ fontSize: 11.5, color: '#64748b' }}>{lbl}</div>
-      <div style={{ fontSize: 19, fontWeight: 800, color: cor || '#0f172a' }}>{val}</div>
-      {sub && <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 2 }}>{sub}</div>}
-    </div>
-  );
-  const superPct = (d && d.escada_premiacao && d.escada_premiacao.niveis && d.escada_premiacao.niveis[2] && d.escada_premiacao.niveis[2].pct) || 5;
+// "Meus Alvos" dentro do portal unificado: reaproveita o MESMO componente MinhasMetas do app
+// (metas, premiação, escada 3/4/5%, vitaminas, rankings/competições, PBM), alimentado pelos
+// endpoints /portal/* com o token do portal. Nada de painel paralelo. (Joe 2026-12-10)
+function MeusAlvosView({ token, sessao, resumo, Topo }) {
+  const papi = React.useMemo(() => {
+    const map = p => ({
+      '/metas/minhas': '/metas-minhas', '/vendas/meu-premio': '/meu-premio',
+      '/competicoes/minhas': '/competicoes-minhas', '/certificados/minha-posicao': '/minha-posicao',
+      '/vendas/meu-pbm': '/meu-pbm', '/vendas/pbm-justificar': '/pbm-justificar',
+    }[p] || p); // /competicoes/:id/ranking já casa sob o /portal
+    const qs = params => (params && Object.keys(params).length) ? ('?' + Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')) : '';
+    return {
+      get: (p, cfg) => api(map(p) + qs(cfg && cfg.params), { token }).then(data => ({ data })),
+      post: (p, body) => api(map(p), { method: 'POST', body, token }).then(data => ({ data })),
+    };
+  }, [token]);
+  const papel = sessao?.papel || resumo?.papel;
+  const usuario = { id: resumo?.colaborador_id || null, loja_id: sessao?.loja_id || resumo?.loja_id || null, nome: sessao?.nome || resumo?.nome || '', funcao: papel === 'gerente' ? 'Gerente' : 'Vendedor', premiacao_gestao: papel === 'gerente' ? 'gerente' : null };
   return <>
-    <Topo>
-      <label style={{ fontSize: 12.5, fontWeight: 600 }}>Mês <input type="month" value={mes} max={hoje.toISOString().slice(0, 7)} onChange={e => setMes(e.target.value)} style={{ ...inp, width: 'auto', display: 'inline-block', marginLeft: 6 }} /></label>
-      <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Seu acompanhamento de vendas, metas e premiação — ao vivo do Alpha 7.</div>
-    </Topo>
-    {loading ? <div style={{ ...card, padding: 18, color: '#94a3b8', fontSize: 13 }}>carregando suas vendas…</div>
-      : !d || d.ok === false ? <div style={{ ...card, padding: 16, color: '#b45309', background: '#fff7ed', fontSize: 13 }}>⚠️ {(d && d.erro) || 'Acompanhamento indisponível agora.'}</div>
-        : d.tem === false ? <div style={{ ...card, padding: 16, color: '#64748b', fontSize: 13 }}>Seu cadastro ainda não está vinculado ao vendedor do Alpha 7, ou não há meta lançada para você neste mês. Fale com o gerente.</div>
-          : <>
-            <div style={{ ...card, padding: 16 }}>
-              <div style={{ fontSize: 12, color: '#64748b' }}>💰 Premiação prevista no mês</div>
-              <div style={{ fontSize: 28, fontWeight: 800, color: MARCA }}>{brl(d.total_previsto)}</div>
-              {d.deixa_de_ganhar > 0 && <div style={{ fontSize: 11.5, color: '#B7791F', marginTop: 2 }}>Você está deixando {brl(d.deixa_de_ganhar)} na mesa — dá pra subir de faixa.</div>}
-            </div>
-            {d.meta_rs > 0 ? (
-              <div style={{ ...card, padding: 16 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🎯 Sua meta de venda</div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <KPI lbl="Vendido" val={brl0(d.vendido_rs)} sub={d.pct_meta != null ? <b style={{ color: (d.pct_meta >= 100 ? '#15803d' : '#b45309') }}>{d.pct_meta}% da meta</b> : ''} cor={MARCA} />
-                  <KPI lbl="Falta p/ meta" val={d.falta_meta_rs > 0 ? brl0(d.falta_meta_rs) : '✓ batida'} sub={d.falta_meta_rs > 0 && d.meta_dia_rs ? `~${brl0(d.meta_dia_rs)}/dia útil` : `meta ${brl0(d.meta_rs)}`} cor={d.falta_meta_rs > 0 ? '#b45309' : '#15803d'} />
-                  <KPI lbl="Faixa premiação" val={(d.premiacao_pct || 0) + '%'} sub={d.indicadores_trava_ok ? 'indicadores ok' : 'falta indicador'} cor={(d.premiacao_pct || 0) >= superPct ? '#7c3aed' : '#15803d'} />
-                </div>
-                {d.falta_meta_rs > 0 && d.meta_dia_rs ? <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8 }}>Pra bater, venda <b>~{brl0(d.meta_dia_rs)}/dia útil</b> no que falta do mês. Super meta: {brl0(d.super_rs)}.</div> : null}
-              </div>
-            ) : (
-              <div style={{ ...card, padding: 16 }}>
-                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>🎯 Sua venda no mês</div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <KPI lbl="Vendido (todos os grupos)" val={brl0(d.vendido_rs)} cor={MARCA} />
-                  <KPI lbl="Faixa premiação" val={(d.premiacao_pct || 0) + '%'} sub={d.indicadores_trava_ok ? 'indicadores ok' : 'falta indicador'} cor={(d.premiacao_pct || 0) >= superPct ? '#7c3aed' : '#15803d'} />
-                </div>
-                {pf && <div style={{ fontSize: 11.5, color: '#9d174d', marginTop: 8 }}>Sua meta é de <b>perfumaria</b> — é ela que baliza sua premiação. Veja abaixo 👇</div>}
-              </div>
-            )}
-            {pf && <div style={{ ...card, padding: 16, border: '1px solid #fbcfe8' }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10, color: '#9d174d' }}>💄 Perfumaria (sua meta de perfumista)</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <KPI lbl="Vendido perfumaria" val={brl0(pf.venda_grupos)} sub={pf.pct_meta_grupos != null ? <b style={{ color: (pf.pct_meta_grupos >= 100 ? '#15803d' : '#b45309') }}>{pf.pct_meta_grupos}% da meta</b> : ''} cor="#9d174d" />
-                <KPI lbl="Falta p/ meta" val={pf.falta_grupos > 0 ? brl0(pf.falta_grupos) : '✓ batida'} sub={pf.falta_grupos > 0 && pf.ritmo_dia ? `~${brl0(pf.ritmo_dia)}/dia útil` : `meta ${brl0(pf.meta_grupos)}`} cor={pf.falta_grupos > 0 ? '#b45309' : '#15803d'} />
-                <KPI lbl="Premiação grupos" val={(pf.premiacao_grupos_pct || 0) + '%'} sub={brl(pf.premiacao_grupos_valor)} cor="#9d174d" />
-              </div>
-              {pf.tem_meta && pf.falta_grupos > 0 && pf.ritmo_dia ? <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 8 }}>Pra bater a meta de perfumaria, venda <b>~{brl0(pf.ritmo_dia)}/dia útil</b> de perfumaria no que falta do mês.</div> : null}
-              {!pf.tem_meta && <div style={{ fontSize: 11.5, color: '#B7791F', marginTop: 8 }}>Sem meta de perfumista lançada neste mês.</div>}
-            </div>}
-            {Array.isArray(d.indicadores) && d.indicadores.length > 0 && <div style={{ ...card, padding: 16 }}>
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 10 }}>📋 Seus indicadores</div>
-              <div style={{ display: 'grid', gap: 6 }}>{d.indicadores.map(ind => {
-                const temMeta = ind.meta != null && ind.meta !== '';
-                const ok = ind.indicador === 'conduta' ? (ind.realizado >= 100 ? null : false) : (temMeta ? Number(ind.realizado) >= Number(ind.meta) : null);
-                const perc = /identif|pbm|conduta|cadastro/i.test(ind.indicador);
-                const fmt = v => v == null ? '—' : (perc ? (Math.round(v * 10) / 10) + '%' : num(v));
-                return <div key={ind.indicador} style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 8, padding: '9px 12px' }}>
-                  <div style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{ind.label}</div>
-                  <div style={{ fontSize: 13.5, fontWeight: 800, color: ok == null ? '#334155' : ok ? '#15803d' : '#C0392B' }}>{fmt(ind.realizado)}{ok != null ? (ok ? ' ✓' : ' ▲') : ''}</div>
-                  {temMeta && <div style={{ fontSize: 10, color: '#94a3b8', minWidth: 52, textAlign: 'right' }}>meta {fmt(ind.meta)}</div>}
-                </div>;
-              })}</div>
-              {d.indicadores_trava_ok === false && <div style={{ fontSize: 11.5, color: '#B7791F', marginTop: 8 }}>⚠️ Falta bater algum indicador — a premiação fica no piso até liberar.</div>}
-            </div>}
-          </>}
+    <Topo><div style={{ fontSize: 12, color: '#64748b' }}>Seu acompanhamento de vendas, metas e premiação — ao vivo do Alpha 7.</div></Topo>
+    <MinhasMetas embutido semAceite api={papi} usuario={usuario} />
   </>;
 }
 

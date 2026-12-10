@@ -74,7 +74,7 @@ router.post('/auto/caixa-sem-erro', exigePerfil('Tesouraria', 'Supervisor', 'Ges
 });
 
 // GET /certificados/minha-posicao?mes=&ano= — posição do PRÓPRIO colaborador no mês (não expõe os demais)
-router.get('/minha-posicao', (req, res) => {
+router.get('/minha-posicao', router.minhaPosicaoHandler = (req, res) => {
   const hoje = new Date();
   const ano = parseInt(req.query.ano) || hoje.getFullYear();
   const mes = parseInt(req.query.mes) || (hoje.getMonth() + 1);

@@ -52,7 +52,7 @@ router.get('/', (req, res) => {
 
 // GET /competicoes/minhas — competições ATIVAS e VIGENTES p/ o colaborador logado (página do vendedor).
 // Filtra por status='ativa', hoje dentro do período, e loja do colaborador no escopo (lojas_sel vazio = todas).
-router.get('/minhas', (req, res) => {
+router.get('/minhas', router.minhasHandler = (req, res) => {
   const { empresa_id, loja_id } = req.usuario;
   const hoje = new Date().toISOString().slice(0, 10);
   const rows = db.prepare(`SELECT * FROM competicao WHERE empresa_id=? AND status='ativa'
@@ -141,7 +141,7 @@ router.get('/aux/grupos-remarcacao', async (req, res) => {
 });
 
 // GET /competicoes/:id/ranking — apura o pódio/ranking ao vivo do ERP (vendedor e/ou gerente)
-router.get('/:id/ranking', async (req, res) => {
+router.get('/:id/ranking', router.rankingHandler = async (req, res) => {
   const r = db.prepare('SELECT * FROM competicao WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
   if (!r) return res.status(404).json({ erro: 'Competição não encontrada.' });
   try {

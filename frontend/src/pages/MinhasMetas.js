@@ -17,8 +17,12 @@ const EXPLICA = {
   conduta: { significa: 'Sua conduta no mês: começa em 100 e cai a cada ocorrência lançada pelo supervisor (atraso/horário, tarefa atrasada, etc.).', medido: '100 menos a soma das deduções das ocorrências do mês.', calculado: 'Lançada pelo supervisor na Supervisão › Conduta; já conta no ato. Deixa de contar só se a ocorrência for excluída.', acesso: 'Sistema — módulo de Supervisão.', premia: 'Entra na trava da premiação: precisa chegar à tolerância, senão a premiação fica no piso (3%).' },
 };
 
-export default function MinhasMetas({ embutido = false }) {
-  const { API, usuario } = useAuth();
+// api/usuario podem vir por prop (portal do colaborador, por CPF) ou do contexto (app autenticado).
+// semAceite esconde o botão de aceite do termo (no portal não há o fluxo de selfie/termo). (Joe 2026-12-10)
+export default function MinhasMetas({ embutido = false, api: apiProp, usuario: usuarioProp, semAceite = false }) {
+  const ctx = useAuth() || {};
+  const API = apiProp || ctx.API;
+  const usuario = usuarioProp || ctx.usuario || {};
   const [metas, setMetas] = useState([]);
   const [alvo, setAlvo] = useState(null);
   const [premio, setPremio] = useState(null);
@@ -64,7 +68,7 @@ export default function MinhasMetas({ embutido = false }) {
             ) : (
               <div style={{ fontSize: 12, color: '#888', marginTop: 8 }}>Meta lançada — o acompanhamento aparece conforme você vende no mês.</div>
             )}
-            {m.eh_premiacao && !aceita && (
+            {m.eh_premiacao && !aceita && !semAceite && (
               <div style={{ fontSize: 11, color: '#777', marginTop: 10, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 💡 Campanha de premiação — se quiser, registre o aceite do termo (opcional).
                 <button style={{ ...s.btn, marginTop: 0, padding: '4px 10px', fontSize: 12 }} onClick={() => setAlvo(m)}>Aceitar termo</button>

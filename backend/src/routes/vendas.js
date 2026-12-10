@@ -279,7 +279,7 @@ router.montarMeuPremio = montarMeuPremio;
 
 // GET /vendas/meu-pbm?mes=&ano= — itens elegíveis a PBM que o vendedor NÃO passou,
 // com a justificativa já registrada (se houver) e a lista de motivos cadastrados.
-router.get('/meu-pbm', async (req, res) => {
+router.get('/meu-pbm', router.meuPbmHandler = async (req, res) => {
   const { empresa_id, id: userId } = req.usuario;
   const hoje = new Date();
   const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
@@ -295,7 +295,7 @@ router.get('/meu-pbm', async (req, res) => {
 
 // POST /vendas/pbm-justificar — o vendedor registra/atualiza a justificativa de um item.
 // Body: { mes, ano, itemid, vendaid, embalagemid, produto, valor, motivo_id, texto }
-router.post('/pbm-justificar', (req, res) => {
+router.post('/pbm-justificar', router.pbmJustificarHandler = (req, res) => {
   const { empresa_id, id: userId, nome } = req.usuario;
   const b = req.body || {};
   if (!b.itemid) return res.status(400).json({ erro: 'itemid obrigatório' });
