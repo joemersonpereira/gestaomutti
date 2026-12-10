@@ -113,7 +113,6 @@ function GradeView({ API, alvo }) {
   const turnosN = al ? ((al.alertas.find(a => a.tipo === 'turno_descoberto') || {}).itens || []).length : 0;
   const vagasN = al ? ((al.alertas.find(a => a.tipo === 'vagas_descobertas') ? Number((al.alertas.find(a => a.tipo === 'vagas_descobertas').msg.match(/\d+/) || [0])[0]) : 0)) : 0;
   const abonosT = (al && al.abonos) ? al.abonos.total : 0;
-  const sobraN = al ? (al.sobra_dias || 0) : 0;
 
   return (
     <div>
@@ -155,7 +154,6 @@ function GradeView({ API, alvo }) {
         <Kpi label="👥 Pessoas na escala" valor={grade.cel.length} sub={`${grade.lojas.length} loja(s)`} />
         <Kpi label="🕳️ Vagas descobertas" valor={vagasN} cor={vagasN ? CORES.alerta : CORES.ok} sub={vagasN ? 'falta gente no mês' : 'cobertura ok'} />
         <Kpi label="⏰ Turnos descobertos" valor={turnosN} cor={turnosN ? CORES.alerta : CORES.ok} sub="turma sem o mínimo" />
-        <Kpi label="🧍 Gente sobrando" valor={sobraN} cor={sobraN ? CORES.aviso || '#C77700' : CORES.ok} sub={sobraN ? 'dias acima do mínimo' : 'sem sobra'} />
         <Kpi label="⚠️ Alertas graves" valor={gravesN} cor={gravesN ? CORES.alerta : CORES.ok} sub={gravesN ? 'ver lista abaixo' : 'dentro das regras'} />
         <Kpi label="💰 Abonos do mês" valor={`R$ ${abonosT.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`} />
       </KpiGrid>}
