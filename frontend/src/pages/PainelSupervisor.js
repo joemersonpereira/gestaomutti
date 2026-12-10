@@ -198,7 +198,9 @@ function Quebra({ titulo, itens, brl, un }) {
 function AbaCadernos({ API, brl }) {
   const per = usePeriodo('mes_atual');
   const [lojas, setLojas] = useState(''); // CSV ('' = todas)
-  const [dados, setDados] = useState(null);
+  const [sel, setSel] = useState(null);       // cadernos selecionados: null=carregando, []=nenhum
+  const [dados, setDados] = useState(null);   // resultado da apuração (null = ainda NÃO apurado)
+  const [apurando, setApurando] = useState(false);
   const [erro, setErro] = useState(false);
   const [gerindo, setGerindo] = useState(false);
   const [aberto, setAberto] = useState(null);   // caderno_id expandido (drill-down loja/vendedor/caixa)
@@ -210,20 +212,22 @@ function AbaCadernos({ API, brl }) {
     return p;
   }, [per.params, lojas]);
 
-  const carregar = useCallback(() => {
-    if (!per.params) return; // custom sem datas
-    setDados(null); setErro(false); setAberto(null); setDet({});
-    // 1º descobre a SELEÇÃO (barato, sem ERP). Só apura a venda se houver caderno selecionado —
-    // nada de ficar "Apurando…" sem seleção. (Joe 2026-12-10)
-    API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 }).then(r => {
-      const sel = (r.data && r.data.selecionados) || [];
-      if (!sel.length) { setDados({ sem_selecao: true, cadernos: [], total: { valor: 0, unidades: 0 } }); return; }
-      // tem seleção → apura, com TETO de tempo no cliente (30s) pra nunca travar no spinner
-      API.get('/painel/sup-cadernos/venda', { params: paramsAtuais(), timeout: 30000 })
-        .then(r2 => setDados(r2.data)).catch(() => setErro(true));
-    }).catch(() => setErro(true));
+  // Abrir a aba (ou trocar período/loja) carrega SÓ a seleção (banco local, sem ERP) e NÃO apura.
+  // A apuração só roda quando o usuário manda — botão Apurar ou ao salvar a seleção. (Joe 2026-12-10)
+  const carregarSel = useCallback(() => {
+    setSel(null); setDados(null); setErro(false); setApurando(false); setAberto(null); setDet({});
+    API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 })
+      .then(r => setSel((r.data && r.data.selecionados) || []))
+      .catch(() => setSel([]));
+  }, [API]);
+  useEffect(() => { carregarSel(); }, [carregarSel, per.params, lojas]);
+
+  const apurar = useCallback(() => {
+    if (!per.params) return;
+    setDados(null); setErro(false); setApurando(true); setAberto(null); setDet({});
+    API.get('/painel/sup-cadernos/venda', { params: paramsAtuais(), timeout: 30000 })
+      .then(r => setDados(r.data)).catch(() => setErro(true)).then(() => setApurando(false));
   }, [API, per.params, paramsAtuais]);
-  useEffect(() => { carregar(); }, [carregar]);
 
   const abrir = (cadId) => {
     if (aberto === cadId) { setAberto(null); return; }
@@ -246,20 +250,34 @@ function AbaCadernos({ API, brl }) {
         <button onClick={() => setGerindo(true)} style={{ ...s.tab, marginLeft: 'auto' }}>⚙️ Selecionar cadernos</button>
       </div>
 
-      {gerindo && <GerirCadernos API={API} onFechar={salvou => { setGerindo(false); if (salvou) carregar(); }} />}
+      {gerindo && <GerirCadernos API={API} onFechar={salvou => { setGerindo(false); if (salvou) { carregarSel(); apurar(); } }} />}
 
       {erro && <div style={{ ...s.card, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <span style={{ color: '#b45309' }}>⚠️ Não consegui apurar a venda por caderno agora (ERP fora ou lento).</span>
-        <button onClick={carregar} style={{ ...s.tab, marginLeft: 'auto' }}>🔄 Tentar de novo</button>
+        <button onClick={apurar} style={{ ...s.tab, marginLeft: 'auto' }}>🔄 Tentar de novo</button>
       </div>}
-      {!erro && !dados && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando venda por caderno…</div>}
-      {dados && dados.sem_selecao && (
+      {!erro && apurando && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando venda por caderno…</div>}
+      {!erro && !apurando && sel === null && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando seleção…</div>}
+      {!erro && !apurando && !dados && sel && !sel.length && (
         <div style={{ ...s.card, textAlign: 'center', color: '#64748b', padding: '26px 1rem' }}>
           <div style={{ fontSize: 15, fontWeight: 700 }}>Nenhum caderno selecionado</div>
-          <div style={{ fontSize: 12.5, marginTop: 4 }}>Clique em <b>⚙️ Selecionar cadernos</b> e escolha quais cadernos de oferta acompanhar aqui.</div>
+          <div style={{ fontSize: 12.5, marginTop: 4 }}>Clique em <b>⚙️ Selecionar cadernos</b> e escolha 1 ou mais cadernos de oferta para apurar.</div>
         </div>
       )}
-      {dados && !dados.sem_selecao && (
+      {!erro && !apurando && !dados && sel && sel.length > 0 && (
+        <div style={{ ...s.card, padding: '18px 1rem' }}>
+          <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>{sel.length} caderno{sel.length > 1 ? 's' : ''} selecionado{sel.length > 1 ? 's' : ''}:</div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+            {sel.map(c => <span key={c.id} style={{ fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 14, background: '#f1f9f5', border: '1px solid #cdeadd', color: '#1E874B' }}>{c.nome}</span>)}
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button onClick={apurar} style={{ ...s.tab, ...s.tabOn, fontSize: 14, padding: '9px 18px' }}>📊 Apurar venda</button>
+            <button onClick={() => setGerindo(true)} style={{ ...s.tab }}>⚙️ Mudar cadernos</button>
+            <span style={{ fontSize: 11.5, color: '#94a3b8' }}>só apura quando você clicar — não roda sozinho.</span>
+          </div>
+        </div>
+      )}
+      {!erro && !apurando && dados && (
         <>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
             <KPI n={brl(dados.total.valor)} label={`Venda dos cadernos${dados.periodo ? ` · ${dados.periodo.de} → ${dados.periodo.ate}` : ''}`} />
