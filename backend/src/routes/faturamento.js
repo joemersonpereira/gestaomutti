@@ -290,13 +290,20 @@ router.get('/metas-equipe', async (req, res) => {
     // gerência só enxerga a própria loja (ignora o seletor); gestão escolhe rede/loja
     const lojaEff = ehGestao ? (req.query.loja || '') : (u.loja_id || '');
     // cache manual pela loja EFETIVA (o middleware fatCache keya pela querystring e vazaria entre gerentes)
-    const qCache = { b: 'equipe', loja: lojaEff, canal, base: baseTempo, dias: req.query.dias || '', ini: req.query.ini || '', fim: req.query.fim || '', forcar: req.query.forcar };
+    // chave de cache ESTÁVEL (por competência/dia), não pela janela crua — assim o snapshot do mês é
+    // reencontrado no fallback quando o ERP cai, e as metas já lançadas continuam aparecendo. (Joe 2026-12-10)
+    const comp = (req.query.fim && /^\d{4}-\d{2}/.test(req.query.fim)) ? String(req.query.fim).slice(0, 7) : new Date().toISOString().slice(0, 7);
+    const diaKey = baseTempo === 'dia' ? (req.query.ini || req.query.fim || '') : '';
+    const qCache = { b: 'equipe', loja: lojaEff, canal, base: baseTempo, comp, dia: diaKey, forcar: req.query.forcar };
     empRef = emp; qCacheRef = qCache;
     const hit = cacheLer('fat', emp, qCache);
     if (hit) return res.json(hit.payload);
     const fat = await faturamento(emp, { lojaId: lojaEff, dias: req.query.dias, ini: req.query.ini || '', fim: req.query.fim || '', canal: req.query.canal });
-    if (fat.erp === false) return res.json({ erp: false, vendedores: [] });
-    const comp = (req.query.fim && /^\d{4}-\d{2}/.test(req.query.fim)) ? String(req.query.fim).slice(0, 7) : new Date().toISOString().slice(0, 7);
+    if (fat.erp === false) {
+      // ERP fora: serve o ÚLTIMO salvo (metas + venda da última conexão), avisado — em vez de tela cega.
+      try { const st = cacheLerStale('fat', emp, qCache); if (st) return res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: 'ERP indisponível' })); } catch (_) { /* sem snapshot */ }
+      return res.json({ erp: false, vendedores: [] });
+    }
     // metas de TODOS os vendedores de uma vez (competência pedida + padrão), resolvendo a efetiva em memória
     const rows = db.prepare(`SELECT alvo, competencia, indicador, meta FROM faturamento_meta
         WHERE empresa_id=? AND canal=? AND escopo='vendedor' AND competencia IN (?, '')`).all(emp, canal, comp);
