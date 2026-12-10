@@ -328,18 +328,16 @@ function GerirCadernos({ API, onFechar }) {
   const [msg, setMsg] = useState('');
   const [fonte, setFonte] = useState(null); // {stale, atualizado_em, erro} — estado do ERP p/ explicar na tela
   useEffect(() => {
-    // Lista do ERP vem de /vendas/cadernos-oferta — o MESMO endpoint que a tela de Competições usa
-    // e que JÁ funciona. Seleção vem do banco local. ERP fora → serve o último salvo (com horário). (Joe 2026-12-10)
-    Promise.all([
-      API.get('/vendas/cadernos-oferta', { timeout: 25000 }).then(r => ({ cadernos: r.data.cadernos || [], cache: r.data.cache })).catch(() => ({ cadernos: [], erro: true })),
-      API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 }).then(r => r.data.selecionados || []).catch(() => []),
-    ]).then(([d1, selec]) => {
-      setDisp(d1.cadernos);
-      setFonte({ stale: !!(d1.cache && d1.cache.stale), atualizado_em: d1.cache && d1.cache.atualizado_em, erro: !!d1.erro });
-      const s0 = new Set(selec.map(x => String(x.id)));
-      const nm = {}; selec.forEach(x => { nm[String(x.id)] = x.nome; }); d1.cadernos.forEach(x => { nm[String(x.id)] = x.nome; });
-      setSel(s0); setNomes(nm);
-    });
+    // Lista do ERP: chamada PURA a /vendas/cadernos-oferta — EXATAMENTE como a tela de Competições
+    // (Gamificação), que funciona. SEM timeout (ERP lento não corta) e DESACOPLADA da seleção: a lista
+    // aparece assim que chega, não espera o resto. ERP fora → o cache serve o último salvo. (Joe 2026-12-10)
+    API.get('/vendas/cadernos-oferta')
+      .then(r => { setDisp(r.data.cadernos || []); setFonte({ stale: !!(r.data.cache && r.data.cache.stale), atualizado_em: r.data.cache && r.data.cache.atualizado_em, erro: false }); setNomes(nm => { const m = { ...nm }; (r.data.cadernos || []).forEach(x => { m[String(x.id)] = x.nome; }); return m; }); })
+      .catch(() => { setDisp([]); setFonte({ erro: true }); });
+    // Seleção (banco local) — independente; só marca os já escolhidos.
+    API.get('/painel/sup-cadernos', { params: { so_selecao: 1 } })
+      .then(r => { const selec = r.data.selecionados || []; setSel(new Set(selec.map(x => String(x.id)))); setNomes(nm => { const m = { ...nm }; selec.forEach(x => { m[String(x.id)] = x.nome; }); return m; }); })
+      .catch(() => {});
   }, [API]);
   const qdo = s => { s = String(s || ''); return s.length >= 16 ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : s; };
   const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
