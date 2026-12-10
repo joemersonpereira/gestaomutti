@@ -345,6 +345,40 @@ router.get('/metas-equipe', async (req, res) => {
         pctMeta: metaVenda ? Math.round(v.venda / metaVenda * 100) : null,
         faixa, faixaPct, premiacaoBase, premio: Math.round(premiacaoBase * (faixaPct || 0) / 100), bateuMeta, bateuSuper };
     }).sort((a, b) => b.venda - a.venda);
+    // ── Perfumistas: a meta/venda delas é a de PERFUMISTA (grupos de perfumaria do MÊS), não a venda
+    // geral. Para quem é perfumista e tem meta perfumista lançada no mês, sobrepõe meta+venda na base de
+    // perfumaria (sempre mensal — a meta da perfumista é mensal por natureza). (Joe 2026-12-10)
+    try {
+      const perfRows = lojaEff
+        ? db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND perfumista=1 AND ativo=1 AND loja_id=?`).all(emp, lojaEff)
+        : db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND perfumista=1 AND ativo=1`).all(emp);
+      const perfSet = new Set(perfRows.map(r => r.id));
+      if (perfSet.size) {
+        const { resolverGruposPerfumista } = require('../lib/gruposVenda');
+        const vendasErp = require('../lib/vendasErp');
+        for (const v of vendedores) {
+          if (!v.colaboradorId || !perfSet.has(v.colaboradorId)) continue;
+          v.perfumista = true;
+          const pm = db.prepare(`SELECT valor_meta, valor_super_meta, grupos_sel FROM metas
+            WHERE empresa_id=? AND colaborador_id=? AND mes=? AND ano=? AND modo='perfumista'
+            ORDER BY criado_em DESC LIMIT 1`).get(emp, v.colaboradorId, mes, ano);
+          if (!pm) { v.perfSemMeta = true; continue; } // perfumista sem meta perfumista lançada no mês
+          const gk = resolverGruposPerfumista(emp, v.colaboradorId, pm.grupos_sel);
+          let vendaPerf = v.venda;
+          try { const g = await vendasErp.vendasGruposVendedor(v.colaboradorId, mes, ano); vendaPerf = gk.reduce((a, k) => a + (Number(g[k]) || 0), 0); } catch (_) { /* ERP fora: mantém a venda que já tinha */ }
+          const metaPf = Number(pm.valor_meta) || null, superPf = Number(pm.valor_super_meta) || null;
+          v.venda = Math.round(vendaPerf); v.perfBaseMes = true;
+          v.metaVenda = metaPf; v.metaSuper = superPf;
+          v.bateuMeta = metaPf != null && v.venda >= metaPf;
+          v.bateuSuper = superPf != null && v.venda >= superPf;
+          v.faixa = v.bateuSuper ? 'super' : v.bateuMeta ? 'meta' : 'abaixo';
+          v.faixaPct = v.bateuSuper ? superP : v.bateuMeta ? metaP : base;
+          v.pctMeta = metaPf ? Math.round(v.venda / metaPf * 100) : null;
+          v.premio = Math.round((v.premiacaoBase || 0) * (v.faixaPct || 0) / 100);
+        }
+        vendedores.sort((a, b) => b.venda - a.venda);
+      }
+    } catch (e) { console.error('[metas-equipe] perfumista:', e.message); /* segue com a meta geral */ }
     // ── Caixas (premiação por KITS, por FAIXA de unidades) — Joe 2026-12-05 ──
     // Mesma regra do Fechamento (Pagamento): kits_qtd ao vivo do ERP (basesErp) + faixa cadastrável
     // (>= kit_min → kit_alto; senão kit_baixo). Mensal por natureza (usa a competência do período).
