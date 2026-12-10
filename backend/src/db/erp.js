@@ -105,37 +105,47 @@ async function voltarAoPrincipal() {
   if (velho) velho.end().catch(() => {});
 }
 
+// Disjuntor (circuit breaker): quando o ERP cai, a PRIMEIRA consulta falha devagar (conexão+fallbacks),
+// mas as SEGUINTES precisam falhar NA HORA — senão uma tela com 5 consultas soma 5×18s e estoura o proxy
+// ("Network Error", tela cega). Enquanto Date.now() < indisponivelAte, erpQuery falha instantâneo. Uma
+// consulta bem-sucedida fecha o disjuntor. (Joe 2026-12-10)
+let indisponivelAte = 0;
+
 // Executa a query de verdade no Postgres (sem cache). Mesma lógica de fallback de usuário de antes.
 async function erpQueryDireto(sql, params = []) {
   if (!habilitado()) throw new Error('ERP desabilitado (ERP_ENABLED=false).');
+  // Disjuntor aberto: ERP acabou de falhar → falha rápido sem pendurar (cache serve o último salvo).
+  if (indisponivelAte && Date.now() < indisponivelAte) throw new Error('ERP indisponível no momento (tentando reconectar).');
   // Auto-cura: se estamos num reserva há mais que o cooldown, tenta o principal de novo.
   if (ativo > 0 && desdeTroca && (Date.now() - desdeTroca) > RECUPERA_MS) {
     await voltarAoPrincipal();
   }
   let ultimoErro;
   // Teto TOTAL da consulta (conexão+fallbacks): se o ERP está fora, falha rápido em vez de pendurar
-  // ~60-80s (3 usuários × timeout) e estourar o proxy ("Network Error" na tela). Assim a rota volta
-  // a tempo e o cache serve o último dado salvo. Cabível por env (ERP_DEADLINE_MS). (Joe 2026-12-10)
+  // ~60-80s (3 usuários × timeout). Cabível por env (ERP_DEADLINE_MS). (Joe 2026-12-10)
   const prazoFinal = Date.now() + (Number(process.env.ERP_DEADLINE_MS) || 18000);
   // +1 tentativa para o caso de outra query concorrente já ter trocado de usuário.
   for (let tentativa = 0; tentativa <= USUARIOS.length; tentativa++) {
-    if (Date.now() > prazoFinal) throw ultimoErro || new Error('ERP sem resposta (teto de tempo atingido)');
+    if (Date.now() > prazoFinal) { ultimoErro = ultimoErro || new Error('ERP sem resposta (teto de tempo atingido)'); break; }
     const idxAntes = ativo;
     try {
       const p = await garantirPool();
       const r = await p.query(sql, params);
+      indisponivelAte = 0; // voltou a responder → fecha o disjuntor
       return r.rows;
     } catch (e) {
       ultimoErro = e;
-      if (!ehErroConexao(e.message)) throw e;
+      if (!ehErroConexao(e.message)) throw e; // erro de SQL (não é queda): não abre o disjuntor
       // Se uma query concorrente já avançou o usuário, apenas retenta no novo pool.
       if (ativo > idxAntes) continue;
       // Senão, tenta avançar para o próximo usuário nós mesmos.
       if (await trocarUsuario()) continue;
-      throw e;
+      break;
     }
   }
-  throw ultimoErro;
+  // Saiu do laço por falha de conexão/sem resposta → abre o disjuntor p/ as próximas falharem rápido.
+  indisponivelAte = Date.now() + (Number(process.env.ERP_BREAKER_MS) || 15000);
+  throw ultimoErro || new Error('ERP sem resposta.');
 }
 
 // ── Cache em memória ─────────────────────────────────────────────────────

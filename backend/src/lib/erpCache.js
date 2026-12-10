@@ -41,19 +41,34 @@ function ler(base, empresaId, q) {
   try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em, stale: false }; } catch { return null; }
 }
 
+// Params de DATA (janela do período): mudam a chave todo dia. Pra ter um "último bom" por filtro que
+// NÃO depende da data, a gente ignora esses na chave estável. (Joe 2026-12-10)
+const PARAMS_DATA = new Set(['ini', 'fim', 'ate', 'rini', 'rfim', 'data', 'dataInicial', 'dataFinal', 'dataInicio',
+  'posicao', 'competencia', 'mesAno', 'ano', 'mes', 'meses', 'dias', 'desde', 'ini1', 'fim1', 'ini2', 'fim2']);
+// Chave "último bom" do filtro: mesma base/empresa/filtros, SEM a janela de data. Um só snapshot por
+// combinação de filtros, sempre o mais recente — pra nunca deixar a tela cega quando a data muda.
+function chaveEstavel(base, empresaId, q) {
+  const qs = Object.keys(q || {}).filter(k => k !== 'forcar' && !PARAMS_DATA.has(k)).sort().map(k => `${k}=${q[k]}`).join('&');
+  return `${base}|${empresaId}|__ultimo__|${qs}`;
+}
+
 // Lê o ÚLTIMO snapshot salvo IGNORANDO o TTL e o ?forcar — p/ servir quando a busca ao vivo FALHA
-// (ERP/VPS fora). Melhor mostrar o dado da última conexão (defasado, avisado) do que tela cega. (Joe 2026-12-10)
+// (ERP/VPS fora). Melhor mostrar o dado da última conexão (defasado, avisado) do que tela cega. Tenta
+// a chave EXATA; se não houver (ex.: filtro de data diferente), cai no "último bom" do filtro. (Joe 2026-12-10)
 function lerStale(base, empresaId, q) {
-  const row = db.prepare('SELECT payload, atualizado_em FROM erp_cache WHERE chave=?').get(chaveDe(base, empresaId, q));
+  let row = db.prepare('SELECT payload, atualizado_em FROM erp_cache WHERE chave=?').get(chaveDe(base, empresaId, q));
+  if (!row) row = db.prepare('SELECT payload, atualizado_em FROM erp_cache WHERE chave=?').get(chaveEstavel(base, empresaId, q));
   if (!row) return null;
   try { return { payload: JSON.parse(row.payload), atualizado_em: row.atualizado_em }; } catch { return null; }
 }
 
 function gravar(base, empresaId, q, payload) {
   const at = agoraUtc();
-  db.prepare(`INSERT INTO erp_cache (chave, empresa_id, payload, atualizado_em) VALUES (?,?,?,?)
-    ON CONFLICT(chave) DO UPDATE SET payload=excluded.payload, atualizado_em=excluded.atualizado_em`)
-    .run(chaveDe(base, empresaId, q), empresaId, JSON.stringify(payload), at);
+  const up = db.prepare(`INSERT INTO erp_cache (chave, empresa_id, payload, atualizado_em) VALUES (?,?,?,?)
+    ON CONFLICT(chave) DO UPDATE SET payload=excluded.payload, atualizado_em=excluded.atualizado_em`);
+  up.run(chaveDe(base, empresaId, q), empresaId, JSON.stringify(payload), at);
+  // guarda também o "último bom" do filtro (sem a data), pra servir quando a janela mudar e o ERP cair
+  try { up.run(chaveEstavel(base, empresaId, q), empresaId, JSON.stringify(payload), at); } catch (_) {}
   return at;
 }
 
