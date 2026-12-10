@@ -13,8 +13,11 @@ const trivioPdv = require('../lib/trivioPdv');
 router.use(auth);
 // Cache serve-stale do ERP (Joe 2026-11-14): keyUser=true (chave inclui o usuário) porque GETs usam
 // `req.query.loja_id || req.usuario.loja_id` e há rota /meu-*. Abre na hora e só bate o Alpha ~1x/h.
-const { cacheMiddleware: _erpCache, invalidarMiddleware: _erpInval } = require('../lib/erpCache');
-router.use(_erpCache('vendas', { keyUser: true }));
+const { cacheMiddleware: _erpCache, invalidarMiddleware: _erpInval, wrapCache: _wrapCache } = require('../lib/erpCache');
+// Cache por usuário em quase tudo; MAS a lista de cadernos de oferta é a MESMA pra todos (dado do ERP,
+// não do usuário) → fica num cache COMPARTILHADO (wrapCache abaixo), pra o último snapshot servir
+// qualquer um na 1ª abertura mesmo com o ERP piscando. (Joe 2026-12-10)
+router.use(_erpCache('vendas', { keyUser: true, skip: req => req.path === '/cadernos-oferta' }));
 router.use(_erpInval('vendas'));
 
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Gerente'];
@@ -690,12 +693,11 @@ router.post('/loja-config', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor G
 });
 
 // ── Cadernos de oferta que alimentam o indicador "Campanhas" ─────────────────
-// GET /vendas/cadernos-oferta — lista os cadernos do ERP (para escolher)
-router.get('/cadernos-oferta', async (req, res) => {
-  // ERP fora → 502: o cacheMiddleware serve o ÚLTIMO snapshot salvo (com horário) em vez de lista vazia. (Joe 2026-12-10)
-  try { res.json({ cadernos: await indicadoresErp.listarCadernosOferta(req.query.desde) }); }
-  catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
-});
+// GET /vendas/cadernos-oferta — lista os cadernos do ERP (para escolher). Cache COMPARTILHADO
+// (wrapCache, sem keyUser): mesmo caminho que a tela de Competições usa, e o último snapshot salvo
+// serve qualquer usuário quando o ERP cai (resposta vem com cache:{stale, atualizado_em}). (Joe 2026-12-10)
+router.get('/cadernos-oferta', _wrapCache('cadernos-oferta')(async req =>
+  ({ cadernos: await indicadoresErp.listarCadernosOferta(req.query.desde) })));
 // GET /vendas/campanha-cadernos — cadernos selecionados (que contam no indicador Campanhas)
 router.get('/campanha-cadernos', (req, res) => {
   const rows = db.prepare('SELECT caderno_id, nome FROM campanha_cadernos WHERE empresa_id=? ORDER BY nome').all(req.usuario.empresa_id);
