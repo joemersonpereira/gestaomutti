@@ -111,7 +111,8 @@ router.post('/acesso', async (req, res) => {
 
 // ── TRAVA DE PONTO (Joe 2026-12-05): só acessa o portal quem está com o ponto ABERTO ──
 // Vale p/ TODO o portal (caixa + gerente + faturamento). Fail-closed: se o Tangerino não
-// confirmar a batida aberta, bloqueia. Isentos: SÓ o ESCRITÓRIO (lista 'portal_ponto_isento_cpfs').
+// confirmar a batida aberta, bloqueia. Isentos: o ESCRITÓRIO — AUTOMÁTICO pela loja base
+// (ehEscritorio: loja_id='loja-escritorio') + a lista manual 'portal_ponto_isento_cpfs' como extra.
 // Gerente/liderança de loja NÃO é isento — bate ponto como todo mundo (Joe 2026-12-05): só quem é
 // do escritório acessa a qualquer momento.
 const pontoCache = new Map(); // colaborador_id -> { r, ts }
@@ -120,6 +121,18 @@ function pontoIsento(cpf) {
   try {
     const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_ponto_isento_cpfs'").get(EMP);
     return !!(r && String(r.valor || '').split(',').map(soDig).includes(cpf));
+  } catch (e) { return false; }
+}
+// ESCRITÓRIO é isento AUTOMATICAMENTE (Joe 2026-12-10): quem tem a loja base = Escritório
+// (supervisão/RH/direção/compras/marketing...) não bate ponto em loja — não pode cair na trava.
+// Antes dependia de adicionar o CPF na lista manual acima e o do escritório ficava de fora.
+// NÃO usamos funcao.escritorio porque GERENTE também é escritorio=1 e trabalha NA loja (bate ponto).
+function ehEscritorio(colaboradorId) {
+  try {
+    const r = db.prepare(`SELECT c.loja_id AS lid, l.nome AS lnome FROM colaboradores c
+      LEFT JOIN lojas l ON l.id = c.loja_id WHERE c.id = ?`).get(colaboradorId);
+    if (!r) return false;
+    return r.lid === 'loja-escritorio' || String(r.lnome || '').trim().toLowerCase() === 'escritório';
   } catch (e) { return false; }
 }
 // Liga/desliga a trava inteira (config 'portal_trava_ponto'; default LIGADA). Reversível sem deploy.
@@ -141,8 +154,8 @@ async function exigePortal(req, res, next) {
   const s = tok && db.prepare('SELECT * FROM portal_caixa_sessao WHERE token=? AND empresa_id=?').get(tok, EMP);
   if (!s) return res.status(401).json({ erro_acesso: true, erro: 'Entre com seu CPF para continuar.' });
   req.portal = s;
-  // Trava de ponto
-  if (travaPontoLigada() && !pontoIsento(s.cpf)) {
+  // Trava de ponto — escritório é isento (automático pela loja base) + lista manual de CPF
+  if (travaPontoLigada() && !pontoIsento(s.cpf) && !ehEscritorio(s.colaborador_id)) {
     if (!tang.habilitado()) return res.status(423).json({ ponto_bloqueado: true, erro: 'Controle de ponto indisponível no momento. Tente novamente em instantes.' });
     const colab = db.prepare('SELECT tangerino_id FROM colaboradores WHERE id=?').get(s.colaborador_id);
     if (!colab || !colab.tangerino_id) return res.status(423).json({ ponto_bloqueado: true, erro: 'Seu cadastro não está vinculado ao ponto. Procure o RH.' });
