@@ -340,7 +340,9 @@ function GerirCadernos({ API, onFechar }) {
 // Grade DIÁRIA reutilizável (loja × dias do mês). Clique cicla vazio→✓→✗. `tipo` define o
 // indicador alimentado; `icoOk/icoRuim/legenda/rotuloPct` ajustam o sentido (checklist feito/
 // não feito; tarefas sem atraso/com atraso).
-function GradeDiaria({ API, mes, ano, tipo, titulo, legenda, icoOk, icoRuim, rotuloPct }) {
+// refId/refNome: quando a validação é de um ITEM específico (ex.: cada ação de loja = sup_acao.id),
+// a grade filtra e grava só as marcas daquele item. Sem refId, é a validação única do tipo (checklist).
+function GradeDiaria({ API, mes, ano, tipo, titulo, legenda, icoOk, icoRuim, rotuloPct, refId = null, refNome = null }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
   const [ov, setOv] = useState({});
@@ -352,15 +354,19 @@ function GradeDiaria({ API, mes, ano, tipo, titulo, legenda, icoOk, icoRuim, rot
   const pad = n => String(n).padStart(2, '0');
   const dias = new Date(ano, mes, 0).getDate();
   const hojeISO = new Date().toISOString().slice(0, 10);
-  const marcas = useMemo(() => { const m = {}; (d && d.marcas || []).forEach(x => { m[`${x.loja_id}|${x.data}`] = x.valor; }); return m; }, [d]);
+  const marcas = useMemo(() => { const m = {}; (d && d.marcas || [])
+    .filter(x => refId == null || String(x.ref_id) === String(refId))
+    .forEach(x => { m[`${x.loja_id}|${x.data}`] = x.valor; }); return m; }, [d, refId]);
   const valorDe = (loja, data) => { const k = `${loja}|${data}`; return k in ov ? ov[k] : marcas[k]; };
   const ciclar = (loja, data) => {
     if (data > hojeISO) return;
     const atual = valorDe(loja, data);
     const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
     setOv(o => ({ ...o, [`${loja}|${data}`]: prox }));
-    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo, data }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo, data, valor: prox }).catch(() => {});
+    const corpo = { loja_id: loja, tipo, data };
+    if (refId != null) { corpo.ref_id = refId; corpo.ref_nome = refNome; }
+    if (prox === undefined) API.post('/painel/sup-validacao', { ...corpo, remover: true }).catch(() => {});
+    else API.post('/painel/sup-validacao', { ...corpo, valor: prox }).catch(() => {});
   };
   if (erro) return <div style={s.card}>Não foi possível carregar o validador.</div>;
   if (!d) return <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Carregando calendário…</div>;
@@ -423,21 +429,15 @@ function AbaCampanhas({ API, mes, ano }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
   const [acoesList, setAcoesList] = useState([]);   // ações de loja cadastradas (lista editável)
-  const [acaoMarcas, setAcaoMarcas] = useState({}); // `${loja}|${acaoId}` -> valor
   const [gerir, setGerir] = useState(false);        // painel "gerenciar ações"
   const [novaAcao, setNovaAcao] = useState('');
   const [ov, setOv] = useState({}); // overlay campanha: `${loja}|${eventoId}` -> valor|undefined
   const pad = n => String(n).padStart(2, '0');
-  const dataMes = `${ano}-${pad(mes)}-01`;
   const carregarAcoes = useCallback(() => { API.get('/painel/sup-acoes').then(r => setAcoesList(r.data.acoes || [])).catch(() => {}); }, [API]);
   const carregar = useCallback(() => {
     setD(null); setErro(false); setOv({});
     API.get('/painel/sup-validacao', { params: { tipo: 'campanha', mes, ano } }).then(r => setD(r.data)).catch(() => setErro(true));
     carregarAcoes();
-    API.get('/painel/sup-validacao', { params: { tipo: 'acao', mes, ano } }).then(r => {
-      const m = {}; (r.data.marcas || []).forEach(x => { m[`${x.loja_id}|${x.ref_id}`] = x.valor; });
-      setAcaoMarcas(m);
-    }).catch(() => {});
   }, [API, mes, ano, carregarAcoes]);
   useEffect(() => { carregar(); }, [carregar]);
   // chave por loja + evento + DATA da ocorrência (cada semana é uma marca própria)
@@ -460,16 +460,6 @@ function AbaCampanhas({ API, mes, ano }) {
     if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'campanha', data, ref_id: ev }).catch(() => {});
     else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'campanha', data, ref_id: ev, ref_nome: nome, valor: prox }).catch(() => {});
   };
-  // marca Sim/Não de UMA ação de UMA loja (ref_id = sup_acao.id). Mesmo toque do calendário:
-  // vazio → ✓ Sim (100) → ✗ Não (0) → vazio. (Joe 2026-12-10: sim/não, não mais Ótimo/Bom/…)
-  const toggleAcao = (loja, acaoId) => {
-    const k = `${loja}|${acaoId}`;
-    const atual = acaoMarcas[k];
-    const prox = atual === undefined ? 100 : atual === 100 ? 0 : undefined;
-    setAcaoMarcas(m => { const n = { ...m }; if (prox === undefined) delete n[k]; else n[k] = prox; return n; });
-    if (prox === undefined) API.post('/painel/sup-validacao', { remover: true, loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId }).catch(() => {});
-    else API.post('/painel/sup-validacao', { loja_id: loja, tipo: 'acao', data: dataMes, ref_id: acaoId, valor: prox }).catch(() => {});
-  };
   const addAcao = () => { const n = novaAcao.trim(); if (!n) return; API.post('/painel/sup-acoes', { nome: n }).then(() => { setNovaAcao(''); carregarAcoes(); }).catch(() => {}); };
   const renomearAcao = (id, nome) => { const n = (nome || '').trim(); if (!n) return; API.post('/painel/sup-acoes', { id, nome: n }).then(carregarAcoes).catch(() => {}); };
   const excluirAcao = (id) => { API.delete(`/painel/sup-acoes/${id}`).then(carregarAcoes).catch(() => {}); };
@@ -486,7 +476,7 @@ function AbaCampanhas({ API, mes, ano }) {
     <div>
       <div style={s.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ fontWeight: 800, fontSize: 15 }}>🧹 Ações da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· mês {pad(mes)}/{ano} — avalie cada ação por loja (vão pro pilar Organização)</span></div>
+          <div style={{ fontWeight: 800, fontSize: 15 }}>🧹 Ações da loja <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· mês {pad(mes)}/{ano} — marque por DIA se cada loja fez (Sim/Não), igual ao calendário. Vão pro pilar Organização.</span></div>
           <button onClick={() => setGerir(g => !g)} style={{ ...btnGerir, marginLeft: 'auto' }}>{gerir ? 'Fechar' : '⚙️ Gerenciar ações'}</button>
         </div>
 
@@ -506,22 +496,15 @@ function AbaCampanhas({ API, mes, ano }) {
           </div>
         )}
 
-        {!acoesList.length ? <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 10 }}>Nenhuma ação cadastrada. Clique em “⚙️ Gerenciar ações” para criar a lista.</div> : (
-          <div style={{ marginTop: 6 }}>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>Toque na loja: vazio → <b style={{ color: '#1E874B' }}>✓ Sim</b> → <b style={{ color: '#C0392B' }}>✗ Não</b> → vazio.</div>
-            {acoesList.map(a => (
-              <div key={a.id} style={{ borderTop: '1px solid #f1f3f5', padding: '9px 0' }}>
-                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 5 }}>{a.nome}</div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {d.lojas.map(l => { const on = acaoMarcas[`${l.id}|${a.id}`]; return (
-                    <button key={l.id} onClick={() => toggleAcao(l.id, a.id)} style={lojaChip(on, on >= 100 ? '#1E874B' : '#C0392B')}>
-                      {on === undefined ? '' : on >= 100 ? '✓ ' : '✗ '}{l.nome}</button>); })}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {!acoesList.length && <div style={{ fontSize: 12.5, color: '#94a3b8', marginTop: 10 }}>Nenhuma ação cadastrada. Clique em “⚙️ Gerenciar ações” para criar a lista.</div>}
       </div>
+
+      {/* uma GRADE DIÁRIA por ação (loja × dias): marque Sim/Não por data, igual ao calendário (Joe 2026-12-10) */}
+      {acoesList.map(a => (
+        <GradeDiaria key={a.id} API={API} mes={mes} ano={ano} tipo="acao" refId={String(a.id)} refNome={a.nome}
+          titulo={`🧹 ${a.nome}`} icoOk="✓" icoRuim="✗" rotuloPct="% sim"
+          legenda={<>clique no dia: vazio → ✓ fez → ✗ não fez. Entra na nota de <b>Ações da loja</b> (Organização).</>} />
+      ))}
 
       <div style={s.card}>
         <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 2 }}>📣 Execução de campanhas <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>· do calendário de Marketing — marque quem executou (alimenta o indicador Campanhas)</span></div>
