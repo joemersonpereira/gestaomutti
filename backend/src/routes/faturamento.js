@@ -364,19 +364,22 @@ router.get('/metas-equipe', async (req, res) => {
             ORDER BY criado_em DESC LIMIT 1`).get(emp, v.colaboradorId, mes, ano);
           if (!pm) { v.perfSemMeta = true; continue; } // perfumista sem meta perfumista lançada no mês
           const gk = resolverGruposPerfumista(emp, v.colaboradorId, pm.grupos_sel);
-          let vendaPerf = v.venda;
-          try { const g = await vendasErp.vendasGruposVendedor(v.colaboradorId, mes, ano); vendaPerf = gk.reduce((a, k) => a + (Number(g[k]) || 0), 0); } catch (_) { /* ERP fora: mantém a venda que já tinha */ }
+          // venda de PERFUMARIA (mês) — é ELA que baliza se bateu a meta. A venda TOTAL (todos os grupos)
+          // continua exibida em v.venda; só o "bateu/não" e o % é que são da perfumaria × meta. (Joe 2026-12-10)
+          let vendaPerf = null;
+          try { const g = await vendasErp.vendasGruposVendedor(v.colaboradorId, mes, ano); vendaPerf = gk.reduce((a, k) => a + (Number(g[k]) || 0), 0); } catch (_) { /* ERP fora: sem venda de perfumaria agora */ }
           const metaPf = Number(pm.valor_meta) || null, superPf = Number(pm.valor_super_meta) || null;
-          v.venda = Math.round(vendaPerf); v.perfBaseMes = true;
-          v.metaVenda = metaPf; v.metaSuper = superPf;
-          v.bateuMeta = metaPf != null && v.venda >= metaPf;
-          v.bateuSuper = superPf != null && v.venda >= superPf;
+          v.perfBaseMes = true;
+          v.vendaPerfumaria = vendaPerf != null ? Math.round(vendaPerf) : null; // venda SÓ de perfumaria (mês)
+          v.metaVenda = metaPf; v.metaSuper = superPf;        // meta de perfumaria (mês)
+          const vp = v.vendaPerfumaria;                       // balizador = venda de perfumaria × meta
+          v.bateuMeta = metaPf != null && vp != null && vp >= metaPf;
+          v.bateuSuper = superPf != null && vp != null && vp >= superPf;
           v.faixa = v.bateuSuper ? 'super' : v.bateuMeta ? 'meta' : 'abaixo';
           v.faixaPct = v.bateuSuper ? superP : v.bateuMeta ? metaP : base;
-          v.pctMeta = metaPf ? Math.round(v.venda / metaPf * 100) : null;
+          v.pctMeta = (metaPf && vp != null) ? Math.round(vp / metaPf * 100) : null;
           v.premio = Math.round((v.premiacaoBase || 0) * (v.faixaPct || 0) / 100);
         }
-        vendedores.sort((a, b) => b.venda - a.venda);
       }
     } catch (e) { console.error('[metas-equipe] perfumista:', e.message); /* segue com a meta geral */ }
     // ── Caixas (premiação por KITS, por FAIXA de unidades) — Joe 2026-12-05 ──

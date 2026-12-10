@@ -942,8 +942,8 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
                 {v.perfumista && <span title="Perfumista — meta e venda de perfumaria (mês)" style={{ marginLeft: 6, background: '#fdf2fb', color: '#9d174d', border: '1px solid #fbcfe8', borderRadius: 6, padding: '1px 6px', fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap' }}>💄 perfumista</span>}
                 {v.perfSemMeta && <span style={{ marginLeft: 6, fontSize: 10, color: '#B7791F', fontWeight: 600 }}>— sem meta de perfumista lançada</span>}</td>
               <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{brl0(v.venda)}
-                {v.perfBaseMes && <div style={{ fontSize: 9, color: '#9d174d', fontWeight: 600 }}>perfumaria · mês</div>}
-                {(v.metaVenda != null || v.metaSuper != null) && <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>meta {v.metaVenda != null ? brl0(v.metaVenda) : '—'} · super {v.metaSuper != null ? brl0(v.metaSuper) : '—'}</div>}
+                {v.perfBaseMes && <div style={{ fontSize: 9.5, color: '#9d174d', fontWeight: 700 }}>💄 perfumaria (mês): {v.vendaPerfumaria != null ? brl0(v.vendaPerfumaria) : '—'}</div>}
+                {(v.metaVenda != null || v.metaSuper != null) && <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.perfBaseMes ? 'meta perfumaria ' : 'meta '}{v.metaVenda != null ? brl0(v.metaVenda) : '—'} · super {v.metaSuper != null ? brl0(v.metaSuper) : '—'}</div>}
               </td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaVenda != null ? brl0(v.metaVenda) : '—'}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaSuper != null ? brl0(v.metaSuper) : '—'}</td>
