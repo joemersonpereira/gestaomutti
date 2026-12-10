@@ -113,7 +113,8 @@ function cacheMiddleware(modulo, { skip, keyUser } = {}) {
     if (hit) return res.json(comMeta(hit.payload, { atualizado_em: hit.atualizado_em, deCache: true, stale: hit.stale }));
     const orig = res.json.bind(res);
     res.json = (body) => {
-      const ehErro = res.statusCode >= 400 || (body && typeof body === 'object' && body.erro);
+      // erp:false (ERP fora, status 200) conta como erro p/ NÃO guardar o vazio e servir o último salvo. (Joe 2026-12-10)
+      const ehErro = res.statusCode >= 400 || (body && typeof body === 'object' && (body.erro || body.erp === false));
       if (!ehErro) {
         try { const at = gravar(base, emp, req.query, body); return orig(comMeta(body, { atualizado_em: at, deCache: false })); }
         catch (e) { /* cache falhou: responde normal */ }

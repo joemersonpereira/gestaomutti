@@ -326,19 +326,22 @@ function GerirCadernos({ API, onFechar }) {
   const [nomes, setNomes] = useState({});
   const [salvando, setSalvando] = useState(false);
   const [msg, setMsg] = useState('');
+  const [fonte, setFonte] = useState(null); // {stale, atualizado_em, erro} — estado do ERP p/ explicar na tela
   useEffect(() => {
     // Lista do ERP vem de /vendas/cadernos-oferta — o MESMO endpoint que a tela de Competições usa
-    // e que JÁ funciona (o /painel/sup-cadernos engasgava só aqui). Seleção vem do banco local. (Joe 2026-12-10)
+    // e que JÁ funciona. Seleção vem do banco local. ERP fora → serve o último salvo (com horário). (Joe 2026-12-10)
     Promise.all([
-      API.get('/vendas/cadernos-oferta', { timeout: 25000 }).then(r => r.data.cadernos || []).catch(() => []),
+      API.get('/vendas/cadernos-oferta', { timeout: 25000 }).then(r => ({ cadernos: r.data.cadernos || [], cache: r.data.cache })).catch(() => ({ cadernos: [], erro: true })),
       API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 }).then(r => r.data.selecionados || []).catch(() => []),
-    ]).then(([disp, selec]) => {
-      setDisp(disp);
+    ]).then(([d1, selec]) => {
+      setDisp(d1.cadernos);
+      setFonte({ stale: !!(d1.cache && d1.cache.stale), atualizado_em: d1.cache && d1.cache.atualizado_em, erro: !!d1.erro });
       const s0 = new Set(selec.map(x => String(x.id)));
-      const nm = {}; selec.forEach(x => { nm[String(x.id)] = x.nome; }); disp.forEach(x => { nm[String(x.id)] = x.nome; });
+      const nm = {}; selec.forEach(x => { nm[String(x.id)] = x.nome; }); d1.cadernos.forEach(x => { nm[String(x.id)] = x.nome; });
       setSel(s0); setNomes(nm);
     });
   }, [API]);
+  const qdo = s => s ? String(s).slice(5, 16).replace('-', '/').replace('T', ' ') : '';
   const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
   const salvar = () => {
     setSalvando(true); setMsg('');
@@ -356,8 +359,9 @@ function GerirCadernos({ API, onFechar }) {
           <button onClick={() => onFechar(false)} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', fontSize: 20, cursor: 'pointer', color: '#94a3b8' }}>×</button>
         </div>
         <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Escolha quais cadernos ativos do ERP aparecem na venda por caderno. ({sel.size} selecionado{sel.size === 1 ? '' : 's'})</div>
+        {fonte && fonte.stale && disp && disp.length > 0 && <div style={{ fontSize: 12, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>📴 ERP fora agora — lista salva{fonte.atualizado_em ? ` da última conexão (${qdo(fonte.atualizado_em)})` : ''}. Quando voltar, é só reabrir.</div>}
         {disp === null ? <div style={{ color: '#888', fontSize: 13 }}>carregando cadernos do ERP…</div>
-          : !disp.length ? <div style={{ color: '#888', fontSize: 13 }}>nenhum caderno ativo encontrado no ERP.</div>
+          : !disp.length ? <div style={{ fontSize: 13, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '10px 12px' }}>{(fonte && (fonte.erro || fonte.stale)) ? <>📴 <b>ERP fora agora</b> — não consegui trazer os cadernos{fonte.atualizado_em ? ` (última conexão: ${qdo(fonte.atualizado_em)})` : ''}. Assim que o ERP voltar, reabra esta janela que a lista aparece.</> : 'Nenhum caderno ativo encontrado no ERP.'}</div>
             : <div style={{ maxHeight: '48vh', overflowY: 'auto', border: '1px solid #eef0f4', borderRadius: 10 }}>
               {disp.map(c => { const id = String(c.id); const on = sel.has(id); return (
                 <label key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderBottom: '1px solid #f4f6f8', cursor: 'pointer', background: on ? '#f1f9f5' : '#fff' }}>

@@ -652,8 +652,9 @@ router.post('/loja-config', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor G
 // ── Cadernos de oferta que alimentam o indicador "Campanhas" ─────────────────
 // GET /vendas/cadernos-oferta — lista os cadernos do ERP (para escolher)
 router.get('/cadernos-oferta', async (req, res) => {
-  const lista = await indicadoresErp.listarCadernosOferta(req.query.desde);
-  res.json({ cadernos: lista });
+  // ERP fora → 502: o cacheMiddleware serve o ÚLTIMO snapshot salvo (com horário) em vez de lista vazia. (Joe 2026-12-10)
+  try { res.json({ cadernos: await indicadoresErp.listarCadernosOferta(req.query.desde) }); }
+  catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
 });
 // GET /vendas/campanha-cadernos — cadernos selecionados (que contam no indicador Campanhas)
 router.get('/campanha-cadernos', (req, res) => {

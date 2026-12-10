@@ -354,8 +354,9 @@ function cadernosSelecionados() {
 async function listarCadernosOferta(desdeISO) {
   if (!habilitado()) return [];
   const desde = desdeISO || `${new Date().getUTCFullYear()}-01-01`;
-  try {
-    const rows = await erpQuery(`
+  // Propaga o erro (não engole mais): assim quem chama sabe que foi o ERP e pode servir o último
+  // salvo (snapshot) em vez de mostrar lista vazia como se não houvesse caderno. (Joe 2026-12-10)
+  const rows = await erpQuery(`
       SELECT co.id::text id, co.nome, to_char(co.datahorainicial,'YYYY-MM-DD') ini,
              to_char(co.datahorafinal,'YYYY-MM-DD') fim, count(ic.id) itens
       FROM cadernooferta co LEFT JOIN itemcadernooferta ic ON ic.cadernoofertaid=co.id
@@ -363,11 +364,7 @@ async function listarCadernosOferta(desdeISO) {
       GROUP BY co.id, co.nome, co.datahorainicial, co.datahorafinal
       HAVING count(ic.id) > 0
       ORDER BY co.datahorainicial DESC, co.nome`, [desde]);
-    return rows.map(r => ({ id: r.id, nome: r.nome, ini: r.ini, fim: r.fim, itens: Number(r.itens) || 0 }));
-  } catch (e) {
-    console.error('[ERP] falha em listarCadernosOferta:', e.message);
-    return [];
-  }
+  return rows.map(r => ({ id: r.id, nome: r.nome, ini: r.ini, fim: r.fim, itens: Number(r.itens) || 0 }));
 }
 
 // Base de premiação de UM vendedor no mês (ao vivo do ERP):
