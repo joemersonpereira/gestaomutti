@@ -45,8 +45,8 @@ export default function CaptarLead() {
     <div style={wrap}>
       <div style={card}>
         <div style={{ background: `linear-gradient(100deg, ${MARCA}, #0b6e59)`, color: '#fff', padding: '20px 22px' }}>
-          <div style={{ fontSize: 13, opacity: .9 }}>Grupo Mutti · Crediário</div>
-          <h1 style={{ fontSize: 21, margin: '4px 0 2px' }}>Quero saber do crediário</h1>
+          <div style={{ fontSize: 13, opacity: .9 }}>Grupo Mutti</div>
+          <h1 style={{ fontSize: 21, margin: '4px 0 2px' }}>{(info.assunto && info.assunto.trim()) || 'Quero saber mais'}</h1>
           <p style={{ fontSize: 13.5, margin: 0, opacity: .92 }}>{info.evento ? info.evento + ' · ' : ''}Deixe seu contato que a gente te chama. 💚</p>
         </div>
         <div style={{ padding: 20, display: 'grid', gap: 13 }}>
@@ -59,7 +59,7 @@ export default function CaptarLead() {
           <button onClick={enviar} disabled={enviando} style={{ background: enviando ? '#9ccabb' : MARCA, color: '#fff', border: 'none', borderRadius: 12, padding: '15px', fontSize: 17, fontWeight: 800, cursor: enviando ? 'default' : 'pointer' }}>{enviando ? 'Salvando…' : 'Cadastrar'}</button>
         </div>
       </div>
-      <p style={{ textAlign: 'center', fontSize: 11, color: '#99a', marginTop: 14 }}>🔒 Seu contato é usado só pra falar do crediário.</p>
+      <p style={{ textAlign: 'center', fontSize: 11, color: '#99a', marginTop: 14 }}>🔒 Seu contato é usado só para o Grupo Mutti falar com você.</p>
     </div>
   );
 }

@@ -635,14 +635,14 @@ function Captacao() {
   const vazio = { evento: '', nome: '', cpf: '', telefone: '', email: '', obs: '', servico: 'crediario' };
   const [form, setForm] = useState(vazio); const [erro, setErro] = useState(''); const [busy, setBusy] = useState(false);
   const [det, setDet] = useState(null); const [copiado, setCopiado] = useState(0);
-  const [links, setLinks] = useState([]); const [evLink, setEvLink] = useState(''); const [copLink, setCopLink] = useState(0);
+  const [links, setLinks] = useState([]); const [evLink, setEvLink] = useState(''); const [assuntoLink, setAssuntoLink] = useState(''); const [copLink, setCopLink] = useState(0);
   const [sub, setSub] = useState('captacao');
   const carregar = useCallback(() => {
     API.get('/crm/leads', { params: { forcar: 1 } }).then(r => setD(r.data)).catch(() => setD({ itens: [], resumo: {} }));
     API.get('/crm/leads/eventos', { params: { forcar: 1 } }).then(r => setEventos(r.data.eventos || [])).catch(() => {});
     API.get('/crm/captacao-links', { params: { forcar: 1 } }).then(r => setLinks(r.data.links || [])).catch(() => {});
   }, [API]);
-  const gerarLink = () => { if (!evLink.trim()) return; API.post('/crm/captacao-link', { evento: evLink.trim() }).then(() => { setEvLink(''); carregar(); }).catch(() => {}); };
+  const gerarLink = () => { if (!evLink.trim()) return; API.post('/crm/captacao-link', { evento: evLink.trim(), assunto: assuntoLink.trim() }).then(() => { setEvLink(''); setAssuntoLink(''); carregar(); }).catch(() => {}); };
   const linkCaptar = t => `${window.location.origin}/captar?t=${t}`;
   const copiarLink = (id, t) => { try { navigator.clipboard.writeText(linkCaptar(t)); setCopLink(id); setTimeout(() => setCopLink(0), 1500); } catch { /* */ } };
   const encerrarLink = id => { if (!window.confirm('Encerrar este link de captação?')) return; API.post(`/crm/captacao-link/${id}/desativar`).then(carregar).catch(() => {}); };
@@ -720,14 +720,16 @@ function Captacao() {
 
       <div style={card}>
         <b style={{ fontSize: 13.5 }}>🔗 Link de captação (sem login)</b>
-        <p style={{ fontSize: 12, color: '#777', margin: '2px 0 10px' }}>Gere um link por evento pra equipe captar contatos no balcão <b>sem precisar logar</b> — é só abrir no celular/tablet.</p>
+        <p style={{ fontSize: 12, color: '#777', margin: '2px 0 10px' }}>Gere um link por evento pra equipe captar contatos no balcão <b>sem precisar logar</b> — é só abrir no celular/tablet. O <b>assunto</b> é o título que a pessoa vê na página (ex.: Crediário, Convênio, Vagas) — deixe vazio pra um texto genérico.</p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <input value={evLink} onChange={e => setEvLink(e.target.value)} list="eventos-cap" placeholder="Nome do evento" style={{ ...inp, minWidth: 180 }} />
+          <input value={evLink} onChange={e => setEvLink(e.target.value)} list="eventos-cap" placeholder="Nome do evento" style={{ ...inp, minWidth: 160 }} />
+          <input value={assuntoLink} onChange={e => setAssuntoLink(e.target.value)} placeholder="Assunto (opcional) — ex.: Crediário" style={{ ...inp, minWidth: 200 }} />
           <button onClick={gerarLink} style={btnP}>Gerar link</button>
         </div>
         {links.length > 0 && <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>{links.map(l => (
           <div key={l.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: l.ativo ? '#f5f8f7' : '#f1f5f9', borderRadius: 8, padding: '7px 10px', opacity: l.ativo ? 1 : .6 }}>
             <b style={{ fontSize: 12.5 }}>{l.evento}</b>
+            {l.assunto && <span style={{ fontSize: 10.5, background: '#eef2fb', color: '#2c5577', borderRadius: 6, padding: '1px 6px', fontWeight: 600 }}>{l.assunto}</span>}
             <span style={{ fontSize: 11, color: '#64748b' }}>{l.total} captado(s){l.ativo ? '' : ' · encerrado'}</span>
             <span style={{ fontSize: 11, color: '#94a3b8', flex: '1 1 150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{linkCaptar(l.token)}</span>
             {l.ativo && <button onClick={() => copiarLink(l.id, l.token)} style={{ ...btn, padding: '3px 8px', fontSize: 11 }}>{copLink === l.id ? '✓ copiado' : '🔗 copiar'}</button>}

@@ -138,23 +138,27 @@ function doc(empresaId, leadId, docId) {
 }
 
 // ── Link de captação PÚBLICO (sem login) por evento ──
-function linkCaptacao(empresaId, { evento = '', usuario = '' } = {}) {
+function linkCaptacao(empresaId, { evento = '', assunto = '', usuario = '' } = {}) {
   const ev = String(evento || '').trim();
   if (!ev) throw new Error('Informe o nome do evento.');
+  const asn = String(assunto || '').trim() || null; // assunto/título que a pessoa vê na página pública (opcional)
   const ja = db.prepare('SELECT * FROM evento_captacao WHERE empresa_id=? AND evento=? AND ativo=1').get(empresaId, ev);
-  if (ja) return linkRow(ja);
+  if (ja) { // link já existe: atualiza o assunto se veio um novo (permite corrigir o título sem recriar o link)
+    if (asn !== null && asn !== (ja.assunto || null)) db.prepare('UPDATE evento_captacao SET assunto=? WHERE id=?').run(asn, ja.id);
+    return linkRow(db.prepare('SELECT * FROM evento_captacao WHERE id=?').get(ja.id));
+  }
   const token = novoToken();
-  const info = db.prepare(`INSERT INTO evento_captacao (empresa_id, evento, token, criado_por) VALUES (?,?,?,?)`).run(empresaId, ev, token, usuario || null);
+  const info = db.prepare(`INSERT INTO evento_captacao (empresa_id, evento, assunto, token, criado_por) VALUES (?,?,?,?,?)`).run(empresaId, ev, asn, token, usuario || null);
   return linkRow(db.prepare('SELECT * FROM evento_captacao WHERE id=?').get(info.lastInsertRowid));
 }
-const linkRow = r => r ? ({ id: r.id, evento: r.evento, token: r.token, ativo: !!r.ativo, total: r.total || 0, criadoEm: r.criado_em }) : null;
+const linkRow = r => r ? ({ id: r.id, evento: r.evento, assunto: r.assunto || '', token: r.token, ativo: !!r.ativo, total: r.total || 0, criadoEm: r.criado_em }) : null;
 function listarLinks(empresaId) { return db.prepare('SELECT * FROM evento_captacao WHERE empresa_id=? ORDER BY ativo DESC, id DESC').all(empresaId).map(linkRow); }
 function desativarLink(empresaId, id) { db.prepare('UPDATE evento_captacao SET ativo=0 WHERE empresa_id=? AND id=?').run(empresaId, Number(id)); return { ok: true }; }
 
 function captacaoInfo(token) {
-  const r = db.prepare('SELECT evento, ativo FROM evento_captacao WHERE token=?').get(String(token || ''));
+  const r = db.prepare('SELECT evento, assunto, ativo FROM evento_captacao WHERE token=?').get(String(token || ''));
   if (!r) return null;
-  return { evento: r.evento, ativo: !!r.ativo };
+  return { evento: r.evento, assunto: r.assunto || '', ativo: !!r.ativo };
 }
 
 // Cria um lead a partir do link público (balcão do evento). Sem auth: valida só o token ativo.
