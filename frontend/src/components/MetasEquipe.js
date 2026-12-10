@@ -202,26 +202,43 @@ function NivelLoja({ API, gestao, lojas, d, comp, repN, canal = 'todos' }) {
 // ———————————————————————————————————————————————————————————————————————
 function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' }) {
   const [baliza, setBaliza] = useState({ meta: null, super: null }); // meta/super de venda da loja na competência
-  const [fora, setFora] = useState(() => new Set()); // uids removidos do rateio
+  const [fora, setFora] = useState(() => new Set()); // uids removidos do rateio manualmente
+  const [perfs, setPerfs] = useState([]); // perfumistas da loja — ficam FORA do bolo (meta própria)
+  const [edit, setEdit] = useState({});  // uid -> {meta,super} override manual (Joe 2026-12-10)
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const flash = (t, ms = 4000) => { setMsg(t); setTimeout(() => setMsg(''), ms); };
-  const vends = (d?.porVendedor || []).filter(v => v.usuarioId && (v.venda || 0) > 0);
+  const [cy, cm] = (comp || '').split('-').map(Number);
   useEffect(() => {
-    setFora(new Set());
-    if (!loja) { setBaliza({ meta: null, super: null }); return; }
+    setFora(new Set()); setEdit({});
+    if (!loja) { setBaliza({ meta: null, super: null }); setPerfs([]); return; }
     API.get('/faturamento/metas', { params: { canal, escopo: 'loja', alvo: loja } }).then(r => {
       const its = r.data.itens || [];
       const m = its.find(x => x.competencia === comp && x.indicador === 'venda');
       const s = its.find(x => x.competencia === comp && x.indicador === 'venda_super');
       setBaliza({ meta: m ? m.meta : null, super: s ? s.meta : null });
     }).catch(() => setBaliza({ meta: null, super: null }));
-  }, [API, loja, comp, canal]);
+    // ao escolher a loja já descobre as perfumistas dela (p/ tirar do bolo automaticamente)
+    API.get('/metas/perfumistas', { params: { loja_id: loja, mes: cm, ano: cy } })
+      .then(r => setPerfs(r.data.perfumistas || [])).catch(() => setPerfs([]));
+  }, [API, loja, comp, canal]); // eslint-disable-line
+  const vendsAll = (d?.porVendedor || []).filter(v => v.usuarioId && (v.venda || 0) > 0);
+  // casa perfumista (colaborador) ao vendedor do ERP por usuarioId (ou pessoaId de reserva)
+  const perfUid = new Set(perfs.filter(p => p.erp_usuario_id != null).map(p => String(p.erp_usuario_id)));
+  const perfPid = new Set(perfs.filter(p => p.erp_pessoa_id != null).map(p => String(p.erp_pessoa_id)));
+  const ehPerf = v => perfUid.has(String(v.usuarioId)) || (v.pessoaId != null && perfPid.has(String(v.pessoaId)));
+  const perfDe = v => perfs.find(p => String(p.erp_usuario_id) === String(v.usuarioId) || (v.pessoaId != null && String(p.erp_pessoa_id) === String(v.pessoaId)));
+  const vends = vendsAll.filter(v => !ehPerf(v));   // EQUIPE (sem perfumista)
+  const perfVends = vendsAll.filter(ehPerf);        // perfumistas vendendo no período (fora do bolo)
   const dentro = vends.filter(v => !fora.has(String(v.usuarioId)));
   const somaBase = dentro.reduce((a, v) => a + (v.venda || 0), 0);
   const parte = v => somaBase ? (v.venda || 0) / somaBase : 0;
-  const metaDe = v => baliza.meta != null ? Math.round(baliza.meta * parte(v)) : null;
-  const superDe = v => baliza.super != null ? Math.round(baliza.super * parte(v)) : null;
+  const calcMeta = v => baliza.meta != null ? Math.round(baliza.meta * parte(v)) : null;
+  const calcSuper = v => baliza.super != null ? Math.round(baliza.super * parte(v)) : null;
+  // valor EFETIVO: override manual tem prioridade sobre o calculado pelo rateio
+  const metaEf = v => { const e = edit[String(v.usuarioId)]; return (e && e.meta !== '' && e.meta != null) ? Number(e.meta) : calcMeta(v); };
+  const superEf = v => { const e = edit[String(v.usuarioId)]; return (e && e.super !== '' && e.super != null) ? Number(e.super) : calcSuper(v); };
+  const setEd = (uid, k, val) => setEdit(s => ({ ...s, [uid]: { ...(s[uid] || {}), [k]: val } }));
   const toggle = uid => setFora(s => { const n = new Set(s); n.has(uid) ? n.delete(uid) : n.add(uid); return n; });
   const salvar = async () => {
     if (baliza.meta == null && baliza.super == null) return flash('Lance a meta de venda desta loja no nível 🏪 Loja primeiro.');
@@ -229,9 +246,9 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
     const comps = compsFrente(comp, repN);
     const itens = [];
     dentro.forEach(v => comps.forEach(cp => {
-      const m = metaDe(v), s = superDe(v);
-      if (m != null) itens.push({ canal, escopo: 'vendedor', alvo: String(v.usuarioId), competencia: cp, indicador: 'venda', meta: m });
-      if (s != null) itens.push({ canal, escopo: 'vendedor', alvo: String(v.usuarioId), competencia: cp, indicador: 'venda_super', meta: s });
+      const m = metaEf(v), s = superEf(v);
+      if (m != null) itens.push({ canal, escopo: 'vendedor', alvo: String(v.usuarioId), competencia: cp, indicador: 'venda', meta: Math.round(m) });
+      if (s != null) itens.push({ canal, escopo: 'vendedor', alvo: String(v.usuarioId), competencia: cp, indicador: 'venda_super', meta: Math.round(s) });
     }));
     if (!itens.length) return flash('Sem metas para salvar.');
     setBusy(true); flash('⏳ salvando o rateio…', 10000);
@@ -243,6 +260,9 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
   };
   const lojaNome = lojas.find(l => l.id === loja)?.nome;
   if (!loja) return <div style={c.card}>🧑‍💼 Escolha uma <b>loja</b> na <b>Base</b> lá em cima para ratear a meta dela entre os vendedores.</div>;
+  const inpCell = { width: 108, textAlign: 'right', padding: '4px 6px', border: '1px solid #cdd8d5', borderRadius: 6, fontSize: 12.5, fontWeight: 700 };
+  const somaMetaEf = dentro.reduce((a, v) => a + (metaEf(v) || 0), 0);
+  const somaSuperEf = dentro.reduce((a, v) => a + (superEf(v) || 0), 0);
   return (
     <div style={c.card}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
@@ -252,18 +272,29 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
       <div style={{ background: '#f0f7f4', border: '1px solid #cdeadd', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12.5 }}>
         {baliza.meta == null && baliza.super == null
           ? <span style={{ color: '#b45309', fontWeight: 600 }}>⚠️ Esta loja ainda não tem meta de venda em {ymLabel(comp)}. Lance no nível <b>🏪 Loja</b> — ela é o balizador do rateio.</span>
-          : <span>Balizador ({ymLabel(comp)}): <b>meta {brl0(baliza.meta)}</b>{baliza.super != null && <> · <b>super {brl0(baliza.super)}</b></>}. Rateado entre <b>{dentro.length}</b> vendedores pela participação de venda no período. Tire alguém e a meta é redistribuída entre quem fica.</span>}
+          : <span>Balizador ({ymLabel(comp)}): <b>meta {brl0(baliza.meta)}</b>{baliza.super != null && <> · <b>super {brl0(baliza.super)}</b></>}. Rateado entre <b>{dentro.length}</b> vendedores pela participação de venda no período. Tire alguém e a meta é redistribuída; ou edite a Meta/Super na mão.</span>}
       </div>
+      {perfVends.length > 0 && <div style={{ background: '#fbf3fb', border: '1px solid #ecd4ec', borderRadius: 10, padding: '9px 12px', marginBottom: 10, fontSize: 12.5, color: '#7a2e7a' }}>
+        💄 <b>{perfVends.length === 1 ? 'Perfumista detectada' : 'Perfumistas detectadas'}</b> nesta loja — já tirada(s) do bolo da equipe. Cada uma tem a <b>meta própria de perfumaria</b>, lançada à parte (modo "perfumista"):
+        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 }}>
+          {perfVends.map(v => { const p = perfDe(v); return <div key={v.usuarioId} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <b>{v.nome}</b>
+            <span style={{ color: p && p.valor_meta != null ? '#15803d' : '#b45309' }}>
+              {p && p.valor_meta != null ? `meta perfumaria ${brl0(p.valor_meta)}${p.valor_super_meta != null ? ` · super ${brl0(p.valor_super_meta)}` : ''}` : '⚠️ sem meta de perfumaria lançada — lance em Premiações › Metas (modo perfumista)'}
+            </span>
+          </div>; })}
+        </div>
+      </div>}
       {msg && <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: msg.startsWith('⚠️') || msg.startsWith('Lance') || msg.startsWith('Deixe') || msg.startsWith('Sem') ? '#b45309' : '#15803d' }}>{msg}</div>}
-      {vends.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13 }}>Sem venda de vendedores no período. Troque o período na Base acima.</div> :
+      {vends.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13 }}>Sem venda de vendedores (fora perfumista) no período. Troque o período na Base acima.</div> :
         <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
           <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
             <th style={{ ...c.th, width: 36 }}></th>
             <th style={{ ...c.th }}>Vendedor</th>
             <th style={{ ...c.th, textAlign: 'right' }}>Venda (per.)</th>
             <th style={{ ...c.th, textAlign: 'right' }}>Participação</th>
-            <th style={{ ...c.th, textAlign: 'right' }}>Meta</th>
-            <th style={{ ...c.th, textAlign: 'right' }}>Super</th>
+            <th style={{ ...c.th, textAlign: 'right' }}>Meta <span style={{ fontWeight: 400, color: '#94a3b8' }}>(editável)</span></th>
+            <th style={{ ...c.th, textAlign: 'right' }}>Super <span style={{ fontWeight: 400, color: '#94a3b8' }}>(editável)</span></th>
           </tr></thead>
           <tbody>{vends.map(v => {
             const uid = String(v.usuarioId); const on = !fora.has(uid);
@@ -272,18 +303,23 @@ function NivelEquipe({ API, gestao, lojas, loja, d, comp, repN, canal = 'todos' 
               <td style={{ ...c.td, fontWeight: 600 }}>{v.nome}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{brl0(v.venda)}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{on ? (parte(v) * 100).toFixed(1) + '%' : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{on && metaDe(v) != null ? brl0(metaDe(v)) : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', color: '#0d6b5e' }}>{on && superDe(v) != null ? brl0(superDe(v)) : '—'}</td>
+              <td style={{ ...c.td, textAlign: 'right' }}>{on && baliza.meta != null
+                ? <input type="number" value={metaEf(v) ?? ''} onChange={e => setEd(uid, 'meta', e.target.value)} style={inpCell} title="editar a meta deste vendedor" />
+                : <span style={{ color: '#cbd5e1' }}>—</span>}</td>
+              <td style={{ ...c.td, textAlign: 'right' }}>{on && baliza.super != null
+                ? <input type="number" value={superEf(v) ?? ''} onChange={e => setEd(uid, 'super', e.target.value)} style={{ ...inpCell, color: '#0d6b5e' }} title="editar a super meta deste vendedor" />
+                : <span style={{ color: '#cbd5e1' }}>—</span>}</td>
             </tr>;
           })}</tbody>
           <tfoot><tr style={{ borderTop: '2px solid #eef1f4', fontWeight: 800 }}>
             <td></td><td style={{ ...c.td }}>No rateio ({dentro.length})</td><td style={{ ...c.td, textAlign: 'right' }}>{brl0(somaBase)}</td>
             <td style={{ ...c.td, textAlign: 'right' }}>100%</td>
-            <td style={{ ...c.td, textAlign: 'right' }}>{baliza.meta != null ? brl0(dentro.reduce((a, v) => a + (metaDe(v) || 0), 0)) : '—'}</td>
-            <td style={{ ...c.td, textAlign: 'right' }}>{baliza.super != null ? brl0(dentro.reduce((a, v) => a + (superDe(v) || 0), 0)) : '—'}</td>
+            <td style={{ ...c.td, textAlign: 'right' }}>{baliza.meta != null ? brl0(somaMetaEf) : '—'}</td>
+            <td style={{ ...c.td, textAlign: 'right' }}>{baliza.super != null ? brl0(somaSuperEf) : '—'}</td>
           </tr></tfoot>
         </table></div>}
-      <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 8 }}>💄 A <b>perfumista</b> é medida à parte: ela tem a <b>meta própria dos grupos dela</b> (lançada como meta no modo "perfumista") e a premiação sobre esses grupos escala 1%/1,5%/2% — aparece em <b>Meus Alvos</b> e no fechamento. Este rateio aqui é só da meta geral de venda.</div>
+      {baliza.meta != null && Math.abs(somaMetaEf - baliza.meta) > Math.max(50, baliza.meta * 0.005) && <div style={{ fontSize: 11.5, color: '#b45309', marginTop: 6, fontWeight: 600 }}>⚠️ A soma das metas editadas ({brl0(somaMetaEf)}) está diferente do balizador da loja ({brl0(baliza.meta)}).</div>}
+      <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 8 }}>💄 A <b>perfumista</b> é separada automaticamente ao escolher a loja: ela não puxa fatia da meta da equipe e tem a <b>meta própria dos grupos dela</b> (modo "perfumista"), com premiação 1%/1,5%/2% — aparece em <b>Meus Alvos</b> e no fechamento. A Meta/Super de cada vendedor vêm do rateio, mas você pode <b>editar na mão</b>.</div>
     </div>
   );
 }

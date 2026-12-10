@@ -464,7 +464,7 @@ router.get('/perfumistas', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'G
     const hoje = new Date();
     const mes = parseInt(req.query.mes) || (hoje.getMonth() + 1);
     const ano = parseInt(req.query.ano) || hoje.getFullYear();
-    const pessoas = db.prepare(`SELECT id, nome FROM colaboradores
+    const pessoas = db.prepare(`SELECT id, nome, erp_usuario_id, erp_pessoa_id FROM colaboradores
         WHERE empresa_id=? AND loja_id=? AND perfumista=1 AND ativo=1 ORDER BY nome`).all(empresa_id, lojaId);
     const itens = pessoas.map(p => {
       const m = db.prepare(`SELECT id, valor_meta, valor_super_meta, grupos_sel FROM metas
