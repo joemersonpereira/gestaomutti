@@ -275,11 +275,19 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
       const fatMetas = require('../lib/faturamentoMetas');
       const ec = require('../lib/erpCache');
       const comp = `${ano}-${String(mes).padStart(2, '0')}`;
+      // PERÍODO = mês até hoje (mês corrente) ou o mês inteiro (mês fechado) — o MESMO do Acompanhamento.
+      // Sem isso, faturamento() usa o DEFAULT de 30 dias (inclui parte do mês anterior) e a venda fica MAIOR
+      // que a do mês → o % dava 100% no portal × 34% no Acompanhamento. (Joe 2026-12-10)
+      const _hoje = new Date();
+      const _ehMesAtual = (mes === _hoje.getMonth() + 1 && ano === _hoje.getFullYear());
+      const _ultDia = String(new Date(ano, mes, 0).getDate()).padStart(2, '0');
+      const periodoIni = `${comp}-01`;
+      const periodoFim = _ehMesAtual ? _hoje.toISOString().slice(0, 10) : `${comp}-${_ultDia}`;
       // 0) usuarioId já resolvido antes e gravado no colaborador → local, instantâneo, sem ERP.
       let usuarioId = (col && col.erp_usuario_id != null && col.erp_usuario_id !== '') ? Number(col.erp_usuario_id) : null;
       let vendaLive = null;
-      // 1) ERP no ar: pega venda + mapa pessoaId→usuarioId e GUARDA o mapa (resiste ao pisca do ERP).
-      let fat = null; try { fat = await Promise.race([require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout faturamento')), 20000))]); } catch (_) { fat = null; }
+      // 1) ERP no ar: pega venda (mês até hoje) + mapa pessoaId→usuarioId e GUARDA o mapa (resiste ao pisca do ERP).
+      let fat = null; try { fat = await Promise.race([require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id, ini: periodoIni, fim: periodoFim }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout faturamento')), 20000))]); } catch (_) { fat = null; }
       if (fat && fat.erp !== false && Array.isArray(fat.porVendedor)) {
         const mapa = {}; fat.porVendedor.forEach(v => { if (v.pessoaId != null && v.usuarioId != null) mapa[v.pessoaId] = v.usuarioId; });
         try { ec.gravar('vendmap', empresa_id, { loja: loja_id }, mapa); } catch (_) { /* cache opcional */ }
