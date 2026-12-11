@@ -124,8 +124,9 @@ router.post('/captacao-link/:id/desativar', (req, res) => { try { res.json(leads
 
 // ── Vendas identificadas (BI): % mensal + por vendedor (Trivio) + vendedor×cliente repetido (ERP). ──
 const idf = require('../lib/identificacaoErp');
-router.get('/identificacao/mensal', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoMensal({ period: req.query.period })); } catch (e) { res.status(502).json({ erro: e.message }); } });
-router.get('/identificacao/vendedores', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoVendedores({ ini: req.query.de, fim: req.query.ate })); } catch (e) { res.status(502).json({ erro: e.message }); } });
+router.get('/identificacao/mensal', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoMensal({ period: req.query.period, merchantIds: req.query.merchant })); } catch (e) { res.status(502).json({ erro: e.message }); } });
+router.get('/identificacao/vendedores', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoVendedores({ ini: req.query.de, fim: req.query.ate, merchantId: req.query.merchant })); } catch (e) { res.status(502).json({ erro: e.message }); } });
+router.get('/identificacao/lojas', async (req, res) => { if (!crm.habilitado()) return off(res); try { res.json(await crm.identificacaoPorLoja({ ini: req.query.de, fim: req.query.ate })); } catch (e) { res.status(502).json({ erro: e.message }); } });
 router.get('/identificacao/repetidos', async (req, res) => { try { res.json(await idf.vendedorClienteRepetido(req.usuario.empresa_id, { ini: req.query.de, fim: req.query.ate, minVezes: req.query.min })); } catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); } });
 
 module.exports = router;

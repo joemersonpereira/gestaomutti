@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import Banner from '../components/Banner';
+import { usePeriodo as usePeriodoPadrao, CampoPeriodo } from '../components/Periodo';
 
 // CRM — cuidar dos clientes com os dados do Trivio (api.triv.io, via backend /api/crm).
 // Abas vivas: Campanhas (+ drill quem comprou), Envios & Respostas, Retenção. Joe 2026-11-15.
@@ -531,16 +532,22 @@ function Identificacao() {
   const card = { background: '#fff', border: '1px solid #e7edeb', borderRadius: 12, padding: 14, marginBottom: 12 };
   const btn = { border: '1px solid #e3e8ea', borderRadius: 8, background: '#fff', padding: '6px 11px', fontSize: 12.5, cursor: 'pointer', fontWeight: 600 };
   const btnP = { ...btn, background: '#0E7C5A', color: '#fff', borderColor: 'transparent' };
-  const hojeISO = new Date().toISOString().slice(0, 10);
-  const [de, setDe] = useState(hojeISO.slice(0, 8) + '01'); const [ate, setAte] = useState(hojeISO); const [min, setMin] = useState(20);
-  const [mensal, setMensal] = useState(null); const [vend, setVend] = useState(null); const [rep, setRep] = useState(null);
+  const pr = usePeriodoPadrao('mes_atual');
+  const [loja, setLoja] = useState('');
+  const [min, setMin] = useState(20);
+  const [mensal, setMensal] = useState(null); const [vend, setVend] = useState(null); const [rep, setRep] = useState(null); const [lojas, setLojas] = useState(null);
   const [erro, setErro] = useState('');
+  const ymd = d => d.toISOString().slice(0, 10);
+  const prm = pr.params || {};
+  const de = prm.ini ? prm.ini : prm.dias ? ymd(new Date(Date.now() - prm.dias * 864e5)) : ymd(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const ate = prm.ini ? prm.fim : ymd(new Date());
   const carregar = useCallback(() => {
     setErro('');
-    API.get('/crm/identificacao/mensal', { params: { period: 7 } }).then(r => setMensal(r.data)).catch(() => setMensal({ meses: [] }));
-    API.get('/crm/identificacao/vendedores', { params: { de, ate } }).then(r => setVend(r.data)).catch(() => setVend({ data: [], summary: {} }));
+    API.get('/crm/identificacao/mensal', { params: { period: 7, merchant: loja || undefined } }).then(r => setMensal(r.data)).catch(() => setMensal({ meses: [] }));
+    API.get('/crm/identificacao/vendedores', { params: { de, ate, merchant: loja || undefined } }).then(r => setVend(r.data)).catch(() => setVend({ data: [], summary: {} }));
     API.get('/crm/identificacao/repetidos', { params: { de, ate, min } }).then(r => setRep(r.data)).catch(e => { setErro(e.response?.data?.erro || 'ERP indisponível'); setRep({ itens: [] }); });
-  }, [API, de, ate, min]);
+    API.get('/crm/identificacao/lojas', { params: { de, ate } }).then(r => setLojas(r.data.lojas || [])).catch(() => setLojas([]));
+  }, [API, de, ate, min, loja]);
   useEffect(() => { carregar(); }, [carregar]);
   const S = vend?.summary || {}; const meses = mensal?.meses || [];
   const corPct = p => p >= 95 ? '#c0392b' : p >= 85 ? '#166534' : p >= 70 ? '#0E7C5A' : '#b45309';
@@ -549,11 +556,12 @@ function Identificacao() {
   const kpi = (lbl, v, c, sub) => <div style={{ flex: '1 1 130px', ...card, margin: 0 }}><div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600 }}>{lbl}</div><div style={{ fontSize: 20, fontWeight: 800, color: c || '#0E7C5A' }}>{v}</div>{sub ? <div style={{ fontSize: 11, color: '#94a3b8' }}>{sub}</div> : ''}</div>;
 
   return (<div>
-    <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      <label style={{ fontSize: 12.5 }}>De <input type="date" value={de} onChange={e => setDe(e.target.value)} style={inp} /></label>
-      <label style={{ fontSize: 12.5 }}>Até <input type="date" value={ate} onChange={e => setAte(e.target.value)} style={inp} /></label>
-      <label style={{ fontSize: 12.5 }}>Mín. repetições <input type="number" value={min} onChange={e => setMin(e.target.value)} style={{ ...inp, width: 70 }} /></label>
-      <button onClick={carregar} style={btnP}>🔄 Atualizar</button>
+    <div style={{ ...card, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+      <CampoPeriodo periodo={pr.periodo} setPeriodo={pr.setPeriodo} ini={pr.ini} setIni={pr.setIni} fim={pr.fim} setFim={pr.setFim} diasOpc={[7, 15, 30, 60, 90]} />
+      <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, display: 'flex', flexDirection: 'column', gap: 3 }}>Loja
+        <select value={loja} onChange={e => setLoja(e.target.value)} style={inp}><option value="">Todas</option>{(lojas || []).map(l => <option key={l.merchantId} value={l.merchantId}>{l.loja}</option>)}</select></label>
+      <label style={{ fontSize: 11.5, color: '#64748b', fontWeight: 600, display: 'flex', flexDirection: 'column', gap: 3 }}>Mín. repetições <input type="number" value={min} onChange={e => setMin(e.target.value)} style={{ ...inp, width: 90 }} /></label>
+      <button onClick={carregar} style={{ ...btnP, alignSelf: 'flex-end' }}>🔄 Atualizar</button>
     </div>
 
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -561,6 +569,30 @@ function Identificacao() {
       {kpi('Identificadas', n0(S.totalQuantityIdentified || 0) + ' · ' + (S.totalPercentIdentified || 0) + '%', '#166534')}
       {kpi('Não identificadas', n0(S.totalQuantityUnidentified || 0) + ' · ' + (S.totalPercentUnidentified || 0) + '%', '#b45309')}
       {kpi('⚠️ Usam o próprio CPF', n0(rep?.resumo?.proprioCpf || 0), '#c0392b', 'vendedores se auto-identificando')}
+    </div>
+
+    <div style={card}>
+      <b style={{ fontSize: 13 }}>📍 Identificação por loja</b>
+      <p style={{ fontSize: 11.5, color: '#777', margin: '2px 0 10px' }}>% de vendas com cliente identificado em cada loja no período (Trivio). Clique numa loja no filtro acima pra ver só ela.</p>
+      {(() => {
+        const ll = [...(lojas || [])].filter(l => l.vendas > 0);
+        const maxV = Math.max(1, ...ll.map(l => l.vendas));
+        if (lojas == null) return <div style={{ fontSize: 12, color: '#94a3b8' }}>Carregando…</div>;
+        if (!ll.length) return <div style={{ fontSize: 12, color: '#94a3b8' }}>Sem dados do Trivio no período.</div>;
+        return (<div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {ll.map((l, i) => (
+            <div key={l.merchantId} onClick={() => setLoja(loja === l.merchantId ? '' : l.merchantId)} style={{ position: 'relative', border: '1px solid ' + (loja === l.merchantId ? '#0E7C5A' : '#eef1f4'), borderRadius: 8, overflow: 'hidden', background: '#fafafa', cursor: 'pointer' }}>
+              <div style={{ position: 'absolute', inset: 0, width: (l.vendas / maxV * 100) + '%', background: '#eef6f2' }} />
+              <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 11px', gap: 10 }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{i === 0 ? '🥇 ' : ''}{l.loja}</span>
+                <span style={{ display: 'flex', gap: 14, fontSize: 12.5, alignItems: 'baseline' }}>
+                  <span style={{ color: '#64748b' }}>{n0(l.vendas)} vendas · {n0(l.identificadas)} ident.</span>
+                  <span style={{ fontWeight: 800, color: corPct(l.pct) }}>{l.pct}%</span>
+                </span>
+              </div>
+            </div>))}
+        </div>);
+      })()}
     </div>
 
     <div style={card}>

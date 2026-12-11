@@ -155,4 +155,31 @@ async function identificacaoVendedores({ ini, fim, merchantId, size = 200 } = {}
   return { erp: true, summary: j.summary || {}, data: j.data || [] };
 }
 
-module.exports = { habilitado, campanhasOverview, campanhaVendas, auditoriaEnvios, envioDetalhe, listarCampanhas, retencao, rfv, fidelizacao, sugestao, filipetas, identificacaoMensal, identificacaoVendedores };
+// ── Lojas (merchants) do Trivio — id + nome, só as ativas ──
+async function merchants() {
+  if (!habilitado()) return { erp: false, lojas: [] };
+  // /api/v1/merchants: orderByField vazio dá HTTP 500 (usar 'CreatedAt') E criterias '[]' devolve lista
+  // VAZIA — precisa mandar os critérios com Value vazio (LegalName/Cnpj), como o MCP faz. (Joe 2026-12-11)
+  const criterias = [{ Key: 'LegalName', Value: '', Condition: 'OR', Operator: 'EQUAL' }, { Key: 'Cnpj', Value: '', Condition: 'OR', Operator: 'EQUAL' }];
+  const qs = new URLSearchParams({ criterias: JSON.stringify(criterias), orderByField: 'CreatedAt', page: JSON.stringify({ From: 0, Size: 200 }), isOrderByDesc: 'false' }).toString();
+  const j = await trivioGet('/api/v1/merchants', qs);
+  const lojas = (j.data || []).filter(m => m.isActive).map(m => ({ id: m.id, nome: m.companyName || m.alias || m.legalName || m.id }));
+  return { erp: true, lojas };
+}
+
+// ── Identificação POR LOJA: % identificado de cada merchant no período (1 chamada por loja) ──
+async function identificacaoPorLoja({ ini, fim } = {}) {
+  if (!habilitado()) return { erp: false };
+  const ms = (await merchants()).lojas;
+  const lojas = await Promise.all(ms.map(async m => {
+    try {
+      const qs = listQuery({ StartDate: ini, EndDate: fim, MerchantId: m.id }, { size: 300 });
+      const j = await trivioGet('/api/v1/operationsmonitoring/sales/identifieds/sellers/analysis', qs);
+      const s = j.summary || {};
+      return { loja: m.nome, merchantId: m.id, vendas: s.totalQuantitySold || 0, identificadas: s.totalQuantityIdentified || 0, naoIdentificadas: s.totalQuantityUnidentified || 0, pct: s.totalPercentIdentified || 0 };
+    } catch (_) { return { loja: m.nome, merchantId: m.id, vendas: 0, identificadas: 0, naoIdentificadas: 0, pct: 0, erro: true }; }
+  }));
+  return { erp: true, ini, fim, lojas: lojas.sort((a, b) => b.vendas - a.vendas) };
+}
+
+module.exports = { habilitado, campanhasOverview, campanhaVendas, auditoriaEnvios, envioDetalhe, listarCampanhas, retencao, rfv, fidelizacao, sugestao, filipetas, identificacaoMensal, identificacaoVendedores, merchants, identificacaoPorLoja };
