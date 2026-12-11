@@ -515,13 +515,28 @@ router.get('/supervisor', async (req, res) => {
 // (por produto / laboratório / grupo de remarcação), ao vivo do ERP.
 router.get('/tabloide', async (req, res) => {
   const emp = req.usuario.empresa_id;
-  const { cadernos, caderno, loja, ini, fim, dias, vigencia, lab, grupo, q, limite } = req.query;
+  const { cadernos, caderno, acao, loja, ini, fim, dias, vigencia, lab, grupo, q, limite } = req.query;
   try {
-    const r = await require('../lib/tabloideErp').analise(emp, { cadernos: cadernos || caderno, loja: loja || '', ini, fim, dias, vigencia, lab, grupo, q, limite });
-    res.json(r);
+    const T = require('../lib/tabloideErp');
+    let cads = cadernos || caderno, acaoInfo = null;
+    // Análise "por ação": resolve os cadernos daquela ação recorrente (escopo + nome) e analisa todos juntos.
+    if (acao) {
+      const da = await T.cadernosDaAcao(emp, acao);
+      cads = da.cadernos.join(',');
+      acaoInfo = { nome: da.nome, cadernos: da.detalhe || [] };
+      if (!da.cadernos.length) return res.json({ erp: true, itens: [], acao: acaoInfo, erro: 'Esta ação ainda não tem cadernos de oferta vinculados (nem pelo nome nem pelo escopo).' });
+    }
+    const r = await T.analise(emp, { cadernos: cads, loja: loja || '', ini, fim, dias, vigencia, lab, grupo, q, limite });
+    res.json(acaoInfo ? { ...r, acao: acaoInfo } : r);
   } catch (e) {
     res.status(502).json({ erp: true, itens: [], erro: 'ERP indisponível no momento.', detalhe: String(e.message || e) });
   }
+});
+
+// GET /painel/tabloide-acoes — ações recorrentes do calendário (p/ o seletor "por ação" do Tabloide)
+router.get('/tabloide-acoes', (req, res) => {
+  try { res.json({ acoes: require('../lib/tabloideErp').acoes(req.usuario.empresa_id) }); }
+  catch (e) { res.status(500).json({ acoes: [], erro: String(e.message || e) }); }
 });
 
 // GET /painel/tabloide-cadernos?q=&desde= — seletor de cadernos (mês atual; busca traz meses anteriores)

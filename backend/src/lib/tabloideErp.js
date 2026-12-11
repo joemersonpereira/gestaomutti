@@ -156,12 +156,13 @@ async function analise(empresaId, { cadernos, caderno, loja, lojaId, ini = '', f
   // 5) comparar CADERNOS (quando >1): venda dos itens de cada caderno no período
   const qCad = erpQuery(`
     SELECT co.id::text id, co.nome,
-           COALESCE(sum(iv.valortotal),0)::float venda, COALESCE(sum(iv.quantidade),0)::float unidades,
+           COALESCE(sum(iv.valortotal) FILTER (WHERE v.id IS NOT NULL),0)::float venda,
+           COALESCE(sum(iv.quantidade) FILTER (WHERE v.id IS NOT NULL),0)::float unidades,
            count(DISTINCT v.id) cupons
       FROM cadernooferta co
       JOIN itemcadernooferta ic ON ic.cadernoofertaid = co.id
-      LEFT JOIN itemvenda iv ON iv.embalagemid = ic.embalagemid
-      LEFT JOIN venda v ON v.id = iv.vendaid AND v.status IN ('F','D') AND iv.status='F'
+      LEFT JOIN itemvenda iv ON iv.embalagemid = ic.embalagemid AND iv.status='F'
+      LEFT JOIN venda v ON v.id = iv.vendaid AND v.status IN ('F','D')
            AND v.unidadenegocioid = ANY($2::bigint[]) AND ${per}
      WHERE co.id = ANY($1::bigint[])
      GROUP BY co.id, co.nome ORDER BY 3 DESC`, base);
@@ -209,4 +210,35 @@ async function analise(empresaId, { cadernos, caderno, loja, lojaId, ini = '', f
   };
 }
 
-module.exports = { analise, cadernos };
+// Ações recorrentes do calendário de marketing (tmkt_calendario) — p/ analisar "por ação" no Tabloide.
+// Uma ação recorrente ("Segunda do Suplemento") é 1 linha; cada recorrência vira um caderno no ERP.
+function acoes(empresaId) {
+  const rows = db.prepare(`SELECT id, nome, tipo, categoria, recorrencia, escopo_tipo
+    FROM tmkt_calendario WHERE empresa_id=? AND status='ativo' ORDER BY nome`).all(empresaId);
+  return rows.map(r => ({ id: r.id, nome: r.nome, tipo: r.tipo, categoria: r.categoria, recorrencia: r.recorrencia }));
+}
+
+// Resolve os cadernos de uma ação: os vinculados explicitamente (escopo caderno) + os do ERP cujo nome
+// casa com o nome da ação (captura as recorrências semanais: "SEGUNDA DO SUPLEMENTO 21.12", "…14.12"…).
+async function cadernosDaAcao(empresaId, acaoId, { meses = 12 } = {}) {
+  const a = db.prepare(`SELECT nome, escopo_tipo, escopo_ref FROM tmkt_calendario WHERE id=? AND empresa_id=?`).get(acaoId, empresaId);
+  if (!a) return { nome: '', cadernos: [] };
+  const ids = new Set();
+  if (a.escopo_tipo === 'caderno' && a.escopo_ref) {
+    try {
+      const ref = JSON.parse(a.escopo_ref);
+      (Array.isArray(ref) ? ref : [ref]).forEach(x => { const id = x && typeof x === 'object' ? (x.id ?? x.ref ?? x.valor) : x; if (id != null) ids.add(String(id)); });
+    } catch (_) { /* escopo inválido, segue pelo nome */ }
+  }
+  const stem = String(a.nome || '').trim();
+  const lista = [];
+  if (stem && habilitado()) {
+    const desde = ymd(new Date(new Date().getFullYear(), new Date().getMonth() - meses, 1));
+    const rows = await erpQuery(`SELECT id::text id, nome, to_char(datahorainicial,'YYYY-MM-DD') ini, to_char(datahorafinal,'YYYY-MM-DD') fim
+      FROM cadernooferta WHERE status='A' AND datahorafinal >= $1 AND nome ILIKE $2 ORDER BY datahorainicial DESC`, [desde, '%' + stem + '%']);
+    rows.forEach(r => { ids.add(String(r.id)); lista.push({ id: r.id, nome: r.nome, ini: r.ini, fim: r.fim }); });
+  }
+  return { nome: a.nome, cadernos: [...ids], detalhe: lista };
+}
+
+module.exports = { analise, cadernos, acoes, cadernosDaAcao };

@@ -671,6 +671,10 @@ function AbaTabloide({ API, brl }) {
   const [dados, setDados] = useState(null);
   const [carreg, setCarreg] = useState(false);
   const [modo, setModo] = useState('produtos');
+  const [fonte, setFonte] = useState('caderno'); // 'caderno' (escolhe cadernos) | 'acao' (ação recorrente)
+  const [acoes, setAcoes] = useState([]);
+  const [acaoSel, setAcaoSel] = useState('');
+  useEffect(() => { API.get('/painel/tabloide-acoes').then(r => setAcoes(r.data.acoes || [])).catch(() => setAcoes([])); }, [API]);
 
   const buscaSeq = useRef(0);
   const carregarCadernos = useCallback(q => {
@@ -684,42 +688,66 @@ function AbaTabloide({ API, brl }) {
   useEffect(() => { const t = setTimeout(() => carregarCadernos(buscaCad.trim()), 400); return () => clearTimeout(t); }, [buscaCad, carregarCadernos]);
 
   const toggle = id => setSel(s2 => s2.includes(id) ? s2.filter(x => x !== id) : [...s2, id]);
+  const podeAnalisar = fonte === 'acao' ? !!acaoSel : sel.length > 0;
   const analisar = useCallback(() => {
-    if (!sel.length) return;
+    const porAcao = fonte === 'acao';
+    if (porAcao ? !acaoSel : !sel.length) return;
     setCarreg(true); setDados(null);
-    const params = { cadernos: sel.join(','), loja };
+    const params = porAcao ? { acao: acaoSel, loja } : { cadernos: sel.join(','), loja };
     if (vigencia) params.vigencia = '1'; else Object.assign(params, pr.params || {});
     API.get('/painel/tabloide', { params }).then(r => setDados(r.data)).catch(() => setDados(false)).finally(() => setCarreg(false));
-  }, [API, sel, loja, vigencia, pr.params]);
+  }, [API, fonte, acaoSel, sel, loja, vigencia, pr.params]);
 
   const MODOS = [['produtos', '💊 Produtos'], ['lojas', '🏪 Lojas'], ['vendedores', '🧑‍💼 Vendedores'], ['semanas', '📅 Semanas'], ['laboratorios', '🏭 Laboratórios'], ['grupos', '🏷️ Grupos'], ['cadernos', '📒 Comparar cadernos']];
 
   return (
     <div style={s.card}>
-      <div style={{ fontSize: 13, fontWeight: 800, color: '#334', marginBottom: 8 }}>1 · Escolha os cadernos de oferta</div>
-      <FiltroBar>
-        <label style={UI.fld}>Buscar caderno (traz meses anteriores)
-          <input value={buscaCad} onChange={e => setBuscaCad(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') carregarCadernos(buscaCad.trim()); }} placeholder="nome do caderno…" style={{ ...UI.inp, minWidth: 220 }} />
-        </label>
-        <button style={{ ...UI.btn, alignSelf: 'flex-end' }} onClick={() => carregarCadernos(buscaCad.trim())}>Buscar</button>
-        {buscaCad && <button style={{ ...UI.btn, alignSelf: 'flex-end' }} onClick={() => { setBuscaCad(''); carregarCadernos(''); }}>Limpar</button>}
-      </FiltroBar>
-      <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid #eee', borderRadius: 8, marginBottom: 10 }}>
-        {cadLista == null && <div style={{ padding: 10, color: '#999', fontSize: 13 }}>Carregando cadernos…</div>}
-        {cadLista && !cadLista.length && <div style={{ padding: 10, color: '#999', fontSize: 13 }}>Nenhum caderno. Tente buscar pelo nome.</div>}
-        {cadLista && cadLista.map(c => {
-          const on = sel.includes(c.id);
-          return (
-            <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 11px', borderBottom: '1px solid #f3f3f3', cursor: 'pointer', background: on ? '#EAF5EE' : '#fff' }}>
-              <input type="checkbox" checked={on} onChange={() => toggle(c.id)} />
-              <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{c.nome}</span>
-              <span style={{ fontSize: 11.5, color: '#888' }}>{c.ini === c.fim ? c.ini : `${c.ini} → ${c.fim}`}</span>
-              <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 10, color: c.vigente ? '#1E874B' : '#999', background: c.vigente ? '#E8F5EC' : '#f1f1f1' }}>{c.vigente ? 'vigente' : 'encerrado'}</span>
-              <span style={{ fontSize: 11, color: '#aaa' }}>{c.itens} itens</span>
-            </label>
-          );
-        })}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: '#334' }}>1 · {fonte === 'acao' ? 'Escolha a ação (campanha recorrente)' : 'Escolha os cadernos de oferta'}</div>
+        <div style={{ display: 'inline-flex', border: '1px solid #ddd', borderRadius: 8, overflow: 'hidden' }}>
+          {[['caderno', '📒 Por caderno'], ['acao', '🎯 Por ação']].map(([k, lbl]) => (
+            <button key={k} onClick={() => { setFonte(k); setDados(null); }} style={{ padding: '5px 11px', fontSize: 12, border: 'none', cursor: 'pointer', background: fonte === k ? '#0E7C5A' : '#fff', color: fonte === k ? '#fff' : '#555', fontWeight: 600 }}>{lbl}</button>
+          ))}
+        </div>
       </div>
+
+      {fonte === 'acao' ? (
+        <div style={{ marginBottom: 10 }}>
+          <FiltroBar>
+            <label style={UI.fld}>Ação recorrente
+              <select value={acaoSel} onChange={e => setAcaoSel(e.target.value)} style={{ ...UI.inp, minWidth: 260 }}>
+                <option value="">— escolha a ação —</option>
+                {acoes.map(a => <option key={a.id} value={a.id}>{a.nome}{a.recorrencia && a.recorrencia !== 'unico' ? ` (${a.recorrencia})` : ''}</option>)}
+              </select>
+            </label>
+          </FiltroBar>
+          <div style={{ fontSize: 11.5, color: '#888', marginTop: 2 }}>A ação já junta todos os cadernos de oferta dela (as repetições da semana). A análise mostra a melhor semana, loja e vendedor.</div>
+        </div>
+      ) : (<>
+        <FiltroBar>
+          <label style={UI.fld}>Buscar caderno (traz meses anteriores)
+            <input value={buscaCad} onChange={e => setBuscaCad(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') carregarCadernos(buscaCad.trim()); }} placeholder="nome do caderno…" style={{ ...UI.inp, minWidth: 220 }} />
+          </label>
+          <button style={{ ...UI.btn, alignSelf: 'flex-end' }} onClick={() => carregarCadernos(buscaCad.trim())}>Buscar</button>
+          {buscaCad && <button style={{ ...UI.btn, alignSelf: 'flex-end' }} onClick={() => { setBuscaCad(''); carregarCadernos(''); }}>Limpar</button>}
+        </FiltroBar>
+        <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid #eee', borderRadius: 8, marginBottom: 10 }}>
+          {cadLista == null && <div style={{ padding: 10, color: '#999', fontSize: 13 }}>Carregando cadernos…</div>}
+          {cadLista && !cadLista.length && <div style={{ padding: 10, color: '#999', fontSize: 13 }}>Nenhum caderno. Tente buscar pelo nome.</div>}
+          {cadLista && cadLista.map(c => {
+            const on = sel.includes(c.id);
+            return (
+              <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 11px', borderBottom: '1px solid #f3f3f3', cursor: 'pointer', background: on ? '#EAF5EE' : '#fff' }}>
+                <input type="checkbox" checked={on} onChange={() => toggle(c.id)} />
+                <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{c.nome}</span>
+                <span style={{ fontSize: 11.5, color: '#888' }}>{c.ini === c.fim ? c.ini : `${c.ini} → ${c.fim}`}</span>
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 10, color: c.vigente ? '#1E874B' : '#999', background: c.vigente ? '#E8F5EC' : '#f1f1f1' }}>{c.vigente ? 'vigente' : 'encerrado'}</span>
+                <span style={{ fontSize: 11, color: '#aaa' }}>{c.itens} itens</span>
+              </label>
+            );
+          })}
+        </div>
+      </>)}
 
       <div style={{ fontSize: 13, fontWeight: 800, color: '#334', marginBottom: 8 }}>2 · Período e lojas</div>
       <FiltroBar>
@@ -728,18 +756,21 @@ function AbaTabloide({ API, brl }) {
         </label>
         {!vigencia && <CampoPeriodo periodo={pr.periodo} setPeriodo={pr.setPeriodo} ini={pr.ini} setIni={pr.setIni} fim={pr.fim} setFim={pr.setFim} diasOpc={[7, 15, 30, 60, 90]} />}
         <label style={UI.fld}>Lojas<MultiLojaSelect value={loja} onChange={setLoja} compact /></label>
-        <button disabled={!sel.length} onClick={analisar} style={{ ...UI.btn, alignSelf: 'flex-end', background: sel.length ? '#0E7C5A' : '#ccc', color: '#fff', borderColor: 'transparent', cursor: sel.length ? 'pointer' : 'default' }}>Analisar{sel.length ? ` (${sel.length})` : ''}</button>
+        <button disabled={!podeAnalisar} onClick={analisar} style={{ ...UI.btn, alignSelf: 'flex-end', background: podeAnalisar ? '#0E7C5A' : '#ccc', color: '#fff', borderColor: 'transparent', cursor: podeAnalisar ? 'pointer' : 'default' }}>Analisar{fonte === 'caderno' && sel.length ? ` (${sel.length})` : ''}</button>
       </FiltroBar>
 
       {carreg && <div style={{ textAlign: 'center', color: '#888', padding: 20 }}>Analisando o ERP…</div>}
       {dados === false && <div style={{ color: '#C0392B', padding: 12 }}>Não consegui ler o ERP agora. Tente de novo em instantes.</div>}
       {dados && dados.erp === false && <div style={{ color: '#C0392B', padding: 12 }}>ERP indisponível no momento.</div>}
-      {dados && dados.erp !== false && !carreg && (() => {
+      {dados && dados.erp !== false && !carreg && dados.erro && <div style={{ color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '10px 12px', fontSize: 13 }}>⚠️ {dados.erro}</div>}
+      {dados && dados.erp !== false && !carreg && !dados.erro && (() => {
         const t = dados.totais || {}; const per = dados.periodo || {};
         const perTxt = dados.vigencia ? `vigência · ${per.ini} → ${per.fim}` : per.ini ? `${per.ini} → ${per.fim}` : `últimos ${per.dias} dias`;
+        const nCad = dados.acao ? (dados.acao.cadernos || []).length : sel.length;
         return (
           <>
-            <div style={{ fontSize: 12, color: '#888', margin: '4px 0 10px' }}>Período: {perTxt} · {sel.length} caderno(s)</div>
+            {dados.acao && <div style={{ fontSize: 12.5, background: '#EAF5EE', border: '1px solid #cce8d6', borderRadius: 8, padding: '7px 11px', margin: '4px 0 8px' }}>🎯 Ação <b>{dados.acao.nome}</b> — {nCad} caderno(s) da campanha: {(dados.acao.cadernos || []).map(c => c.nome).slice(0, 6).join(' · ')}{(dados.acao.cadernos || []).length > 6 ? '…' : ''}. Veja <b>📅 Semanas</b> e <b>📒 Comparar cadernos</b> pra achar a melhor.</div>}
+            <div style={{ fontSize: 12, color: '#888', margin: '4px 0 10px' }}>Período: {perTxt} · {nCad} caderno(s)</div>
             <KpiGrid>
               <Kpi label="Venda das ofertas" valor={brl(t.venda)} cor="#0E7C5A" />
               <Kpi label="Unidades vendidas" valor={(t.unidades || 0).toLocaleString('pt-BR')} />
