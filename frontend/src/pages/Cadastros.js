@@ -900,11 +900,19 @@ function PilaresCadastro({ API }) {
   const [msg, setMsg] = useState('');
   const [novoPilar, setNovoPilar] = useState({ nome: '', peso: '', cor: '#185FA5' });
   const [novoInd, setNovoInd] = useState({});
+  const [catalogo, setCatalogo] = useState([]);
+  const catIds = new Set(catalogo.map(c => c.id));
 
   const carregar = useCallback(() => {
     API.get('/pilares').then(r => { setPilares(r.data.pilares || []); setTotalPeso(r.data.total_peso || 0); });
+    API.get('/pilares/catalogo').then(r => setCatalogo(r.data.catalogo || [])).catch(() => setCatalogo([]));
   }, [API]);
   useEffect(() => { carregar(); }, [carregar]);
+
+  async function addIndCat(pid, indicador_id) {
+    if (!indicador_id) return;
+    try { await API.post('/pilares/indicadores', { pilar_id: pid, indicador_id }); carregar(); } catch (e) { flash(e.response?.data?.erro || 'Erro.'); }
+  }
 
   const flash = m => { setMsg(m); setTimeout(() => setMsg(''), 2500); };
 
@@ -953,7 +961,7 @@ function PilaresCadastro({ API }) {
 
           {p.indicadores.map(i => (
             <div key={i.id} style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 0', borderTop: '1px solid #f5f5f5', opacity: i.ativo ? 1 : 0.45 }}>
-              <span title={(i.fonte || 'manual') === 'manual' ? 'Você lança a nota' : 'O sistema calcula automaticamente'} style={{ fontSize: 11 }}>{(i.fonte || 'manual') === 'manual' ? '✏️' : '🔵'}</span>
+              {(() => { const manual = (i.fonte || 'manual') === 'manual'; const obsoleto = !manual && !catIds.has(i.id); return <span title={obsoleto ? 'Indicador antigo — sem fonte automática no sistema; pode remover (×)' : manual ? 'Você lança a nota' : 'O sistema calcula automaticamente'} style={{ fontSize: 11 }}>{obsoleto ? '⚠️' : manual ? '✏️' : '🔵'}</span>; })()}
               <input defaultValue={i.nome} onBlur={e => e.target.value !== i.nome && salvarInd(i, 'nome', e.target.value)}
                 style={{ ...s.campo, marginBottom: 0, flex: 1, fontSize: 12 }} />
               <div>
@@ -977,7 +985,14 @@ function PilaresCadastro({ API }) {
           ))}
 
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-            <input placeholder="novo indicador" value={novoInd[p.id]?.nome || ''} onChange={e => setNovoInd({ ...novoInd, [p.id]: { ...novoInd[p.id], nome: e.target.value } })}
+            <select value="" onChange={e => addIndCat(p.id, e.target.value)} title="Vincular um indicador que o sistema já calcula (nota automática)"
+              style={{ ...s.campo, marginBottom: 0, flex: 1, fontSize: 12 }}>
+              <option value="">🔵 + vincular indicador existente…</option>
+              {catalogo.filter(c => !c.em_uso).map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+            </select>
+          </div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+            <input placeholder="✏️ ou indicador manual (nome)" value={novoInd[p.id]?.nome || ''} onChange={e => setNovoInd({ ...novoInd, [p.id]: { ...novoInd[p.id], nome: e.target.value } })}
               style={{ ...s.campo, marginBottom: 0, flex: 1, fontSize: 12 }} />
             <input type="number" placeholder="mín" value={novoInd[p.id]?.min || ''} onChange={e => setNovoInd({ ...novoInd, [p.id]: { ...novoInd[p.id], min: e.target.value } })}
               style={{ ...s.campo, marginBottom: 0, width: 48, fontSize: 12 }} />

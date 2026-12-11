@@ -41,14 +41,43 @@ router.patch('/:id', exigePerfil(...GESTAO), (req, res) => {
   res.json({ mensagem: 'Pilar atualizado.' });
 });
 
-// POST /pilares/indicadores — novo indicador (começa sem fonte automática)
+// GET /pilares/catalogo — indicadores EXISTENTES (que o sistema já calcula) p/ vincular aos pilares.
+// Marca quais já estão em uso (e em qual pilar), pra tela esconder os repetidos. (Joe 2026-12-11)
+router.get('/catalogo', (req, res) => {
+  const eid = req.usuario.empresa_id;
+  const { CATALOGO_PILARES } = require('../lib/indicadoresCatalogo');
+  const usados = db.prepare(`SELECT id, pilar_id, ativo FROM indicadores_def WHERE empresa_id=?`).all(eid);
+  const mapa = {}; usados.forEach(u => { mapa[u.id] = { pilar_id: u.pilar_id, ativo: !!u.ativo }; });
+  res.json({ catalogo: CATALOGO_PILARES.map(c => ({ ...c, em_uso: !!mapa[c.id], pilar_id: mapa[c.id]?.pilar_id || null, ativo: mapa[c.id]?.ativo ?? null })) });
+});
+
+// POST /pilares/indicadores — vincula um indicador EXISTENTE (indicador_id do catálogo, fonte 'live',
+// nota automática) OU cria um manual (nome livre, sem fonte até ser ligado).
 router.post('/indicadores', exigePerfil(...GESTAO), (req, res) => {
-  const { pilar_id, nome, min, acao } = req.body;
-  if (!pilar_id || !nome) return res.status(400).json({ erro: 'Pilar e nome são obrigatórios.' });
+  const { pilar_id, nome, min, acao, indicador_id } = req.body;
+  if (!pilar_id) return res.status(400).json({ erro: 'Pilar é obrigatório.' });
   const eid = req.usuario.empresa_id;
   const pilar = db.prepare(`SELECT 1 FROM pilares WHERE id=? AND empresa_id=?`).get(pilar_id, eid);
   if (!pilar) return res.status(404).json({ erro: 'Pilar não encontrado.' });
   const ordem = (db.prepare(`SELECT MAX(ordem) m FROM indicadores_def WHERE empresa_id=? AND pilar_id=?`).get(eid, pilar_id)?.m ?? -1) + 1;
+
+  // Indicador EXISTENTE (catálogo): id = chave do catálogo → nota sai automática do calcularGerente.
+  if (indicador_id) {
+    const cat = require('../lib/indicadoresCatalogo').CATALOGO_PILARES.find(c => c.id === indicador_id);
+    if (!cat) return res.status(400).json({ erro: 'Indicador do catálogo inválido.' });
+    const ja = db.prepare(`SELECT 1 FROM indicadores_def WHERE empresa_id=? AND id=?`).get(eid, indicador_id);
+    if (ja) {
+      db.prepare(`UPDATE indicadores_def SET pilar_id=?, ativo=1, ordem=?, fonte='live', nome=COALESCE(?,nome) WHERE empresa_id=? AND id=?`)
+        .run(pilar_id, ordem, nome || cat.nome, eid, indicador_id);
+      return res.json({ id: indicador_id, mensagem: 'Indicador vinculado ao pilar.' });
+    }
+    db.prepare(`INSERT INTO indicadores_def (id,empresa_id,pilar_id,nome,min,fonte,acao,ordem,ativo) VALUES (?,?,?,?,?,'live',?,?,1)`)
+      .run(indicador_id, eid, pilar_id, nome || cat.nome, Number(min) || 80, acao || null, ordem);
+    return res.status(201).json({ id: indicador_id, mensagem: 'Indicador vinculado ao pilar.' });
+  }
+
+  // Manual (nome livre).
+  if (!nome) return res.status(400).json({ erro: 'Escolha um indicador do catálogo ou dê um nome.' });
   const id = uuidv4();
   db.prepare(`INSERT INTO indicadores_def (id,empresa_id,pilar_id,nome,min,fonte,acao,ordem,ativo) VALUES (?,?,?,?,?,'manual',?,?,1)`)
     .run(id, eid, pilar_id, nome, Number(min) || 0, acao || null, ordem);
