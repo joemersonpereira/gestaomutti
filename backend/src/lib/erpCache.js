@@ -85,18 +85,44 @@ function invalidar(empresaId, prefixo) {
 
 // Helper p/ rotas no estilo wrap: router.get(path, wrapCache('base')(req => computePayload))
 // Requer req.usuario.empresa_id. Mantém o 502 em erro, igual ao wrap original.
-function wrapCache(base) {
+// opts.deadlineMs: TETO de tempo da busca ao vivo. Se o ERP não responder nesse prazo, PARA de esperar
+// e serve o último snapshot salvo (ou 502 limpo) — NUNCA deixa a requisição pendurada tempo suficiente
+// p/ o proxy/navegador derrubar a conexão ("Network Error"). O ERP oscilando tenta 3 usuários em
+// sequência e pode levar 60–80s (ver erp.js): sem teto, a conexão cai antes da resposta. (Joe 2026-12-10)
+// opts.swr: stale-while-revalidate. Se há QUALQUER snapshot salvo (mesmo vencido pelo TTL), serve ele NA
+// HORA e revalida por baixo. Assim, depois que a lista carrega uma vez, ela aparece SEMPRE instantânea —
+// não importa o estado do ERP. Mata a assimetria "numa tela aparece, na outra dá Network Error". (Joe 2026-12-10)
+function wrapCache(base, opts) {
+  const deadlineMs = opts && opts.deadlineMs;
+  const swr = opts && opts.swr;
   return fn => async (req, res) => {
+    const emp = req.usuario.empresa_id;
+    const revalidar = () => { fn(req).then(p => { try { gravar(base, emp, req.query, p); } catch (_) { /* noop */ } }).catch(() => {}); };
     try {
-      const emp = req.usuario.empresa_id;
       const hit = ler(base, emp, req.query);
       if (hit) return res.json(comMeta(hit.payload, { atualizado_em: hit.atualizado_em, deCache: true, stale: hit.stale }));
-      const payload = await fn(req);
+      // SWR: tem snapshot salvo (mesmo vencido)? serve agora e atualiza por baixo — resposta instantânea.
+      if (swr) {
+        const st = lerStale(base, emp, req.query);
+        if (st) { revalidar(); return res.json(comMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true })); }
+      }
+      let payload;
+      if (deadlineMs) {
+        const live = fn(req);
+        // Se a query terminar DEPOIS do teto, ainda assim aquece o cache pra próxima vez (sem travar esta resposta).
+        live.then(p => { try { gravar(base, emp, req.query, p); } catch (_) { /* noop */ } }).catch(() => {});
+        payload = await Promise.race([
+          live,
+          new Promise((_, rej) => setTimeout(() => rej(new Error(`ERP demorou mais de ${Math.round(deadlineMs / 1000)}s`)), deadlineMs)),
+        ]);
+      } else {
+        payload = await fn(req);
+      }
       const at = gravar(base, emp, req.query, payload);
       res.json(comMeta(payload, { atualizado_em: at, deCache: false }));
     } catch (e) {
-      // busca ao vivo falhou (ERP fora): serve o último snapshot salvo em vez de erro/tela cega.
-      try { const st = lerStale(base, req.usuario.empresa_id, req.query); if (st) return res.json(comMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: e.message })); } catch (_) { /* sem snapshot */ }
+      // busca ao vivo falhou OU estourou o teto (ERP fora/lento): serve o último snapshot salvo em vez de erro/tela cega.
+      try { const st = lerStale(base, emp, req.query); if (st) return res.json(comMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: e.message })); } catch (_) { /* sem snapshot */ }
       res.status(502).json({ erro: e.message });
     }
   };

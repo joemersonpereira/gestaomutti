@@ -711,7 +711,10 @@ router.post('/loja-config', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor G
 // GET /vendas/cadernos-oferta — lista os cadernos do ERP (para escolher). Cache COMPARTILHADO
 // (wrapCache, sem keyUser): mesmo caminho que a tela de Competições usa, e o último snapshot salvo
 // serve qualquer usuário quando o ERP cai (resposta vem com cache:{stale, atualizado_em}). (Joe 2026-12-10)
-router.get('/cadernos-oferta', _wrapCache('cadernos-oferta')(async req =>
+// SWR + teto de 12s: depois que a lista carrega 1x, aparece SEMPRE na hora (último salvo) e atualiza por
+// baixo — ERP no ar ou não. Sem snapshot ainda, espera no máx. 12s (o ERP oscilando leva 60–80s em
+// fallback e o proxy derruba a conexão = "Network Error"). Mata a assimetria Gamificação×Supervisão. (Joe 2026-12-10)
+router.get('/cadernos-oferta', _wrapCache('cadernos-oferta', { deadlineMs: 12000, swr: true })(async req =>
   ({ cadernos: await indicadoresErp.listarCadernosOferta(req.query.desde) })));
 // GET /vendas/campanha-cadernos — cadernos selecionados (que contam no indicador Campanhas)
 router.get('/campanha-cadernos', (req, res) => {
