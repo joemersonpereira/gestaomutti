@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import Banner from '../components/Banner';
 import MeuSetorArea from './MeuSetorArea';
 import MinhaAreaLateral from '../components/MinhaAreaLateral';
+import { useOrdenavel, ThOrd } from '../components/Ordenavel';
 
 const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const brl0 = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
@@ -877,6 +878,28 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
     else setInd(null);
   }, [API, lojaEff, canal, baseTempo, per.ini, per.fim, compMA.mes, compMA.ano]);
   useEffect(() => { carregar(); }, [carregar]);
+  // Busca por nome + ordenação clicável (hooks SEMPRE no topo, antes de qualquer return). (Joe 2026-12-10)
+  const [busca, setBusca] = useState('');
+  const vsAll = (d && d.vendedores) || [];
+  const indColsAll = (ind && Array.isArray(ind.indicadores)) ? ind.indicadores : [];
+  const indByColab = {}; // colaborador_id → valores{indicador:{realizado,nota}}
+  ((ind && ind.colaboradores) || []).forEach(cb => { indByColab[cb.colaborador_id] = cb.valores || {}; });
+  const indReal = (col, v) => { const val = v.colaboradorId != null && indByColab[v.colaboradorId] ? indByColab[v.colaboradorId][col.indicador] : null; return val && val.realizado != null ? Number(val.realizado) : null; };
+  const rankFaixa = f => f === 'super' ? 3 : f === 'meta' ? 2 : f === 'abaixo' ? 1 : 0;
+  const colsOrd = [
+    { k: 'nome', label: 'Vendedor', get: v => v.nome || '', tipo: 'txt' },
+    { k: 'venda', label: 'Venda', get: v => v.venda, tipo: 'num', right: true },
+    { k: 'meta', label: 'Meta', get: v => v.metaVenda, tipo: 'num', right: true },
+    { k: 'super', label: 'Super', get: v => v.metaSuper, tipo: 'num', right: true },
+    { k: 'pct', label: '% meta', get: v => (v.pctMeta == null ? -1 : v.pctMeta), tipo: 'num', right: true },
+    { k: 'faixa', label: 'Faixa', get: v => (v.metaVenda == null ? -1 : rankFaixa(v.faixa)), tipo: 'num', right: true },
+    { k: 'base', label: 'Base prêmio', get: v => v.premiacaoBase || 0, tipo: 'num', right: true },
+    { k: 'premio', label: '🏆 Prêmio', get: v => v.premio || 0, tipo: 'num', right: true },
+    ...indColsAll.map(col => ({ k: 'ind_' + col.indicador, label: col.label, tipo: 'num', right: true, _ind: col, get: v => { const r = indReal(col, v); return r == null ? -Infinity : r; } })),
+  ];
+  const buscaNorm = busca.trim().toLowerCase();
+  const vsFiltrado = buscaNorm ? vsAll.filter(v => (v.nome || '').toLowerCase().includes(buscaNorm)) : vsAll;
+  const { linhas: vsOrd, ordem, clicar, seta } = useOrdenavel(vsFiltrado, colsOrd, { col: 'venda', dir: 'desc' });
   if (carreg && !d) return <div style={c.card}>⏳ Carregando metas da equipe…</div>;
   if (!d || d.erp === false) return <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> {d && d.metasLancadas ? <>As <b>{d.metasLancadas} metas lançadas continuam salvas</b> — só falta a venda do ERP pra comparar.</> : 'As metas lançadas continuam salvas.'} Assim que o ERP voltar, clique em <b>🔄 Atualizar</b> que o acompanhamento aparece (e passa a ficar salvo aqui mesmo offline).</div>;
   const vs = d.vendedores || [];
@@ -887,10 +910,8 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   const semMeta = vs.length - comMeta.length;
   const premioTot = vs.reduce((a, v) => a + (v.premio || 0), 0);
   const faixaBadge = f => { const m = { abaixo: ['Abaixo', '#B7791F', '#fdf4e7'], meta: ['Bateu meta', '#15803d', '#eafaf1'], super: ['🏆 Super', '#7c3aed', '#f3edfd'] }[f] || ['—', '#94a3b8', '#f1f5f9']; return <span style={{ background: m[2], color: m[1], borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{m[0]}</span>; };
-  // ── INDICADORES REAIS da premiação (identificação/vitaminas/PBM/campanhas/PDV+) ──
-  const indCols = (ind && Array.isArray(ind.indicadores)) ? ind.indicadores : [];
-  const indByColab = {}; // colaborador_id → valores{indicador:{realizado,nota}}
-  (ind && ind.colaboradores || []).forEach(cb => { indByColab[cb.colaborador_id] = cb.valores || {}; });
+  // ── INDICADORES REAIS da premiação (identificação/vitaminas/PBM/campanhas/PDV+) ── (indColsAll/indByColab já no topo)
+  const indCols = indColsAll;
   const fmtIndReal = (col, v) => { if (v == null || v === '') return '—'; const perc = !col.unidade || /perc|%/i.test(col.unidade); return perc ? (Math.round(v * 10) / 10) + '%' : num(v); };
   // célula de um indicador real p/ um vendedor (casando por colaboradorId). Todos "maior melhor".
   const indRealTd = (col, colabId) => {
@@ -930,18 +951,22 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
         </div>
       </div>
       <div style={c.card}>
-        {vs.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendedores com venda no período.</div> :
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+          <input value={busca} onChange={e => setBusca(e.target.value)} placeholder="🔎 Buscar colaborador por nome…" style={{ ...c.inp, maxWidth: 300, flex: '1 1 220px' }} />
+          <span style={{ fontSize: 11.5, color: '#94a3b8' }}>{vsOrd.length} de {vsAll.length}{busca ? ' (filtrado)' : ''} · clique num título pra ordenar</span>
+        </div>
+        {vsAll.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendedores com venda no período.</div> :
+         vsOrd.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Nenhum colaborador com “{busca}”.</div> :
         <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
-            {['Vendedor', 'Venda', 'Meta', 'Super', '% meta', 'Faixa', 'Base prêmio', '🏆 Prêmio'].map((h, i) => <th key={h} style={{ ...c.th, textAlign: i ? 'right' : 'left' }}>{h}</th>)}
-            {indCols.map(col => <th key={col.indicador} style={{ ...c.th, textAlign: 'right' }} title={col.auto_fonte ? 'fonte: ' + col.auto_fonte : ''}>{col.label}</th>)}
+            {colsOrd.map(col => <ThOrd key={col.k} c={col} ordem={ordem} clicar={clicar} seta={seta} base={{ ...c.th, whiteSpace: 'nowrap' }} />)}
           </tr></thead>
-          <tbody>{vs.map(v => (
+          <tbody>{vsOrd.map(v => (
             <tr key={v.usuarioId} style={{ borderTop: '1px solid #f1f3f5', background: v.bateuSuper ? '#faf7ff' : v.bateuMeta ? '#f3faf6' : '#fff' }}>
-              <td style={{ ...c.td, fontWeight: 600 }}>{v.nome}
+              <td style={{ ...c.td, fontWeight: 600, whiteSpace: 'nowrap' }}>{v.nome}
                 {v.perfumista && <span title="Perfumista — meta e venda de perfumaria (mês)" style={{ marginLeft: 6, background: '#fdf2fb', color: '#9d174d', border: '1px solid #fbcfe8', borderRadius: 6, padding: '1px 6px', fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap' }}>💄 perfumista</span>}
                 {v.perfSemMeta && <span style={{ marginLeft: 6, fontSize: 10, color: '#B7791F', fontWeight: 600 }}>— sem meta de perfumista lançada</span>}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700 }}>{brl0(v.venda)}
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{brl0(v.venda)}
                 {v.perfBaseMes && <div style={{ fontSize: 9.5, color: '#9d174d', fontWeight: 700 }}>💄 perfumaria (mês): {v.vendaPerfumaria != null ? brl0(v.vendaPerfumaria) : '—'}</div>}
                 {(v.metaVenda != null || v.metaSuper != null) && <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.perfBaseMes ? 'meta perfumaria ' : 'meta '}{v.metaVenda != null ? brl0(v.metaVenda) : '—'} · super {v.metaSuper != null ? brl0(v.metaSuper) : '—'}</div>}
               </td>

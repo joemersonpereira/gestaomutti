@@ -208,14 +208,17 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
   const metaCor = pct => (pct >= 100 ? '#3B6D11' : pct >= 90 ? '#BA7517' : '#993C1D'); // cor do % da meta
   // Prefere a META OFICIAL (lançada por vendedor em Faturamento › Metas) — mesmo % do Acompanhamento;
   // sem ela (ou ERP fora), cai no pct por rateio da meta da loja.
+  // O gráfico é SEMPRE do MÊS e SEMPRE a meta OFICIAL (venda do mês ÷ meta mensal lançada por vendedor) —
+  // o MESMO % do Acompanhamento. Nunca o rateio da meta da loja (dava um % diferente, ex. 91% vs 33%). Sem
+  // meta oficial no momento (ERP piscando), mostra "…" em vez de um número enganoso. (Joe 2026-12-10)
   const mo = p.meta_oficial || null;
   const mMeta = mo ? mo.meta_rs : p.meta_rs;
-  const mPctMeta = mo ? mo.pct_meta : p.pct_meta;
-  const mPctSuper = mo ? mo.pct_super : p.pct_super;
-  const mDiaMeta = mo ? mo.meta_dia_rs : p.meta_dia_rs;
-  const mDiaSuper = mo ? mo.super_dia_rs : p.super_dia_rs;
-  const mBatida = mo ? mo.meta_mes_batida : p.meta_mes_batida;
-  const mTemVenda = mo ? !!mo.tem_venda : true; // false = ERP piscando: mostra meta/super/dia, % fica "atualizando"
+  const mPctMeta = mo ? mo.pct_meta : null;
+  const mPctSuper = mo ? mo.pct_super : null;
+  const mDiaMeta = mo ? mo.meta_dia_rs : null;
+  const mDiaSuper = mo ? mo.super_dia_rs : null;
+  const mBatida = mo ? mo.meta_mes_batida : false;
+  const mTemVenda = mo ? !!mo.tem_venda : false; // sem meta oficial / ERP piscando → % em "…" (não mostra rateio)
   const item = (label, val, sub) => (
     <div style={{ flex: 1, minWidth: 130, background: '#fff', border: '1px solid #eee', borderRadius: 10, padding: '10px 12px' }}>
       <div style={{ fontSize: 11, color: '#666' }}>{label}</div>
@@ -312,15 +315,17 @@ function PremioPrevisto({ p, atualizadoEm, onExplica }) {
       )}
 
       <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>Seus indicadores <span style={{ fontWeight: 400, color: p.indicadores_trava_ok === false ? '#993C1D' : '#999' }}>{p.indicadores_trava_ok === false ? '(falta bater um indicador — por isso a premiação está no piso)' : '(todos precisam bater p/ liberar 4% / 5%)'}</span></div>
-      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${p.indicadores.length || 1}, minmax(0,1fr))`, gap: 6 }}>
+      {/* Todos os cards na MESMA linha e alinhados: rótulo no topo (altura fixa p/ caber 2 linhas), número e
+          "feito/meta" sempre na mesma altura entre os cards — nada solto dentro do grid. (Joe 2026-12-10) */}
+      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${p.indicadores.length || 1}, minmax(0,1fr))`, gap: 6, alignItems: 'stretch' }}>
         {p.indicadores.map(i => (
           <button key={i.indicador} onClick={() => onExplica(i.indicador)} title="Toque para ver como é calculado"
-            style={{ textAlign: 'left', background: '#fff', border: '1px solid #eee', borderRadius: 8, padding: '7px 9px', cursor: 'pointer' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-              <span style={{ fontSize: 11, color: '#444' }}>{i.label} <span style={{ color: '#bbb' }}>ⓘ</span></span>
-              <span style={{ fontSize: 15, fontWeight: 700, color: cor(i.nota) }}>{i.nota == null ? '—' : i.nota}</span>
+            style={{ display: 'flex', flexDirection: 'column', textAlign: 'left', background: '#fff', border: '1px solid #eee', borderRadius: 8, padding: '8px 9px', cursor: 'pointer', minHeight: 74 }}>
+            <div style={{ fontSize: 10.5, color: '#444', lineHeight: 1.15, minHeight: 26, display: 'flex', alignItems: 'flex-start', gap: 3 }}>
+              <span>{i.label}</span><span style={{ color: '#bbb', flexShrink: 0 }}>ⓘ</span>
             </div>
-            <div style={{ fontSize: 9, color: '#aaa' }}>{i.meta != null ? `feito ${num(i.realizado)} / meta ${num(i.meta)}` : 'sem meta definida'}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: cor(i.nota), lineHeight: 1.1, margin: '3px 0 2px' }}>{i.nota == null ? '—' : i.nota}</div>
+            <div style={{ fontSize: 9, color: '#aaa', marginTop: 'auto' }}>{i.meta != null ? `feito ${num(i.realizado)} / meta ${num(i.meta)}` : 'sem meta definida'}</div>
           </button>
         ))}
       </div>
