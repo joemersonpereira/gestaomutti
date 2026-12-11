@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import PainelGerente from './PainelGerente';
-import { usePeriodo, CampoPeriodo } from '../components/Periodo';
 import MultiLojaSelect from '../components/MultiLojaSelect';
 import { UI } from '../components/ui';
 import MeuSetor from './MeuSetor';
@@ -56,13 +55,12 @@ export default function PainelSupervisor() {
       </div>
 
       <div style={s.tabs}>
-        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cadernos', '📒 Cadernos'], ['cmv', '📊 CMV'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
+        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cmv', '📊 CMV'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
           <button key={k} onClick={() => setAba(k)} style={{ ...s.tab, ...(aba === k ? s.tabOn : {}) }}>{lbl}</button>
         ))}
       </div>
 
       {aba === 'metas' && <AbaMetas API={API} mes={mes} ano={ano} brl={brl} />}
-      {aba === 'cadernos' && <AbaCadernos API={API} brl={brl} />}
       {aba === 'checklist' && <AbaChecklist API={API} mes={mes} ano={ano} />}
       {aba === 'campanhas' && <AbaCampanhas API={API} mes={mes} ano={ano} />}
       {aba === 'conduta' && <AbaConduta API={API} mes={mes} ano={ano} />}
@@ -171,220 +169,6 @@ function AbaMetas({ API, mes, ano, brl }) {
   );
 }
 
-// Mini-ranking de uma dimensão do caderno (loja / vendedor / caixa) com barra.
-function Quebra({ titulo, itens, brl, un }) {
-  const max = itens && itens.length ? Math.max(...itens.map(i => i.valor), 1) : 1;
-  return (
-    <div style={{ background: '#fff', border: '1px solid #e8efec', borderRadius: 8, padding: 10 }}>
-      <div style={{ fontWeight: 700, fontSize: 12.5, marginBottom: 6, color: '#334155' }}>{titulo}</div>
-      {(!itens || !itens.length) ? <div style={{ fontSize: 12, color: '#94a3b8' }}>Sem venda no período.</div> :
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {itens.slice(0, 12).map((i, k) => (
-            <div key={k}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, gap: 8 }}>
-                <span title={i.rotulo} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.rotulo}</span>
-                <span style={{ fontWeight: 700, whiteSpace: 'nowrap', color: '#334155' }}>{brl(i.valor)} · {un(i.unidades)} un</span>
-              </div>
-              <div style={{ height: 5, borderRadius: 4, background: '#eef2f0', marginTop: 2 }}><div style={{ height: 5, borderRadius: 4, width: `${Math.round(i.valor / max * 100)}%`, background: '#2E5C9E' }} /></div>
-            </div>
-          ))}
-        </div>}
-    </div>
-  );
-}
-
-// 📒 Venda por CADERNO de oferta (curado pelo supervisor) — R$ + unidades, loja/rede + período.
-// Clique numa linha abre a quebra por loja / vendedor / caixa (drill-down ao vivo do ERP).
-function AbaCadernos({ API, brl }) {
-  const per = usePeriodo('mes_atual');
-  const [lojas, setLojas] = useState(''); // CSV ('' = todas)
-  const [sel, setSel] = useState(null);       // cadernos selecionados: null=carregando, []=nenhum
-  const [dados, setDados] = useState(null);   // resultado da apuração (null = ainda NÃO apurado)
-  const [apurando, setApurando] = useState(false);
-  const [erro, setErro] = useState(false);
-  const [gerindo, setGerindo] = useState(false);
-  const [aberto, setAberto] = useState(null);   // caderno_id expandido (drill-down loja/vendedor/caixa)
-  const [det, setDet] = useState({});            // caderno_id -> {porLoja,porVendedor,porCaixa} | 'load' | 'erro'
-
-  const paramsAtuais = useCallback(() => {
-    const p = per.params.ini ? { de: per.params.ini, ate: per.params.fim } : { dias: per.params.dias };
-    if (lojas) p.lojas = lojas;
-    return p;
-  }, [per.params, lojas]);
-
-  // Abrir a aba (ou trocar período/loja) carrega SÓ a seleção (banco local, sem ERP) e NÃO apura.
-  // A apuração só roda quando o usuário manda — botão Apurar ou ao salvar a seleção. (Joe 2026-12-10)
-  const carregarSel = useCallback(() => {
-    setSel(null); setDados(null); setErro(false); setApurando(false); setAberto(null); setDet({});
-    API.get('/painel/sup-cadernos', { params: { so_selecao: 1 }, timeout: 12000 })
-      .then(r => setSel((r.data && r.data.selecionados) || []))
-      .catch(() => setSel([]));
-  }, [API]);
-  useEffect(() => { carregarSel(); }, [carregarSel, per.params, lojas]);
-
-  const apurar = useCallback(() => {
-    if (!per.params) return;
-    setDados(null); setErro(false); setApurando(true); setAberto(null); setDet({});
-    API.get('/painel/sup-cadernos/venda', { params: paramsAtuais(), timeout: 30000 })
-      .then(r => setDados(r.data)).catch(() => setErro(true)).then(() => setApurando(false));
-  }, [API, per.params, paramsAtuais]);
-
-  const abrir = (cadId) => {
-    if (aberto === cadId) { setAberto(null); return; }
-    setAberto(cadId);
-    if (!det[cadId]) {
-      setDet(s => ({ ...s, [cadId]: 'load' }));
-      API.get('/painel/sup-cadernos/detalhe', { params: { ...paramsAtuais(), caderno: cadId }, timeout: 30000 })
-        .then(r => setDet(s => ({ ...s, [cadId]: r.data }))).catch(() => setDet(s => ({ ...s, [cadId]: 'erro' })));
-    }
-  };
-
-  const maxVal = dados && dados.cadernos && dados.cadernos.length ? Math.max(...dados.cadernos.map(c => c.valor), 1) : 1;
-  const un = n => Number(n || 0).toLocaleString('pt-BR');
-
-  return (
-    <div>
-      <div style={{ ...s.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <CampoPeriodo {...per} diasOpc={[7, 15, 30, 60]} />
-        <label style={UI.fld}>Lojas<MultiLojaSelect value={lojas} onChange={setLojas} compact /></label>
-        <button onClick={() => setGerindo(true)} style={{ ...s.tab, marginLeft: 'auto' }}>⚙️ Selecionar cadernos</button>
-      </div>
-
-      {gerindo && <GerirCadernos API={API} onFechar={salvou => { setGerindo(false); if (salvou) { carregarSel(); apurar(); } }} />}
-
-      {erro && <div style={{ ...s.card, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <span style={{ color: '#b45309' }}>⚠️ Não consegui apurar a venda por caderno agora (ERP fora ou lento).</span>
-        <button onClick={apurar} style={{ ...s.tab, marginLeft: 'auto' }}>🔄 Tentar de novo</button>
-      </div>}
-      {!erro && apurando && <div style={{ ...s.card, textAlign: 'center', color: '#888' }}>Apurando venda por caderno…</div>}
-      {!erro && !apurando && !dados && (!sel || !sel.length) && (
-        <div style={{ ...s.card, textAlign: 'center', color: '#64748b', padding: '28px 1rem' }}>
-          <div style={{ fontSize: 24, marginBottom: 6 }}>📒</div>
-          <div style={{ fontSize: 15, fontWeight: 700 }}>Escolha o caderno de oferta</div>
-          <div style={{ fontSize: 12.5, marginTop: 4, marginBottom: 14 }}>Selecione 1 ou mais cadernos ativos do ERP para apurar a venda por loja/vendedor/caixa.</div>
-          <button onClick={() => setGerindo(true)} style={{ ...s.tab, ...s.tabOn, fontSize: 14, padding: '9px 20px' }}>⚙️ Selecionar cadernos</button>
-        </div>
-      )}
-      {!erro && !apurando && !dados && sel && sel.length > 0 && (
-        <div style={{ ...s.card, padding: '18px 1rem' }}>
-          <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>{sel.length} caderno{sel.length > 1 ? 's' : ''} selecionado{sel.length > 1 ? 's' : ''}:</div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-            {sel.map(c => <span key={c.id} style={{ fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 14, background: '#f1f9f5', border: '1px solid #cdeadd', color: '#1E874B' }}>{c.nome}</span>)}
-          </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button onClick={apurar} style={{ ...s.tab, ...s.tabOn, fontSize: 14, padding: '9px 18px' }}>📊 Apurar venda</button>
-            <button onClick={() => setGerindo(true)} style={{ ...s.tab }}>⚙️ Mudar cadernos</button>
-            <span style={{ fontSize: 11.5, color: '#94a3b8' }}>só apura quando você clicar — não roda sozinho.</span>
-          </div>
-        </div>
-      )}
-      {!erro && !apurando && dados && (
-        <>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-            <KPI n={brl(dados.total.valor)} label={`Venda dos cadernos${dados.periodo ? ` · ${dados.periodo.de} → ${dados.periodo.ate}` : ''}`} />
-            <KPI n={un(dados.total.unidades)} label="Unidades vendidas" cor="#2E5C9E" />
-            <KPI n={dados.cadernos.length} label="Cadernos acompanhados" cor="#7c3aed" />
-          </div>
-          <div style={s.card}>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <thead><tr style={{ color: '#7a8a8c' }}>{['Caderno de oferta', 'Venda (R$)', 'Unidades', ''].map((h, i) => <th key={i} style={{ padding: '6px 8px', textAlign: i === 0 ? 'left' : i === 3 ? 'left' : 'right', fontWeight: 700 }}>{h}</th>)}</tr></thead>
-                <tbody>{dados.cadernos.map(c => {
-                  const ab = aberto === c.caderno_id; const d = det[c.caderno_id];
-                  return (<React.Fragment key={c.caderno_id}>
-                    <tr onClick={() => abrir(c.caderno_id)} style={{ borderTop: '1px solid #f1f3f5', cursor: 'pointer', background: ab ? '#f6faf8' : 'transparent' }}>
-                      <td style={{ padding: '6px 8px', fontWeight: 600 }}><span style={{ color: '#1E874B', marginRight: 6 }}>{ab ? '▾' : '▸'}</span>{c.nome}</td>
-                      <td style={{ padding: '6px 8px', textAlign: 'right', fontWeight: 700 }}>{brl(c.valor)}</td>
-                      <td style={{ padding: '6px 8px', textAlign: 'right', color: '#64748b' }}>{un(c.unidades)} un</td>
-                      <td style={{ padding: '6px 8px', width: 120 }}><div style={{ height: 8, borderRadius: 5, background: '#eef2f0' }}><div style={{ height: 8, borderRadius: 5, width: `${Math.round(c.valor / maxVal * 100)}%`, background: '#1E874B' }} /></div></td>
-                    </tr>
-                    {ab && <tr><td colSpan={4} style={{ padding: '2px 8px 14px', background: '#f6faf8' }}>
-                      {d === 'load' && <div style={{ color: '#888', padding: '8px 2px' }}>Apurando loja / vendedor / caixa…</div>}
-                      {d === 'erro' && <div style={{ color: '#b45309', padding: '8px 2px' }}>Não foi possível detalhar este caderno agora.</div>}
-                      {d && d !== 'load' && d !== 'erro' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
-                        <Quebra titulo="🏪 Por loja" itens={d.porLoja} brl={brl} un={un} />
-                        <Quebra titulo="🧑‍⚕️ Por vendedor" itens={d.porVendedor} brl={brl} un={un} />
-                        <Quebra titulo="🧾 Por caixa" itens={d.porCaixa} brl={brl} un={un} />
-                      </div>}
-                    </td></tr>}
-                  </React.Fragment>);
-                })}</tbody>
-              </table>
-            </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>Venda dos itens de cada caderno (pela embalagem) no período e nas lojas selecionadas — ao vivo do ERP. <b>Clique num caderno</b> para ver a quebra por loja, vendedor e caixa.</div>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-// Modal p/ o supervisor escolher QUAIS cadernos de oferta aparecem (seleção separada, migr 453).
-function GerirCadernos({ API, onFechar }) {
-  const [disp, setDisp] = useState(null);
-  const [sel, setSel] = useState(new Set());
-  const [nomes, setNomes] = useState({});
-  const [salvando, setSalvando] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [fonte, setFonte] = useState(null); // {stale, atualizado_em, erro} — estado do ERP p/ explicar na tela
-  useEffect(() => {
-    // Lista do ERP: chamada PURA a /vendas/cadernos-oferta — EXATAMENTE como a tela de Competições
-    // (Gamificação), que funciona. SEM timeout (ERP lento não corta) e DESACOPLADA da seleção: a lista
-    // aparece assim que chega, não espera o resto. ERP fora → o cache serve o último salvo. (Joe 2026-12-10)
-    API.get('/vendas/cadernos-oferta')
-      .then(r => { setDisp(r.data.cadernos || []); setFonte({ stale: !!(r.data.cache && r.data.cache.stale), atualizado_em: r.data.cache && r.data.cache.atualizado_em, erro: false }); setNomes(nm => { const m = { ...nm }; (r.data.cadernos || []).forEach(x => { m[String(x.id)] = x.nome; }); return m; }); })
-      // Guarda a causa REAL (status + mensagem). Só é "ERP fora" quando o backend devolve 502/ERP indisponível;
-      // qualquer outro erro (403, 404 de versão não publicada, timeout, rede) aparece como ele é. (Joe 2026-12-10)
-      .catch(e => { const st = e && e.response && e.response.status; const bodyErro = e && e.response && e.response.data && e.response.data.erro; const ehErp = st === 502 || /erp/i.test(String(bodyErro || '')); setDisp([]); setFonte({ erro: true, ehErp, status: st || null, msg: bodyErro || (e && e.code === 'ECONNABORTED' ? 'a busca demorou demais (timeout)' : (e && e.message)) || 'falha desconhecida' }); });
-    // Seleção (banco local) — independente; só marca os já escolhidos.
-    API.get('/painel/sup-cadernos', { params: { so_selecao: 1 } })
-      .then(r => { const selec = r.data.selecionados || []; setSel(new Set(selec.map(x => String(x.id)))); setNomes(nm => { const m = { ...nm }; selec.forEach(x => { m[String(x.id)] = x.nome; }); return m; }); })
-      .catch(() => {});
-  }, [API]);
-  const qdo = s => { s = String(s || ''); return s.length >= 16 ? `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` : s; };
-  const toggle = id => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
-  // A seleção já salva (banco local) aparece MESMO com o ERP fora — pega os ids escolhidos que não vieram
-  // na lista viva do ERP e mostra pelo nome guardado. Assim o supervisor nunca "perde" o que já marcou. (Joe 2026-12-10)
-  const extras = disp ? [...sel].filter(id => !disp.some(c => String(c.id) === id)).map(id => ({ id, nome: nomes[id] || ('Caderno ' + id), _salvo: true })) : [];
-  const linhas = [...(disp || []), ...extras];
-  const salvar = () => {
-    setSalvando(true); setMsg('');
-    const cadernos = [...sel].map(id => ({ id, nome: nomes[id] || '' }));
-    // salvar é só banco local (rápido) — teto de 15s só por segurança; mostra o erro em vez de travar calado.
-    API.post('/painel/sup-cadernos', { cadernos }, { timeout: 15000 })
-      .then(() => onFechar(true))
-      .catch(e => { setSalvando(false); setMsg(e?.response?.data?.erro || (e?.code === 'ECONNABORTED' ? 'Demorou demais para salvar — tente de novo.' : 'Não consegui salvar a seleção. Tente de novo.')); });
-  };
-  return (
-    <div onClick={() => onFechar(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,30,25,.45)', zIndex: 60, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '6vh 1rem', overflowY: 'auto' }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 16, maxWidth: 560, width: '100%', padding: 18, boxShadow: '0 12px 40px rgba(0,0,0,.25)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <div style={{ fontSize: 16, fontWeight: 800 }}>📒 Selecionar cadernos de oferta</div>
-          <button onClick={() => onFechar(false)} style={{ marginLeft: 'auto', border: 'none', background: 'transparent', fontSize: 20, cursor: 'pointer', color: '#94a3b8' }}>×</button>
-        </div>
-        <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10 }}>Escolha quais cadernos ativos do ERP aparecem na venda por caderno. ({sel.size} selecionado{sel.size === 1 ? '' : 's'})</div>
-        {/* UM aviso só. Stale (lista servida do cache) = ERP fora com dados antigos; erro real = mostra a causa. */}
-        {fonte && fonte.stale && !fonte.erro && <div style={{ fontSize: 12, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>📴 ERP fora agora{fonte.atualizado_em ? ` (última conexão ${qdo(fonte.atualizado_em)})` : ''} — mostrando a última lista salva. Reabra quando voltar pra atualizar.</div>}
-        {fonte && fonte.erro && linhas.length > 0 && <div style={{ fontSize: 12, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '7px 10px', marginBottom: 8 }}>⚠️ Não atualizei a lista agora ({fonte.ehErp ? 'ERP fora' : fonte.msg}) — mostrando a sua seleção já salva.</div>}
-        {disp === null ? <div style={{ color: '#888', fontSize: 13 }}>carregando cadernos do ERP…</div>
-          : !linhas.length ? <div style={{ fontSize: 13, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 8, padding: '10px 12px' }}>{(fonte && fonte.erro) ? (fonte.ehErp ? <>📴 <b>ERP fora agora</b> — não consegui trazer os cadernos{fonte.atualizado_em ? ` (última conexão: ${qdo(fonte.atualizado_em)})` : ''}. Assim que o ERP voltar, reabra esta janela.</> : <>⚠️ <b>Não consegui listar os cadernos</b>{fonte.status ? ` (erro ${fonte.status})` : ''}: {fonte.msg}. {fonte.status === 404 ? 'Parece versão desatualizada — atualize a página (Ctrl+Shift+R).' : 'Tente reabrir em instantes.'}</>) : 'Nenhum caderno ativo encontrado no ERP.'}</div>
-            : <div style={{ maxHeight: '48vh', overflowY: 'auto', border: '1px solid #eef0f4', borderRadius: 10 }}>
-              {linhas.map(c => { const id = String(c.id); const on = sel.has(id); return (
-                <label key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderBottom: '1px solid #f4f6f8', cursor: 'pointer', background: on ? '#f1f9f5' : '#fff' }}>
-                  <input type="checkbox" checked={on} onChange={() => toggle(id)} />
-                  <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{c.nome}</span>
-                  <span style={{ fontSize: 10.5, color: '#94a3b8' }}>{c._salvo ? 'salvo · ERP fora' : `${c.ini}→${c.fim} · ${c.itens} itens`}</span>
-                </label>); })}
-            </div>}
-        {msg && <div style={{ fontSize: 12.5, color: '#C0392B', background: '#fdecea', border: '1px solid #f0c4c0', borderRadius: 8, padding: '7px 10px', marginTop: 10 }}>⚠️ {msg}</div>}
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
-          <button onClick={() => onFechar(false)} style={{ ...s.tab }}>cancelar</button>
-          <button onClick={salvar} disabled={salvando} style={{ ...s.tab, ...s.tabOn, opacity: salvando ? 0.6 : 1 }}>{salvando ? 'salvando…' : 'Salvar seleção'}</button>
-        </div>
-      </div>
-    </div>
-  );
-}
 
 // Grade DIÁRIA reutilizável (loja × dias do mês). Clique cicla vazio→✓→✗. `tipo` define o
 // indicador alimentado; `icoOk/icoRuim/legenda/rotuloPct` ajustam o sentido (checklist feito/
