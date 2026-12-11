@@ -147,6 +147,9 @@ export default function Faturamento({ canal = 'todos' } = {}) {
 
       {d && d.cache && d.cache.stale && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — a tela mostra os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (até ${qdoBR(d.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
 
+      {/* Card fixo dos pilares do gerente (análise dos indicadores) — só no Faturamento (não Online), p/ gerência. (Joe 2026-12-11) */}
+      {aba === 'geral' && !online && (gerencia || gestao) && <PilaresGerenteCard API={API} loja={loja} />}
+
       {d && d.erp && !d.erro && <>
         {aba === 'geral' && <VisaoGeral d={d} online={online} API={API} loja={loja} dias={diasEff} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} canal={canal} />}
         {aba === 'horario' && <PorHorario API={API} loja={loja} online={online} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} />}
@@ -260,6 +263,54 @@ function PorHorario({ API, loja, online, ini, fim }) {
             </div>
           ); })}
       </div>}
+    </div>
+  );
+}
+
+// Card fixo dos pilares do gerente no topo do Faturamento — mostra a nota de cada pilar e, ao clicar,
+// os indicadores que o compõem com a nota de cada um (mesma fonte do Painel do Gerente). (Joe 2026-12-11)
+function PilaresGerenteCard({ API, loja }) {
+  const [d, setD] = useState(null);
+  const [aberto, setAberto] = useState(null);
+  useEffect(() => {
+    let vivo = true;
+    API.get('/painel/gerente', { params: loja ? { loja_id: loja } : {} })
+      .then(r => { if (vivo) setD(r.data); }).catch(() => { if (vivo) setD(false); });
+    return () => { vivo = false; };
+  }, [API, loja]);
+  if (!d || !d.pilares || !d.pilares.length) return null;
+  const corNota = n => n == null ? '#94a3b8' : n >= 90 ? '#16a34a' : n >= 70 ? '#ca8a04' : '#dc2626';
+  return (
+    <div style={{ ...c.card, marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+        <div><b style={{ fontSize: 13 }}>🏅 Meus pilares</b> <span style={{ fontSize: 11.5, color: '#777' }}>· {d.loja || 'sua loja'} · {String(d.mes).padStart(2, '0')}/{d.ano} — clique num pilar pra ver os indicadores que o compõem</span></div>
+        <div style={{ fontSize: 12, color: '#475569' }}>Nota geral <b style={{ fontSize: 18, color: corNota(d.nota_geral || 0) }}>{d.nota_geral || 0}</b>{d.premio_pct != null ? <span style={{ marginLeft: 8, color: '#16a34a', fontWeight: 700 }}>prêmio {d.premio_pct}%</span> : null}</div>
+      </div>
+      {d.indicadores_abaixo > 0 && <div style={{ fontSize: 11.5, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 6, padding: '5px 9px', marginBottom: 8 }}>⚠️ {d.indicadores_abaixo} indicador(es) abaixo do mínimo.</div>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+        {d.pilares.map(p => {
+          const sel = aberto === p.id;
+          return (
+            <div key={p.id} onClick={() => setAberto(sel ? null : p.id)} style={{ border: '1px solid #eef1f4', borderTop: `3px solid ${p.cor || '#185FA5'}`, borderRadius: 8, padding: '8px 10px', cursor: 'pointer', background: sel ? '#f8fafc' : '#fff', gridColumn: sel ? '1 / -1' : 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>{p.nome}</span>
+                <span style={{ fontSize: 16, fontWeight: 800, color: corNota(p.nota) }}>{p.nota != null ? p.nota : '—'}</span>
+              </div>
+              <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 2 }}>{(p.indicadores || []).length} indicador(es){p.sem_dado > 0 ? ` · ${p.sem_dado} estimado(s)` : ''} · {sel ? '▲ fechar' : '▾ ver'}</div>
+              {sel && (
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 4 }} onClick={e => e.stopPropagation()}>
+                  {(p.indicadores || []).length ? p.indicadores.map((i, k) => (
+                    <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '4px 8px', borderRadius: 6, background: i.ok === false ? '#fef2f2' : '#f8fafc' }}>
+                      <span>{i.ok === false ? '⚠️ ' : ''}{i.nome}{i.fonte === 'estimado' ? <span style={{ color: '#94a3b8', fontSize: 10.5 }}> (estimado)</span> : ''}</span>
+                      <b style={{ color: corNota(i.nota) }}>{i.nota != null ? i.nota : '—'}</b>
+                    </div>
+                  )) : <div style={{ fontSize: 11.5, color: '#94a3b8' }}>Sem indicadores cadastrados neste pilar.</div>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
