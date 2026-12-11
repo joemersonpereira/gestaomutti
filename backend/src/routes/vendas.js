@@ -269,23 +269,46 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
   // Robusto: ERP fora / sem meta individual → null, e a tela cai no pct_meta por rateio. (Joe 2026-12-10)
   let meta_oficial = null;
   try {
-    const col = db.prepare('SELECT erp_pessoa_id FROM colaboradores WHERE id=?').get(userId);
+    const col = db.prepare('SELECT erp_pessoa_id, erp_usuario_id FROM colaboradores WHERE id=?').get(userId);
     const pid = col && col.erp_pessoa_id != null ? Number(col.erp_pessoa_id) : null;
     if (pid != null) {
       const fatMetas = require('../lib/faturamentoMetas');
       const ec = require('../lib/erpCache');
       const comp = `${ano}-${String(mes).padStart(2, '0')}`;
+      // 0) usuarioId já resolvido antes e gravado no colaborador → local, instantâneo, sem ERP.
+      let usuarioId = (col && col.erp_usuario_id != null && col.erp_usuario_id !== '') ? Number(col.erp_usuario_id) : null;
+      let vendaLive = null;
       // 1) ERP no ar: pega venda + mapa pessoaId→usuarioId e GUARDA o mapa (resiste ao pisca do ERP).
-      let fat = null; try { fat = await require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id }); } catch (_) { fat = null; }
-      let usuarioId = null, vendaLive = null;
+      let fat = null; try { fat = await Promise.race([require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout faturamento')), 10000))]); } catch (_) { fat = null; }
       if (fat && fat.erp !== false && Array.isArray(fat.porVendedor)) {
         const mapa = {}; fat.porVendedor.forEach(v => { if (v.pessoaId != null && v.usuarioId != null) mapa[v.pessoaId] = v.usuarioId; });
         try { ec.gravar('vendmap', empresa_id, { loja: loja_id }, mapa); } catch (_) { /* cache opcional */ }
         const vrow = fat.porVendedor.find(v => v.pessoaId === pid);
-        if (vrow) { usuarioId = vrow.usuarioId != null ? vrow.usuarioId : null; vendaLive = vrow.venda != null ? r2(vrow.venda) : null; }
+        if (vrow) { if (usuarioId == null && vrow.usuarioId != null) usuarioId = vrow.usuarioId; vendaLive = vrow.venda != null ? r2(vrow.venda) : null; }
       }
-      // 2) ERP fora / não achou: usa o mapa salvo p/ ainda resolver a meta (local) e mostrar meta/super/dia.
+      // 2) ERP fora / não achou: usa o mapa salvo da loja p/ ainda resolver a meta (local).
       if (usuarioId == null) { try { const st = ec.lerStale('vendmap', empresa_id, { loja: loja_id }); if (st && st.payload && st.payload[pid] != null) usuarioId = st.payload[pid]; } catch (_) { /* sem mapa */ } }
+      // 3) mapa GLOBAL pessoa→usuário (tabela `usuario` do ERP, estável): serve o salvo NA HORA; só consulta o
+      //    ERP 1x (com teto de 8s) quando nunca foi salvo. Pega qualquer colaborador, de qualquer loja. (Joe 2026-12-10)
+      if (usuarioId == null) {
+        try {
+          let mapU = null; const stU = ec.lerStale('usuariomap', empresa_id, {});
+          if (stU && stU.payload) mapU = stU.payload;
+          else {
+            const rows = await Promise.race([
+              require('../db/erp').erpQuery('SELECT id, pessoaid FROM usuario WHERE pessoaid IS NOT NULL'),
+              new Promise((_, rej) => setTimeout(() => rej(new Error('timeout usuariomap')), 8000)),
+            ]);
+            mapU = {}; rows.forEach(r => { if (r.pessoaid != null && r.id != null) mapU[Number(r.pessoaid)] = Number(r.id); });
+            try { ec.gravar('usuariomap', empresa_id, {}, mapU); } catch (_) { /* cache opcional */ }
+          }
+          if (mapU && mapU[pid] != null) usuarioId = Number(mapU[pid]);
+        } catch (_) { /* ERP fora e sem mapa salvo ainda */ }
+      }
+      // Resolveu? grava no colaborador pra próxima vez ser local (0) — sem bater no ERP de novo.
+      if (usuarioId != null && (!col || col.erp_usuario_id == null || col.erp_usuario_id === '')) {
+        try { db.prepare('UPDATE colaboradores SET erp_usuario_id=? WHERE id=?').run(String(usuarioId), userId); } catch (_) { /* opcional */ }
+      }
       if (usuarioId != null) {
         const alvo = String(usuarioId);
         const metaV = fatMetas.metaEfetiva(empresa_id, { canal: 'todos', escopo: 'vendedor', alvo, competencia: comp, indicador: 'venda' });
