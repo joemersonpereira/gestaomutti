@@ -901,13 +901,22 @@ function PilaresCadastro({ API }) {
   const [novoPilar, setNovoPilar] = useState({ nome: '', peso: '', cor: '#185FA5' });
   const [novoInd, setNovoInd] = useState({});
   const [catalogo, setCatalogo] = useState([]);
+  const [tolerancias, setTolerancias] = useState([]);
   const catIds = new Set(catalogo.map(c => c.id));
 
   const carregar = useCallback(() => {
     API.get('/pilares').then(r => { setPilares(r.data.pilares || []); setTotalPeso(r.data.total_peso || 0); });
     API.get('/pilares/catalogo').then(r => setCatalogo(r.data.catalogo || [])).catch(() => setCatalogo([]));
+    API.get('/pilares/tolerancias').then(r => setTolerancias(r.data.tolerancias || [])).catch(() => setTolerancias([]));
   }, [API]);
   useEffect(() => { carregar(); }, [carregar]);
+
+  async function salvarTolerancia(t, valor) {
+    const v = Number(valor);
+    if (isNaN(v)) return;
+    try { await API.put('/pilares/tolerancias', { indicador_id: t.id, valor_aceitavel: v, direcao: t.direcao }); flash('✅ Valor aceitável salvo.'); carregar(); }
+    catch (e) { flash(e.response?.data?.erro || 'Erro.'); }
+  }
 
   async function addIndCat(pid, indicador_id) {
     if (!indicador_id) return;
@@ -943,6 +952,30 @@ function PilaresCadastro({ API }) {
         </div>
         {msg && <div style={{ fontSize: 12, color: '#854F0B', marginTop: 6 }}>{msg}</div>}
       </div>
+
+      {tolerancias.length > 0 && (
+        <div style={{ ...s.card, borderLeft: '4px solid #B8860B' }}>
+          <div style={{ fontSize: 13, fontWeight: 600 }}>🎯 Valores aceitáveis (indicadores de acompanhamento)</div>
+          <div style={{ fontSize: 11.5, color: '#666', marginTop: 4 }}>
+            Alguns indicadores do gerente não têm meta em outra tela — defina aqui o <strong>valor aceitável</strong>. Ao atingi-lo, a nota é 100.
+            <br />Transferências e Produtos vencidos <strong>não</strong> entram aqui: reusam a meta de <strong>Compras</strong> (dias p/ atrasada e perda máxima por vencimento).
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+            {tolerancias.map(t => (
+              <div key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderTop: '1px solid #f0f0f0', paddingTop: 8 }}>
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 600 }}>{t.nome}</div>
+                  <div style={{ fontSize: 10.5, color: '#999' }}>{t.desc} · {t.direcao === 'maior' ? 'quanto maior, melhor' : 'quanto menor, melhor'}</div>
+                </div>
+                <input type="number" step="0.1" defaultValue={t.valor_aceitavel}
+                  onBlur={e => { if (Number(e.target.value) !== Number(t.valor_aceitavel)) salvarTolerancia(t, e.target.value); }}
+                  style={{ ...s.campo, marginBottom: 0, width: 90, textAlign: 'right' }} />
+                <span style={{ fontSize: 12, color: '#777', width: 28 }}>{t.un}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {pilares.map(p => (
         <div key={p.id} style={{ ...s.card, opacity: p.ativo ? 1 : 0.5, borderLeft: `4px solid ${p.cor || '#ccc'}` }}>

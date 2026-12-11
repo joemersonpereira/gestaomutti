@@ -4,15 +4,21 @@
 // sai automática. Serve pro cadastro de Pilares oferecer uma LISTA pronta (em vez de nome digitado) e
 // pra marcar como "sem fonte" os indicadores antigos que não existem mais. (Joe 2026-12-11)
 const CATALOGO_PILARES = [
+  // ── Indicadores REAIS usados hoje (compõem os pilares por padrão) ──
+  { id: 'identificacao', nome: 'Identificação do cliente', descr: '% de vendas com cliente identificado — média da loja (vendedores).' },
+  { id: 'pbm', nome: 'PBM', descr: '% PBM/convênio — média da loja (vendedores).' },
+  { id: 'vitaminas', nome: 'Vitaminas', descr: 'Unidades de Vitaminas vs. meta — média da loja (vendedores).' },
+  { id: 'campanha', nome: 'Campanhas', descr: 'Unidades dos cadernos de campanha vs. meta — média da loja.' },
+  { id: 'cadastro', nome: 'Pdv+ (conversão)', descr: 'Taxa de conversão de sugestões — média da loja (vendedores).' },
+  { id: 'filipeta', nome: 'Filipeta (conversão)', descr: 'Conversão das filipetas (Trivio) × valor aceitável cadastrado.' },
+  { id: 'conduta', nome: 'Conduta', descr: 'Conduta (ocorrências) — média da loja (vendedores).' },
+  { id: 'vencidos', nome: 'Produtos vencidos (perda %)', descr: '% de perda por vencimento × meta de Compras (vencido_perda_max).' },
+  { id: 'pedidos_transf', nome: 'Pedidos de transferência', descr: '% de pedidos de transferência no prazo (meta de dias de Compras).' },
+  { id: 'transf_pendentes', nome: 'Transferências pendentes', descr: '% de transferências em execução no prazo (Suporte).' },
+  // ── Outros que o sistema também calcula (disponíveis p/ vincular, se quiser) ──
   { id: 'meta_vendas', nome: 'Meta de vendas', descr: 'Venda da loja vs. a meta do mês.' },
   { id: 'metas_equipe', nome: 'Metas da equipe', descr: '% de vendedores que bateram a meta.' },
-  { id: 'vitaminas', nome: 'Vitaminas vendidas', descr: 'Unidades do plano Vitaminas (ERP), média dos vendedores.' },
-  { id: 'pbm', nome: 'PBM / identificação', descr: '% de vendas com cliente identificado (ERP).' },
   { id: 'generico', nome: 'Genéricos', descr: 'Indicador de genéricos do vendedor.' },
-  { id: 'pdvplus', nome: 'PDV+ (conversão)', descr: 'Taxa de conversão de sugestões (Trivio).' },
-  { id: 'campanhas_cumpridas', nome: 'Campanhas (comprovação)', descr: 'Campanhas comprovadas pela loja.' },
-  { id: 'campanhas_ciencia', nome: 'Campanhas (ciência)', descr: 'Ciência das campanhas pela loja.' },
-  { id: 'acoes_loja', nome: 'Ações de loja', descr: 'Ações da loja comprovadas.' },
   { id: 'encomendas', nome: 'Encomendas', descr: 'Encomendas pendentes.' },
   { id: 'auditoria', nome: 'Auditoria do supervisor', descr: 'Nota das auditorias do mês.' },
   { id: 'nps', nome: 'Pesquisa de satisfação', descr: 'Avaliação dos clientes (QR/NPS).' },

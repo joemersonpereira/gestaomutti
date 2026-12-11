@@ -98,21 +98,32 @@ async function transferenciasPendentes(diasAceitavel = 7, uni = null, { empresaI
       uo.nome origem, ud.nome destino,
       (now()::date - t.datahora::date) dias,
       (SELECT COUNT(*) FROM itemtransferencia i WHERE i.transferenciaid=t.id AND COALESCE(i.status,'') <> 'C') itens,
-      (SELECT COALESCE(SUM(i.valortotal),0) FROM itemtransferencia i WHERE i.transferenciaid=t.id AND COALESCE(i.status,'') <> 'C') valor
+      (SELECT COALESCE(SUM(i.valortotal),0) FROM itemtransferencia i WHERE i.transferenciaid=t.id AND COALESCE(i.status,'') <> 'C') valor,
+      -- pedido de origem (pedidotransferencia) vinculado: algum CANCELADO (D)? algum VIVO (<>D)?
+      (SELECT bool_or(p.status='D')  FROM transferenciapedido tp JOIN pedidotransferencia p ON p.id=tp.pedidotransferenciaid WHERE tp.transferenciaid=t.id) ped_cancelado,
+      (SELECT bool_or(p.status<>'D') FROM transferenciapedido tp JOIN pedidotransferencia p ON p.id=tp.pedidotransferenciaid WHERE tp.transferenciaid=t.id) ped_vivo
     FROM transferencia t
     JOIN unidadenegocio uo ON uo.id = t.unidadenegocioorigemid
     JOIN unidadenegocio ud ON ud.id = t.unidadenegociodestinoid
     WHERE t.status IN ('A','S','E') ${filtroLoja} ${filtroComp}
     ORDER BY t.datahora ASC`, params);
-  const transferencias = rows.map(r => ({
-    id: Number(r.id), codigo: r.codigo, status: r.status, statusLabel: STATUS_TRANSF[r.status] || r.status,
-    origem: r.origem, destino: r.destino, data: r.datahora,
-    dias: Number(r.dias) || 0, itens: Number(r.itens) || 0, valor: Number(r.valor) || 0,
-    atrasada: (Number(r.dias) || 0) > diasAceitavel,
-  }));
+  const todas = rows.map(r => {
+    // Execução ainda aberta MAS o pedido de origem foi cancelado (e nenhum pedido vivo) = órfã no ERP:
+    // o comprador cancelou o pedido, a transferência ficou presa em A/S/E. Some sozinha (Joe 2026-12-11).
+    const pedCancelada = !!r.ped_cancelado && !r.ped_vivo;
+    return {
+      id: Number(r.id), codigo: r.codigo, status: r.status, statusLabel: STATUS_TRANSF[r.status] || r.status,
+      origem: r.origem, destino: r.destino, data: r.datahora,
+      dias: Number(r.dias) || 0, itens: Number(r.itens) || 0, valor: Number(r.valor) || 0,
+      atrasada: (Number(r.dias) || 0) > diasAceitavel,
+      oculto: pedCancelada, motivoOculto: pedCancelada ? 'pedido_cancelado' : null,
+    };
+  });
+  const nPedCancelada = todas.filter(t => t.oculto).length;
+  const transferencias = todas.filter(t => !t.oculto); // por padrão some com as órfãs (pedido cancelado)
   const atrasadas = transferencias.filter(t => t.atrasada);
   return {
-    erp: true, diasAceitavel, statusOpcoes: STATUS_OPCOES,
+    erp: true, diasAceitavel, statusOpcoes: STATUS_OPCOES, nPedCancelada, nOcultos: nPedCancelada,
     transferencias,
     resumo: {
       pendentes: transferencias.length,

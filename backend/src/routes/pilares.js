@@ -123,4 +123,21 @@ router.post('/notas-manuais', exigePerfil(...GESTAO), (req, res) => {
   res.json({ mensagem: 'Nota lançada.', nota });
 });
 
+// GET /pilares/tolerancias — valores aceitáveis dos indicadores de acompanhamento SEM meta própria
+// (ex.: Filipeta). Transferências/Vencidos reusam a meta de Compras e não aparecem aqui.
+router.get('/tolerancias', (req, res) => {
+  const { getTolerancias } = require('../lib/pilares');
+  res.json({ tolerancias: getTolerancias(req.usuario.empresa_id) });
+});
+// PUT /pilares/tolerancias { indicador_id, valor_aceitavel, direcao? } — salva o valor aceitável (gestão)
+router.put('/tolerancias', exigePerfil(...GESTAO), (req, res) => {
+  const { setTolerancia } = require('../lib/pilares');
+  const { indicador_id, valor_aceitavel, direcao } = req.body;
+  if (!indicador_id || valor_aceitavel == null || isNaN(Number(valor_aceitavel)))
+    return res.status(400).json({ erro: 'Informe o indicador e o valor aceitável.' });
+  if (!setTolerancia(req.usuario.empresa_id, indicador_id, valor_aceitavel, direcao))
+    return res.status(400).json({ erro: 'Indicador não tem valor aceitável cadastrável.' });
+  res.json({ mensagem: 'Valor aceitável salvo.' });
+});
+
 module.exports = router;

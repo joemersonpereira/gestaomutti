@@ -1,32 +1,26 @@
 // lib/pilaresSeed.js — SEMENTE pura (sem dependência de banco) dos pilares/indicadores do Gerente.
 // Usada pelo setup.js (para popular as tabelas) e pelo lib/pilares.js (fallback).
+// Composição REAL (Joe 2026-12-11): os indicadores que a empresa de fato usa, distribuídos nos 4 pilares.
+// Os comerciais (identificacao/pbm/vitaminas/campanha/cadastro/conduta) têm nota = média da loja (média
+// dos vendedores, mesma conta da tela de vendas). Filipeta/Vencidos/Transferências = acompanhamento.
 const DEFAULT_PILARES = [
   { id: 'resultado', nome: 'Resultado', cor: '#185FA5', peso: 30, indicadores: [
-    { id: 'meta_vendas', nome: 'Meta de vendas atingida', min: 90, fonte: 'live', acao: 'Meta não atingida — elaborar plano de ação com a equipe de vendas.' },
-    { id: 'metas_equipe', nome: 'Metas da equipe (90% batem)', min: 90, fonte: 'live', acao: 'Menos de 90% da equipe bateu a meta — acompanhar individualmente.' },
-    { id: 'vitaminas', nome: 'Vitaminas vendidas', min: 80, fonte: 'live', acao: null },
-    { id: 'pbm', nome: 'PBM — identificação', min: 75, fonte: 'live', acao: null },
-    { id: 'pdvplus', nome: 'Pdv+ (conversão)', min: 80, fonte: 'live', acao: 'Conversão de sugestões PDV+ baixa — treinar a equipe no oferecimento.' },
-    { id: 'encomendas', nome: 'Encomendas (<5 pendentes)', min: 80, fonte: 'live', acao: 'Encomendas pendentes — contatar clientes.' },
-    { id: 'campanhas_cumpridas', nome: 'Campanhas', min: 80, fonte: 'live', acao: null },
+    { id: 'identificacao', nome: 'Identificação do cliente', min: 90, fonte: 'live', acao: 'Identificação abaixo da meta — reforçar captação de CPF/cliente no caixa.' },
+    { id: 'pbm', nome: 'PBM', min: 75, fonte: 'live', acao: 'PBM abaixo da meta — treinar a equipe no passo a passo dos convênios.' },
+    { id: 'vitaminas', nome: 'Vitaminas', min: 80, fonte: 'live', acao: null },
+    { id: 'campanha', nome: 'Campanhas', min: 80, fonte: 'live', acao: null },
   ] },
   { id: 'performance', nome: 'Performance', cor: '#3B6D11', peso: 30, indicadores: [
-    { id: 'auditoria', nome: 'Auditoria supervisor (≥95%)', min: 95, fonte: 'live', acao: 'Auditoria abaixo de 95% — revisar itens reprovados.' },
-    { id: 'nps', nome: 'Pesquisa de satisfação (≥85)', min: 85, fonte: 'live', acao: 'Satisfação abaixo do mínimo — revisar atendimento e organização da loja.' },
-    { id: 'checklist', nome: 'Checklist diário (≥95%)', min: 95, fonte: 'live', acao: 'Checklist abaixo do mínimo — verificar itens recorrentes.' },
-    { id: 'tarefas_prazo', nome: 'Tarefas no prazo', min: 80, fonte: 'live', acao: 'Tarefas atrasadas — priorizar pendências.' },
+    { id: 'cadastro', nome: 'Pdv+ (conversão)', min: 80, fonte: 'live', acao: 'Conversão de sugestões PDV+ baixa — treinar a equipe no oferecimento.' },
+    { id: 'filipeta', nome: 'Filipeta (conversão)', min: 70, fonte: 'live', acao: 'Conversão das filipetas abaixo do aceitável — alinhar oferta e divulgação.' },
   ] },
   { id: 'qualidade', nome: 'Qualidade', cor: '#856404', peso: 25, indicadores: [
-    { id: 'ocorrencias_rh', nome: 'Ocorrências RH zeradas', min: 80, fonte: 'live', acao: 'Ocorrências pendentes — acompanhar resolução.' },
-    { id: 'conferencia', nome: 'Conferência mercadorias (≥90%)', min: 90, fonte: 'live', acao: null },
-    { id: 'caixa', nome: 'Caixa Destaque', min: 85, fonte: 'live', acao: null },
-    { id: 'acoes_loja', nome: 'Ações de loja cumpridas', min: 80, fonte: 'live', acao: null },
-    { id: 'campanhas_ciencia', nome: 'Campanhas com ciência', min: 90, fonte: 'live', acao: null },
+    { id: 'conduta', nome: 'Conduta', min: 95, fonte: 'live', acao: 'Ocorrências de conduta no mês — acompanhar com a equipe.' },
+    { id: 'vencidos', nome: 'Produtos vencidos (perda %)', min: 85, fonte: 'live', acao: 'Perda por vencimento acima do aceitável — girar/remanejar os itens vencendo.' },
   ] },
   { id: 'organizacao', nome: 'Organização', cor: '#3C3489', peso: 15, indicadores: [
-    { id: 'limpeza', nome: 'Limpeza mensal (≥90)', min: 90, fonte: 'live', acao: 'Limpeza abaixo do mínimo — verificar itens pendentes.' },
-    { id: 'disciplina', nome: 'Disciplina operacional', min: 80, fonte: 'live', acao: 'Colaborador com 3+ faltas de reposição no mês — premiação base do gerente cai para 3%.' },
-    { id: 'acoes_sup', nome: 'Ações da loja', min: 85, fonte: 'live', acao: 'Notas das ações da loja abaixo do esperado — alinhar arrumação, exposição e engajamento com o gerente.' },
+    { id: 'pedidos_transf', nome: 'Pedidos de transferência', min: 85, fonte: 'live', acao: 'Pedidos de transferência atrasados — cobrar a separação/finalização.' },
+    { id: 'transf_pendentes', nome: 'Transferências pendentes', min: 85, fonte: 'live', acao: 'Transferências em execução atrasadas — finalizar o recebimento no ERP.' },
   ] },
 ];
 

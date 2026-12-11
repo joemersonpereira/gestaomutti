@@ -2,7 +2,10 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
-const { getPilares, premioGerente, notaPilar, notaGeral } = require('../lib/pilares');
+const { getPilares, premioGerente, notaPilar, notaGeral, notaTol, tolDe } = require('../lib/pilares');
+const vencidosErp = require('../lib/vencidosErp');
+const comprasErp = require('../lib/comprasErp');
+const metasCompra = require('../lib/metasCompra');
 const calc = require('../lib/calculosVendas');
 const opLib = require('../lib/operacional');
 const vendasErp = require('../lib/vendasErp');
@@ -247,7 +250,30 @@ function vitPbmLojaErp(empresaId, lojaId, mes, ano) {
   return { pbm: med(pbms), vitaminas: med(vitNotas) };
 }
 
-function calcularGerente(empresaId, lojaId, mes, ano) {
+// Indicadores COMERCIAIS da loja = média dos vendedores (mesma conta da tela de vendas:
+// realizado ÷ meta → nota). Alimenta identificacao, cadastro(Pdv+), pbm, vitaminas, campanha, conduta.
+function comercialLojaNotas(empresaId, lojaId, mes, ano) {
+  const out = {};
+  try {
+    const vend = fv.vendedoresDaLoja(empresaId, lojaId, mes, ano);
+    const pesos = fv.pesosVendedor(empresaId);
+    if (!vend.length || !pesos.length) return out;
+    for (const c of pesos) {
+      const metaC = fv.metaColaboradorInd(empresaId, lojaId, c.indicador, mes, ano);
+      const notas = [];
+      for (const v of vend) {
+        const real = fv.realizadoInd(empresaId, v.colaborador_id, c.indicador, mes, ano);
+        if (real == null) continue;
+        const n = calc.notaIndicador(c.indicador, real, metaC);
+        if (n != null && !Number.isNaN(n)) notas.push(n);
+      }
+      if (notas.length) out[c.indicador] = Math.round(notas.reduce((a, x) => a + x, 0) / notas.length);
+    }
+  } catch (e) { /* comercial opcional */ }
+  return out;
+}
+
+function calcularGerente(empresaId, lojaId, mes, ano, extra = {}) {
   const live = {
     nps: satisfacaoNota(lojaId, mes, ano),
     meta_vendas: notaVendas(empresaId, lojaId, mes, ano),
@@ -328,6 +354,23 @@ function calcularGerente(empresaId, lojaId, mes, ano) {
     }
   } catch (e) { /* validação do supervisor é opcional */ }
 
+  // Indicadores COMERCIAIS da loja = média dos vendedores (identificacao/cadastro/pbm/vitaminas/campanha/conduta).
+  Object.assign(live, comercialLojaNotas(empresaId, lojaId, mes, ano));
+
+  // Filipeta (Trivio) — conversão da loja × valor aceitável cadastrado (tela de valores aceitáveis).
+  try {
+    const fil = trivioPdv.filipetaLojaSync(lojaId, mes, ano);
+    if (fil && fil.conversao != null) {
+      const conv = fil.conversao <= 1 ? fil.conversao * 100 : fil.conversao; // normaliza fração→%
+      const t = tolDe(empresaId, 'filipeta');
+      const n = notaTol(conv, t.valor_aceitavel, t.direcao);
+      if (n != null) live.filipeta = n;
+    }
+  } catch (e) { /* filipeta opcional */ }
+
+  // Indicadores de acompanhamento calculados fora (async: vencidos, transferências) entram por aqui.
+  if (extra && typeof extra === 'object') for (const k of Object.keys(extra)) { if (extra[k] != null) live[k] = extra[k]; }
+
   const pilares = getPilares(empresaId).map(p => ({
     id: p.id, nome: p.nome, cor: p.cor, peso: p.peso,
     indicadores: p.indicadores.map(ind => {
@@ -353,6 +396,37 @@ function calcularGerente(empresaId, lojaId, mes, ano) {
   return { pilares, nota_geral: geral, premio_pct: premioGerente(geral, require('../lib/premiacaoConfig').getGerente(empresaId)) };
 }
 
+// Indicadores de acompanhamento do gerente que vêm do ERP (async). Vencidos e transferências REUSAM a
+// meta de Compras (vencido_perda_max, transf_dias) — sem duplicar cadastro. ERP fora → indicador fica
+// "estimado" (sem nota) em vez de quebrar. (Joe 2026-12-11)
+async function indicadoresAcompanhamento(empresaId, lojaId) {
+  const out = {};
+  const mv = metasCompra.metaVals(empresaId);
+  const unis = unisEmpresa(empresaId, lojaId); // unidades do ERP da loja
+  // Produtos vencidos — % de perda × perda máxima aceitável (vencido_perda_max).
+  try {
+    const v = await vencidosErp.analiseVencidos(empresaId, { lojaId });
+    if (v && v.resumo && v.resumo.vencido) {
+      const pct = Number(v.resumo.vencido.pct) || 0;
+      const n = notaTol(pct, mv.vencido_perda_max || 5, 'menor');
+      if (n != null) out.vencidos = n;
+    }
+  } catch (e) { /* vencidos opcional */ }
+  // Pedidos de transferência — % no prazo (atrasada = > transf_dias dias). Nota = fração não atrasada.
+  try {
+    const p = await comprasErp.pedidosTransferenciaPendentes(mv.transf_dias || 7, unis, { empresaId });
+    if (p && p.resumo) out.pedidos_transf = p.resumo.pendentes > 0
+      ? Math.round(100 * (p.resumo.pendentes - p.resumo.atrasadas) / p.resumo.pendentes) : 100;
+  } catch (e) { /* pedidos opcional */ }
+  // Transferências em execução (Suporte) — % no prazo.
+  try {
+    const t = await comprasErp.transferenciasPendentes(mv.transf_dias || 7, unis, { empresaId });
+    if (t && t.resumo) out.transf_pendentes = t.resumo.pendentes > 0
+      ? Math.round(100 * (t.resumo.pendentes - t.resumo.atrasadas) / t.resumo.pendentes) : 100;
+  } catch (e) { /* transferências opcional */ }
+  return out;
+}
+
 // GET /painel/vendedor-grupos?colaborador_id=&mes=&ano= — vendas do vendedor por grupo (ao vivo)
 router.get('/vendedor-grupos', async (req, res) => {
   const hoje = new Date();
@@ -375,7 +449,8 @@ router.get('/gerente', async (req, res) => {
   await indErp.prewarmIndicadoresVendedores(lojaId, mes, ano); // indicadores por vendedor (ERP)
   await trivioPdv.prewarmPdv(mes, ano); await trivioPdv.prewarmFilipeta(mes, ano); // PDV+ e Filipeta da Trivio
   await encomendasSync.sincronizarEncomendas(req.usuario.empresa_id); // gera/encerra tarefas de encomenda (throttled)
-  const r = calcularGerente(req.usuario.empresa_id, lojaId, mes, ano);
+  const extra = await indicadoresAcompanhamento(req.usuario.empresa_id, lojaId); // vencidos + transferências (async)
+  const r = calcularGerente(req.usuario.empresa_id, lojaId, mes, ano, extra);
   const abaixo = r.pilares.flatMap(p => p.indicadores).filter(i => i.ok === false).length;
   const hojeISO = hoje.toISOString().slice(0, 10);
   const ferias = db.prepare(`SELECT c.nome, a.data_inicio, a.data_fim, a.tipo, sub.nome as substituto_nome
