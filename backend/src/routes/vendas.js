@@ -279,7 +279,7 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
       let usuarioId = (col && col.erp_usuario_id != null && col.erp_usuario_id !== '') ? Number(col.erp_usuario_id) : null;
       let vendaLive = null;
       // 1) ERP no ar: pega venda + mapa pessoaId→usuarioId e GUARDA o mapa (resiste ao pisca do ERP).
-      let fat = null; try { fat = await Promise.race([require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout faturamento')), 10000))]); } catch (_) { fat = null; }
+      let fat = null; try { fat = await Promise.race([require('../lib/faturamentoErp').faturamento(empresa_id, { lojaId: loja_id }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout faturamento')), 20000))]); } catch (_) { fat = null; }
       if (fat && fat.erp !== false && Array.isArray(fat.porVendedor)) {
         const mapa = {}; fat.porVendedor.forEach(v => { if (v.pessoaId != null && v.usuarioId != null) mapa[v.pessoaId] = v.usuarioId; });
         try { ec.gravar('vendmap', empresa_id, { loja: loja_id }, mapa); } catch (_) { /* cache opcional */ }
@@ -315,8 +315,10 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
         const superV = fatMetas.metaEfetiva(empresa_id, { canal: 'todos', escopo: 'vendedor', alvo, competencia: comp, indicador: 'venda_super' });
         if (metaV != null && Number(metaV) > 0) {
           const mV = Number(metaV), sV = superV != null ? Number(superV) : null;
-          // venda: ao vivo se veio; senão a última que o foto conseguiu (cache/local). null = sem venda agora.
-          const vendOf = vendaLive != null ? vendaLive : (foto.vendido != null ? r2(foto.vendido) : null);
+          // venda: SÓ a venda do porVendedor (faturamento) — a MESMA fonte do Acompanhamento. NUNCA foto.vendido,
+          // que usa outra regra de atribuição e diverge (dava 100% no portal × 34% no Acompanhamento). Sem ela
+          // agora (ERP piscou), venda = null → o % fica "…" (não um número de outra fonte). (Joe 2026-12-10)
+          const vendOf = vendaLive != null ? vendaLive : null;
           const temVenda = vendOf != null;
           const vBase = temVenda ? vendOf : 0;
           const ferOf = (() => { try { return db.prepare(`SELECT data FROM dias_nao_uteis WHERE empresa_id=? AND loja_id=? AND CAST(strftime('%m', data) AS INTEGER)=? AND CAST(strftime('%Y', data) AS INTEGER)=?`).all(empresa_id, loja_id, mes, ano).map(r => r.data); } catch (_) { return []; } })();
