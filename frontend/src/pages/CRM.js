@@ -41,11 +41,11 @@ const EXPL_RFV = {
 };
 const inp = { border: '1px solid #e3e8ea', borderRadius: 8, padding: '7px 9px', fontSize: 13 };
 
-export default function CRM() {
+export default function CRM({ embutido = false } = {}) {
   const [aba, setAba] = useState('campanhas');
   return (
-    <div style={{ padding: 16, maxWidth: 1200, margin: '0 auto' }}>
-      <Banner emoji="💙" titulo="CRM — Clientes" cor="verde" sub="Acompanhe suas campanhas de ponta a ponta e a saúde da base — dados vivos do Trivio." />
+    <div style={{ padding: embutido ? 0 : 16, maxWidth: 1200, margin: '0 auto' }}>
+      {!embutido && <Banner emoji="💙" titulo="CRM — Clientes" cor="verde" sub="Acompanhe suas campanhas de ponta a ponta e a saúde da base — dados vivos do Trivio." />}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0 14px' }}>
         {ABAS.map(([k, l]) => (
           <button key={k} onClick={() => setAba(k)} style={{

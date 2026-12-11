@@ -539,6 +539,14 @@ router.get('/tabloide-acoes', (req, res) => {
   catch (e) { res.status(500).json({ acoes: [], erro: String(e.message || e) }); }
 });
 
+// GET /painel/tabloide-acao-meses?acao=&loja= — comparação mês a mês de uma ação recorrente
+router.get('/tabloide-acao-meses', async (req, res) => {
+  try {
+    const r = await require('../lib/tabloideErp').analiseAcaoMeses(req.usuario.empresa_id, req.query.acao, { lojaId: req.query.loja || '' });
+    res.json(r);
+  } catch (e) { res.status(502).json({ meses: [], erro: 'ERP indisponível no momento.', detalhe: String(e.message || e) }); }
+});
+
 // GET /painel/tabloide-cadernos?q=&desde= — seletor de cadernos (mês atual; busca traz meses anteriores)
 router.get('/tabloide-cadernos', async (req, res) => {
   try {

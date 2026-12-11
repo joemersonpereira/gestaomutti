@@ -241,4 +241,37 @@ async function cadernosDaAcao(empresaId, acaoId, { meses = 12 } = {}) {
   return { nome: a.nome, cadernos: [...ids], detalhe: lista };
 }
 
-module.exports = { analise, cadernos, acoes, cadernosDaAcao };
+// Comparação MÊS A MÊS de uma ação recorrente: agrupa os cadernos da ação por mês (pela vigência) e
+// roda a análise de cada mês (sempre pela VIGÊNCIA do caderno), devolvendo venda, melhor loja, melhor
+// vendedor e o crescimento vs. o mês anterior. (Joe 2026-12-11)
+async function analiseAcaoMeses(empresaId, acaoId, { lojaId = '' } = {}) {
+  const da = await cadernosDaAcao(empresaId, acaoId);
+  const det = da.detalhe || [];
+  if (!det.length) return { acao: { nome: da.nome, cadernos: [] }, meses: [] };
+  const buckets = new Map();
+  for (const c of det) {
+    const mes = String(c.ini || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(mes)) continue;
+    if (!buckets.has(mes)) buckets.set(mes, []);
+    buckets.get(mes).push(c.id);
+  }
+  const chaves = [...buckets.keys()].sort();
+  const out = [];
+  for (const mes of chaves) {
+    const ids = buckets.get(mes);
+    const r = await analise(empresaId, { cadernos: ids.join(','), loja: lojaId, vigencia: '1' });
+    const tl = (r.por_loja || [])[0], tv = (r.por_vendedor || [])[0];
+    const t = r.totais || {};
+    out.push({
+      mes, cadernos: ids.length, venda: t.venda || 0, unidades: t.unidades || 0, cupons: t.cupons || 0,
+      top_loja: tl ? { nome: tl.loja, venda: tl.venda } : null,
+      top_vendedor: tv ? { nome: tv.nome, venda: tv.venda } : null,
+    });
+  }
+  for (let i = 0; i < out.length; i++) {
+    const prev = out[i - 1];
+    out[i].delta_pct = prev && prev.venda > 0 ? Math.round(((out[i].venda - prev.venda) / prev.venda) * 1000) / 10 : null;
+  }
+  return { acao: { nome: da.nome }, meses: out };
+}
+
+module.exports = { analise, cadernos, acoes, cadernosDaAcao, analiseAcaoMeses };

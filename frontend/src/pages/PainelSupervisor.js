@@ -6,6 +6,7 @@ import { UI, Kpi, KpiGrid, FiltroBar, thR, tdR } from '../components/ui';
 import { usePeriodo, CampoPeriodo } from '../components/Periodo';
 import { useOrdenavel, ThOrd } from '../components/Ordenavel';
 import MeuSetor from './MeuSetor';
+import CRM from './CRM';
 
 const corNota = n => (n == null ? '#999' : n >= 90 ? '#3B6D11' : n >= 75 ? '#BA7517' : '#993C1D');
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -57,7 +58,7 @@ export default function PainelSupervisor() {
       </div>
 
       <div style={s.tabs}>
-        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cmv', '📊 CMV'], ['tabloide', '🧾 Tabloide'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
+        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cmv', '📊 CMV'], ['tabloide', '🧾 Tabloide'], ['crm', '💙 CRM'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
           <button key={k} onClick={() => setAba(k)} style={{ ...s.tab, ...(aba === k ? s.tabOn : {}) }}>{lbl}</button>
         ))}
       </div>
@@ -69,6 +70,7 @@ export default function PainelSupervisor() {
       {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
       {aba === 'cmv' && <AbaCmv API={API} brl={brl} />}
       {aba === 'tabloide' && <AbaTabloide API={API} brl={brl} />}
+      {aba === 'crm' && <div style={s.card}><CRM embutido /></div>}
       {aba === 'meusetor' && <div style={s.card}><MeuSetor embutido /></div>}
 
       {aba === 'rede' && <>
@@ -674,7 +676,16 @@ function AbaTabloide({ API, brl }) {
   const [fonte, setFonte] = useState('caderno'); // 'caderno' (escolhe cadernos) | 'acao' (ação recorrente)
   const [acoes, setAcoes] = useState([]);
   const [acaoSel, setAcaoSel] = useState('');
+  const [meses, setMeses] = useState(null);
   useEffect(() => { API.get('/painel/tabloide-acoes').then(r => setAcoes(r.data.acoes || [])).catch(() => setAcoes([])); }, [API]);
+  // Comparação mês a mês da ação (carrega sob demanda quando entra no modo "Mês a mês").
+  useEffect(() => {
+    if (modo !== 'meses' || fonte !== 'acao' || !acaoSel) return;
+    let vivo = true; setMeses(null);
+    API.get('/painel/tabloide-acao-meses', { params: { acao: acaoSel, loja } })
+      .then(r => { if (vivo) setMeses(r.data.meses || []); }).catch(() => { if (vivo) setMeses([]); });
+    return () => { vivo = false; };
+  }, [API, modo, fonte, acaoSel, loja]);
 
   const buscaSeq = useRef(0);
   const carregarCadernos = useCallback(q => {
@@ -698,7 +709,7 @@ function AbaTabloide({ API, brl }) {
     API.get('/painel/tabloide', { params }).then(r => setDados(r.data)).catch(() => setDados(false)).finally(() => setCarreg(false));
   }, [API, fonte, acaoSel, sel, loja, vigencia, pr.params]);
 
-  const MODOS = [['produtos', '💊 Produtos'], ['lojas', '🏪 Lojas'], ['vendedores', '🧑‍💼 Vendedores'], ['semanas', '📅 Semanas'], ['laboratorios', '🏭 Laboratórios'], ['grupos', '🏷️ Grupos'], ['cadernos', '📒 Comparar cadernos']];
+  const MODOS = [['produtos', '💊 Produtos'], ['lojas', '🏪 Lojas'], ['vendedores', '🧑‍💼 Vendedores'], ['semanas', '📅 Semanas'], ['meses', '📈 Mês a mês'], ['laboratorios', '🏭 Laboratórios'], ['grupos', '🏷️ Grupos'], ['cadernos', '📒 Comparar cadernos']];
 
   return (
     <div style={s.card}>
@@ -706,7 +717,7 @@ function AbaTabloide({ API, brl }) {
         <div style={{ fontSize: 13, fontWeight: 800, color: '#334' }}>1 · {fonte === 'acao' ? 'Escolha a ação (campanha recorrente)' : 'Escolha os cadernos de oferta'}</div>
         <div style={{ display: 'inline-flex', border: '1px solid #ddd', borderRadius: 8, overflow: 'hidden' }}>
           {[['caderno', '📒 Por caderno'], ['acao', '🎯 Por ação']].map(([k, lbl]) => (
-            <button key={k} onClick={() => { setFonte(k); setDados(null); }} style={{ padding: '5px 11px', fontSize: 12, border: 'none', cursor: 'pointer', background: fonte === k ? '#0E7C5A' : '#fff', color: fonte === k ? '#fff' : '#555', fontWeight: 600 }}>{lbl}</button>
+            <button key={k} onClick={() => { setFonte(k); setDados(null); if (k === 'acao') setVigencia(true); }} style={{ padding: '5px 11px', fontSize: 12, border: 'none', cursor: 'pointer', background: fonte === k ? '#0E7C5A' : '#fff', color: fonte === k ? '#fff' : '#555', fontWeight: 600 }}>{lbl}</button>
           ))}
         </div>
       </div>
@@ -778,7 +789,7 @@ function AbaTabloide({ API, brl }) {
               <Kpi label="Cupons" valor={(t.cupons || 0).toLocaleString('pt-BR')} />
             </KpiGrid>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0 12px' }}>
-              {MODOS.filter(([k]) => k !== 'cadernos' || (dados.por_caderno || []).length > 1).map(([k, lbl]) => (
+              {MODOS.filter(([k]) => (k !== 'cadernos' || (dados.por_caderno || []).length > 1) && (k !== 'meses' || dados.acao)).map(([k, lbl]) => (
                 <button key={k} onClick={() => setModo(k)} style={{ ...UI.btn, padding: '5px 10px', fontSize: 12, ...(modo === k ? { background: '#0E7C5A', color: '#fff', borderColor: 'transparent' } : {}) }}>{lbl}</button>
               ))}
             </div>
@@ -786,6 +797,22 @@ function AbaTabloide({ API, brl }) {
             {modo === 'lojas' && <BarraRank linhas={(dados.por_loja || []).map(l => ({ nome: l.loja, venda: l.venda, unidades: l.unidades }))} />}
             {modo === 'vendedores' && <BarraRank linhas={(dados.por_vendedor || []).map(v => ({ nome: v.nome, venda: v.venda, unidades: v.unidades }))} />}
             {modo === 'semanas' && <BarraRank linhas={(dados.por_semana || []).map(w => ({ nome: 'Semana de ' + w.semana_ini, venda: w.venda, unidades: w.unidades }))} />}
+            {modo === 'meses' && (
+              meses == null ? <div style={{ color: '#888', padding: 16 }}>Comparando os meses da ação…</div> :
+                !meses.length ? <div style={{ color: '#888', padding: 16 }}>Sem meses com cadernos pra comparar nesta ação.</div> :
+                  <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <thead><tr>{[['Mês', 'left'], ['Venda', 'right'], ['Cresc. vs mês ant.', 'right'], ['Melhor loja', 'left'], ['Melhor vendedor', 'left']].map(([h, al]) => <th key={h} style={{ textAlign: al, padding: '7px 10px', borderBottom: '2px solid #eee', color: '#667', fontSize: 12 }}>{h}</th>)}</tr></thead>
+                    <tbody>{meses.map(m => (
+                      <tr key={m.mes} style={{ borderBottom: '1px solid #f3f3f3' }}>
+                        <td style={{ padding: '7px 10px', fontWeight: 600 }}>{m.mes}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right' }}>{brl(m.venda)}</td>
+                        <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 700, color: m.delta_pct == null ? '#aaa' : m.delta_pct >= 0 ? '#1E874B' : '#C0392B' }}>{m.delta_pct == null ? '—' : (m.delta_pct >= 0 ? '▲ ' : '▼ ') + Math.abs(m.delta_pct) + '%'}</td>
+                        <td style={{ padding: '7px 10px' }}>{m.top_loja ? `${m.top_loja.nome} (${brl(m.top_loja.venda)})` : '—'}</td>
+                        <td style={{ padding: '7px 10px' }}>{m.top_vendedor ? `${m.top_vendedor.nome} (${brl(m.top_vendedor.venda)})` : '—'}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table></div>
+            )}
             {modo === 'laboratorios' && <BarraRank linhas={(dados.labs || []).map(l => ({ nome: l.nome, venda: l.venda, unidades: l.unidades }))} />}
             {modo === 'grupos' && <BarraRank linhas={(dados.grupos || []).map(g => ({ nome: g.nome, venda: g.venda, unidades: g.unidades }))} />}
             {modo === 'cadernos' && <BarraRank linhas={(dados.por_caderno || []).map(c => ({ nome: c.nome, venda: c.venda, unidades: c.unidades }))} />}
