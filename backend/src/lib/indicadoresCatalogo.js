@@ -15,6 +15,9 @@ const CATALOGO_PILARES = [
   { id: 'vencidos', nome: 'Produtos vencidos (perda %)', descr: '% de perda por vencimento × meta de Compras (vencido_perda_max).' },
   { id: 'pedidos_transf', nome: 'Pedidos de transferência', descr: '% de pedidos de transferência no prazo (meta de dias de Compras).' },
   { id: 'transf_pendentes', nome: 'Transferências pendentes', descr: '% de transferências em execução no prazo (Suporte).' },
+  { id: 'cancelamentos', nome: 'Cancelamentos (% vendas)', descr: '% de vendas canceladas × meta de Tesouraria.' },
+  { id: 'estornos', nome: 'Estornos (% vendas)', descr: '% de estornos × meta de Tesouraria.' },
+  { id: 'erros_cartao', nome: 'Erros de cartão (% vendas)', descr: '% de trocas de forma de pagamento × meta de Tesouraria.' },
   // ── Outros que o sistema também calcula (disponíveis p/ vincular, se quiser) ──
   { id: 'meta_vendas', nome: 'Meta de vendas', descr: 'Venda da loja vs. a meta do mês.' },
   { id: 'metas_equipe', nome: 'Metas da equipe', descr: '% de vendedores que bateram a meta.' },

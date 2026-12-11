@@ -247,6 +247,31 @@ async function indicadoresSetor(empresaId, { ini, fim, lojaId } = {}) {
   };
 }
 
+// Indicadores de RISCO da loja no período (p/ o painel do gerente): cancelamentos, estornos e
+// erros de cartão (troca de forma), todos como % das vendas — mesma conta de tesourariaMetas.apurar.
+async function indicadoresRisco(empresaId, { ini, fim, lojaId } = {}) {
+  const unis = unisEmpresa(empresaId, lojaId);
+  if (!unis.length || !habilitado()) return null;
+  const r1 = n => Math.round((Number(n) || 0) * 10) / 10;
+  const out = { cancelamentos: null, estornos: null, erros_cartao: null };
+  let totVendas = 0;
+  try {
+    const tv = await erpQuery(`SELECT count(*) n FROM venda v WHERE v.status='F' AND v.unidadenegocioid = ANY($1::bigint[]) AND v.datahorafechamento >= $2::date AND v.datahorafechamento < ($3::date + 1)`, [unis, ini, fim]);
+    totVendas = Number(tv[0] && tv[0].n) || 0;
+    const c = await erpQuery(`SELECT count(*) n FROM venda v WHERE v.status='C' AND v.unidadenegocioid = ANY($1::bigint[]) AND v.datahoraabertura >= $2::date AND v.datahoraabertura < ($3::date + 1)`, [unis, ini, fim]);
+    out.cancelamentos = totVendas > 0 ? r1(Number(c[0] && c[0].n) / totVendas * 100) : 0;
+    const es = await erpQuery(`SELECT count(*) n FROM estornovenda ev WHERE ev.unidadenegocioid = ANY($1::bigint[]) AND ev.datahora >= $2::date AND ev.datahora < ($3::date + 1)`, [unis, ini, fim]);
+    out.estornos = totVendas > 0 ? r1(Number(es[0] && es[0].n) / totVendas * 100) : 0;
+  } catch (e) { /* ERP off */ }
+  try {
+    const cc = require('./conciliacaoCartao');
+    const corr = await cc.correcoes(empresaId, { ini, fim, lojaId });
+    const qt = (corr.porOperador || []).reduce((a, o) => a + (Number(o.n) || 0), 0);
+    out.erros_cartao = totVendas > 0 ? r1(qt / totVendas * 100) : 0;
+  } catch (e) { /* conciliação opcional */ }
+  return out;
+}
+
 // ── Cruzamento: sessões de caixa do dia (operadores que abriram/fecharam) ────
 async function sessoesDia(empresaId, { data, lojaId } = {}) {
   const unis = unisEmpresa(empresaId, lojaId);
@@ -701,4 +726,4 @@ function avancarConferencia(empresaId, loja_id, data, usuario) {
   return true;
 }
 
-module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, avancarConferencia, quebras, marcarCobranca, indicadoresSetor, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco, addPagamentoCaixa, pagamentosCaixa, removerPagamentoCaixa };
+module.exports = { getConfig, setConfig, getMotivos, setMotivos, listConferencia, setConferencia, avancarConferencia, quebras, marcarCobranca, indicadoresSetor, indicadoresRisco, sessoesDia, cancelamentos, mapaUsuarioColaborador, cuponsPorOperador, premiarTopOperador, aplicarPontosQuebra, debitosOperador, marcarPagoCobranca, conferenciaCaixa, caixasPeriodo, estornosLista, acertosCaixa, diasOperadorCaixa, addDiferencaAvulsa, removerDiferencaAvulsa, vendasNaTela, cfgDesconto, setCfgDesconto, addApagar, registrarContatoApagar, listApagar, quitarApagar, quitarTodosApagar, removerApagar, saldosBanco, setSaldoBanco, addPagamentoCaixa, pagamentosCaixa, removerPagamentoCaixa };

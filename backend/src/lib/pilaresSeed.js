@@ -17,6 +17,9 @@ const DEFAULT_PILARES = [
   { id: 'qualidade', nome: 'Qualidade', cor: '#856404', peso: 25, indicadores: [
     { id: 'conduta', nome: 'Conduta', min: 95, fonte: 'live', acao: 'Ocorrências de conduta no mês — acompanhar com a equipe.' },
     { id: 'vencidos', nome: 'Produtos vencidos (perda %)', min: 85, fonte: 'live', acao: 'Perda por vencimento acima do aceitável — girar/remanejar os itens vencendo.' },
+    { id: 'cancelamentos', nome: 'Cancelamentos (% vendas)', min: 85, fonte: 'live', acao: 'Cancelamentos acima da meta — verificar operadores e situações fora do horário.' },
+    { id: 'estornos', nome: 'Estornos (% vendas)', min: 90, fonte: 'live', acao: 'Estornos acima da meta — revisar processo de pagamento/cartão.' },
+    { id: 'erros_cartao', nome: 'Erros de cartão (% vendas)', min: 85, fonte: 'live', acao: 'Trocas de forma de pagamento acima da meta — treinar operadores na modalidade correta.' },
   ] },
   { id: 'organizacao', nome: 'Organização', cor: '#3C3489', peso: 15, indicadores: [
     { id: 'pedidos_transf', nome: 'Pedidos de transferência', min: 85, fonte: 'live', acao: 'Pedidos de transferência atrasados — cobrar a separação/finalização.' },

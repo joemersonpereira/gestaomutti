@@ -6,6 +6,8 @@ const { getPilares, premioGerente, notaPilar, notaGeral, notaTol, tolDe } = requ
 const vencidosErp = require('../lib/vencidosErp');
 const comprasErp = require('../lib/comprasErp');
 const metasCompra = require('../lib/metasCompra');
+const tesourariaErp = require('../lib/tesourariaErp');
+const tesourariaMetas = require('../lib/tesourariaMetas');
 const calc = require('../lib/calculosVendas');
 const opLib = require('../lib/operacional');
 const vendasErp = require('../lib/vendasErp');
@@ -399,7 +401,7 @@ function calcularGerente(empresaId, lojaId, mes, ano, extra = {}) {
 // Indicadores de acompanhamento do gerente que vêm do ERP (async). Vencidos e transferências REUSAM a
 // meta de Compras (vencido_perda_max, transf_dias) — sem duplicar cadastro. ERP fora → indicador fica
 // "estimado" (sem nota) em vez de quebrar. (Joe 2026-12-11)
-async function indicadoresAcompanhamento(empresaId, lojaId) {
+async function indicadoresAcompanhamento(empresaId, lojaId, mes, ano) {
   const out = {};
   const mv = metasCompra.metaVals(empresaId);
   const unis = unisEmpresa(empresaId, lojaId); // unidades do ERP da loja
@@ -424,6 +426,19 @@ async function indicadoresAcompanhamento(empresaId, lojaId) {
     if (t && t.resumo) out.transf_pendentes = t.resumo.pendentes > 0
       ? Math.round(100 * (t.resumo.pendentes - t.resumo.atrasadas) / t.resumo.pendentes) : 100;
   } catch (e) { /* transferências opcional */ }
+  // Risco (Tesouraria): cancelamentos, estornos, erros de cartão — % das vendas × meta de Tesouraria.
+  if (mes && ano) try {
+    const ini = `${ano}-${String(mes).padStart(2, '0')}-01`;
+    const fim = `${ano}-${String(mes).padStart(2, '0')}-${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+    const risco = await tesourariaErp.indicadoresRisco(empresaId, { ini, fim, lojaId });
+    if (risco) {
+      const cfg = {}; tesourariaMetas.configMetas(empresaId).forEach(c => { cfg[c.chave] = c; });
+      const metaDe = (k, d) => (cfg[k] && cfg[k].meta != null ? cfg[k].meta : d);
+      if (risco.cancelamentos != null) out.cancelamentos = notaTol(risco.cancelamentos, metaDe('cancelamentos', 2), 'menor');
+      if (risco.estornos != null) out.estornos = notaTol(risco.estornos, metaDe('estornos', 0.5), 'menor');
+      if (risco.erros_cartao != null) out.erros_cartao = notaTol(risco.erros_cartao, metaDe('erros_cartao', 0.5), 'menor');
+    }
+  } catch (e) { /* risco opcional */ }
   return out;
 }
 
@@ -449,7 +464,7 @@ router.get('/gerente', async (req, res) => {
   await indErp.prewarmIndicadoresVendedores(lojaId, mes, ano); // indicadores por vendedor (ERP)
   await trivioPdv.prewarmPdv(mes, ano); await trivioPdv.prewarmFilipeta(mes, ano); // PDV+ e Filipeta da Trivio
   await encomendasSync.sincronizarEncomendas(req.usuario.empresa_id); // gera/encerra tarefas de encomenda (throttled)
-  const extra = await indicadoresAcompanhamento(req.usuario.empresa_id, lojaId); // vencidos + transferências (async)
+  const extra = await indicadoresAcompanhamento(req.usuario.empresa_id, lojaId, mes, ano); // vencidos + transferências + risco (async)
   const r = calcularGerente(req.usuario.empresa_id, lojaId, mes, ano, extra);
   const abaixo = r.pilares.flatMap(p => p.indicadores).filter(i => i.ok === false).length;
   const hojeISO = hoje.toISOString().slice(0, 10);
