@@ -589,12 +589,13 @@ function PremiacaoVitaminas({ API }) {
 function CadernosCampanha({ API }) {
   const [lista, setLista] = useState([]);
   const [sel, setSel] = useState({}); // caderno_id -> nome
+  const [autoIds, setAutoIds] = useState(() => new Set()); // cadernos incluídos automaticamente (do mês)
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState('');
   const [periodo, setPeriodo] = useState('mes'); // 'mes' (vigência no mês atual) | 'outro'
   const [msg, setMsg] = useState('');
   useEffect(() => {
-    API.get('/vendas/campanha-cadernos').then(r => { const s = {}; (r.data.selecionados || []).forEach(c => { s[c.caderno_id] = c.nome; }); setSel(s); });
+    API.get('/vendas/campanha-cadernos').then(r => { const s = {}, a = new Set(); (r.data.selecionados || []).forEach(c => { s[c.caderno_id] = c.nome; if (c.auto) a.add(String(c.caderno_id)); }); setSel(s); setAutoIds(a); });
   }, [API]);
   // Referência: mês atual. Um caderno é "deste mês" se a vigência [ini,fim] cruza o mês (datas ISO → compara string).
   const _h = new Date(), _mesRef = `${_h.getFullYear()}-${String(_h.getMonth() + 1).padStart(2, '0')}`;
@@ -620,13 +621,13 @@ function CadernosCampanha({ API }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
           <div style={{ fontSize: 13, fontWeight: 600 }}>📕 Cadernos de oferta do indicador “Campanhas”</div>
-          <div style={{ fontSize: 11, color: '#999' }}>O realizado de Campanhas por vendedor = <strong>unidades vendidas dos itens destes cadernos</strong> (automático do ERP). {selCount} selecionado(s).</div>
+          <div style={{ fontSize: 11, color: '#999' }}>O realizado de Campanhas por vendedor = <strong>unidades vendidas dos itens destes cadernos</strong> (automático do ERP). {selCount} selecionado(s). <span style={{ color: '#185FA5' }}>✨ Os cadernos criados no mês entram sozinhos — desmarque e salve pra tirar (não voltam).</span></div>
         </div>
         <button style={s.btnMini} onClick={abrir}>{aberto ? 'Fechar' : 'Selecionar cadernos'}</button>
       </div>
       {selCount > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-          {Object.entries(sel).map(([id, nome]) => <span key={id} style={{ fontSize: 11, background: '#EAF3DE', border: '1px solid #CFE3B8', borderRadius: 6, padding: '3px 8px', color: '#3B6D11' }}>{nome || id}</span>)}
+          {Object.entries(sel).map(([id, nome]) => <span key={id} title={autoIds.has(String(id)) ? 'Incluído automaticamente (caderno do mês)' : ''} style={{ fontSize: 11, background: '#EAF3DE', border: '1px solid #CFE3B8', borderRadius: 6, padding: '3px 8px', color: '#3B6D11' }}>{autoIds.has(String(id)) ? '✨ ' : ''}{nome || id}</span>)}
         </div>
       )}
       {aberto && (

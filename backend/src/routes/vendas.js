@@ -17,7 +17,7 @@ const { cacheMiddleware: _erpCache, invalidarMiddleware: _erpInval, wrapCache: _
 // Cache por usuário em quase tudo; MAS a lista de cadernos de oferta é a MESMA pra todos (dado do ERP,
 // não do usuário) → fica num cache COMPARTILHADO (wrapCache abaixo), pra o último snapshot servir
 // qualquer um na 1ª abertura mesmo com o ERP piscando. (Joe 2026-12-10)
-router.use(_erpCache('vendas', { keyUser: true, skip: req => req.path === '/cadernos-oferta' }));
+router.use(_erpCache('vendas', { keyUser: true, skip: req => req.path === '/cadernos-oferta' || req.path === '/campanha-cadernos' }));
 router.use(_erpInval('vendas'));
 
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Gerente'];
@@ -749,19 +749,48 @@ router.post('/loja-config', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor G
 // fallback e o proxy derruba a conexão = "Network Error"). Mata a assimetria Gamificação×Supervisão. (Joe 2026-12-10)
 router.get('/cadernos-oferta', _wrapCache('cadernos-oferta', { deadlineMs: 12000, swr: true })(async req =>
   ({ cadernos: await indicadoresErp.listarCadernosOferta(req.query.desde) })));
-// GET /vendas/campanha-cadernos — cadernos selecionados (que contam no indicador Campanhas)
-router.get('/campanha-cadernos', (req, res) => {
-  const rows = db.prepare('SELECT caderno_id, nome FROM campanha_cadernos WHERE empresa_id=? ORDER BY nome').all(req.usuario.empresa_id);
-  res.json({ selecionados: rows });
+// Auto-inclui na seleção de Campanhas os cadernos com VIGÊNCIA no mês atual que ainda não estão lá e
+// que NÃO foram tirados pelo usuário (campanha_cadernos_excluidos). ERP fora → não mexe. (Joe 2026-12-11)
+async function sincronizarCadernosMes(eid) {
+  let vig;
+  const h = new Date();
+  try { vig = await indicadoresErp.cadernosVigentesMes(h.getMonth() + 1, h.getFullYear()); }
+  catch (_) { return; }
+  if (!vig || !vig.length) return;
+  const excl = new Set(db.prepare('SELECT caderno_id FROM campanha_cadernos_excluidos WHERE empresa_id=?').all(eid).map(r => r.caderno_id));
+  const pres = new Set(db.prepare('SELECT caderno_id FROM campanha_cadernos WHERE empresa_id=?').all(eid).map(r => r.caderno_id));
+  const ins = db.prepare('INSERT OR IGNORE INTO campanha_cadernos (id,empresa_id,caderno_id,nome) VALUES (?,?,?,?)');
+  const tx = db.transaction(() => {
+    for (const c of vig) { const id = String(c.id); if (!excl.has(id) && !pres.has(id)) ins.run(uuidv4(), eid, id, c.nome || null); }
+  });
+  tx();
+}
+
+// GET /vendas/campanha-cadernos — cadernos selecionados (que contam no indicador Campanhas).
+// Auto-inclui os vigentes no mês (mantendo os que você tirou de fora). Marca `auto` = vigente no mês.
+router.get('/campanha-cadernos', async (req, res) => {
+  const eid = req.usuario.empresa_id;
+  await sincronizarCadernosMes(eid);
+  let vigIds = new Set();
+  try { const h = new Date(); (await indicadoresErp.cadernosVigentesMes(h.getMonth() + 1, h.getFullYear())).forEach(c => vigIds.add(String(c.id))); } catch (_) { /* ERP fora */ }
+  const rows = db.prepare('SELECT caderno_id, nome FROM campanha_cadernos WHERE empresa_id=? ORDER BY nome').all(eid);
+  res.json({ selecionados: rows.map(r => ({ ...r, auto: vigIds.has(String(r.caderno_id)) })) });
 });
-// POST /vendas/campanha-cadernos { cadernos: [{id, nome}] } — substitui a seleção
-router.post('/campanha-cadernos', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {
+// POST /vendas/campanha-cadernos { cadernos: [{id, nome}] } — substitui a seleção. Um caderno vigente no
+// mês que você TIRAR da lista é lembrado como excluído (não volta sozinho); se reincluir, sai da exclusão.
+router.post('/campanha-cadernos', exigePerfil('Gerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), async (req, res) => {
   const eid = req.usuario.empresa_id;
   const lista = Array.isArray(req.body.cadernos) ? req.body.cadernos : [];
+  const idsNaLista = new Set(lista.filter(c => c && c.id != null).map(c => String(c.id)));
+  let vig = [];
+  try { const h = new Date(); vig = await indicadoresErp.cadernosVigentesMes(h.getMonth() + 1, h.getFullYear()); } catch (_) { /* ERP fora: não mexe nas exclusões */ }
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM campanha_cadernos WHERE empresa_id=?').run(eid);
     const ins = db.prepare('INSERT OR IGNORE INTO campanha_cadernos (id,empresa_id,caderno_id,nome) VALUES (?,?,?,?)');
     for (const c of lista) { if (c && c.id != null) ins.run(uuidv4(), eid, String(c.id), c.nome || null); }
+    const insEx = db.prepare('INSERT OR IGNORE INTO campanha_cadernos_excluidos (empresa_id, caderno_id) VALUES (?,?)');
+    const delEx = db.prepare('DELETE FROM campanha_cadernos_excluidos WHERE empresa_id=? AND caderno_id=?');
+    for (const c of vig) { const id = String(c.id); if (idsNaLista.has(id)) delEx.run(eid, id); else insEx.run(eid, id); }
   });
   tx();
   res.json({ mensagem: 'Cadernos do indicador Campanhas atualizados.', total: lista.length });

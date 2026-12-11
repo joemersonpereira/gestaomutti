@@ -367,6 +367,23 @@ async function listarCadernosOferta(desdeISO) {
   return rows.map(r => ({ id: r.id, nome: r.nome, ini: r.ini, fim: r.fim, itens: Number(r.itens) || 0 }));
 }
 
+// Cadernos de oferta CRIADOS no mês (vigência INICIA no mês), com itens — p/ auto-incluir no indicador
+// "Campanhas". Usa a data inicial da vigência (não o overlap) pra NÃO pegar tabelas permanentes/uso
+// contínuo que começaram em meses anteriores. (Joe 2026-12-11)
+async function cadernosVigentesMes(mes, ano) {
+  if (!habilitado()) return [];
+  const m = String(mes).padStart(2, '0');
+  const ini = `${ano}-${m}-01`;
+  const fim = `${ano}-${m}-${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+  const rows = await erpQuery(`
+      SELECT co.id::text id, co.nome
+      FROM cadernooferta co JOIN itemcadernooferta ic ON ic.cadernoofertaid=co.id
+      WHERE co.status='A' AND co.datahorainicial::date >= $1 AND co.datahorainicial::date <= $2
+      GROUP BY co.id, co.nome
+      ORDER BY co.datahorainicial DESC, co.nome`, [ini, fim]);
+  return rows.map(r => ({ id: r.id, nome: r.nome }));
+}
+
 // Base de premiação de UM vendedor no mês (ao vivo do ERP):
 //  - premiacao_liquido = Σ itemvenda.valortotal dos itens no plano "Premiação"
 //    (comissão, definido por classificações) — é sobre isso que incide o 3/4/5%.
@@ -440,5 +457,5 @@ async function premiacaoBaseVendedoresLoja(lojaId, mes, ano) {
 module.exports = {
   indicadoresLojaMes, indicadoresVendedoresLojaMes, cmvVendedoresLojaMes,
   prewarmIndicadoresVendedores, indicadorVendedorSync, pbmDeixouSync, pbmPerdoadosSync, pbmAderenciaAjustadaSync, pbmItensNaoPassados, INDICADORES_ERP,
-  listarCadernosOferta, cadernosSelecionados, premiacaoBaseVendedor, premiacaoBaseVendedoresLoja,
+  listarCadernosOferta, cadernosVigentesMes, cadernosSelecionados, premiacaoBaseVendedor, premiacaoBaseVendedoresLoja,
 };
