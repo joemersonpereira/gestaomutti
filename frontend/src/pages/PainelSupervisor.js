@@ -2,7 +2,9 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import PainelGerente from './PainelGerente';
 import MultiLojaSelect from '../components/MultiLojaSelect';
-import { UI } from '../components/ui';
+import { UI, Kpi, KpiGrid, FiltroBar, thR, tdR } from '../components/ui';
+import { usePeriodo, CampoPeriodo } from '../components/Periodo';
+import { useOrdenavel, ThOrd } from '../components/Ordenavel';
 import MeuSetor from './MeuSetor';
 
 const corNota = n => (n == null ? '#999' : n >= 90 ? '#3B6D11' : n >= 75 ? '#BA7517' : '#993C1D');
@@ -55,7 +57,7 @@ export default function PainelSupervisor() {
       </div>
 
       <div style={s.tabs}>
-        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cmv', '📊 CMV'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
+        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cmv', '📊 CMV'], ['tabloide', '🧾 Tabloide'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
           <button key={k} onClick={() => setAba(k)} style={{ ...s.tab, ...(aba === k ? s.tabOn : {}) }}>{lbl}</button>
         ))}
       </div>
@@ -66,6 +68,7 @@ export default function PainelSupervisor() {
       {aba === 'conduta' && <AbaConduta API={API} mes={mes} ano={ano} />}
       {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
       {aba === 'cmv' && <AbaCmv API={API} brl={brl} />}
+      {aba === 'tabloide' && <AbaTabloide API={API} brl={brl} />}
       {aba === 'meusetor' && <div style={s.card}><MeuSetor embutido /></div>}
 
       {aba === 'rede' && <>
@@ -583,6 +586,176 @@ function AbaCmv({ API, brl }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// ================= Tabloide — análise dos cadernos de oferta (ao vivo do ERP) =================
+function BarraRank({ linhas, destaque = '#1E874B' }) {
+  const max = Math.max(1, ...linhas.map(l => l.venda));
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {linhas.map((l, i) => (
+        <div key={l.nome + i} style={{ position: 'relative', border: '1px solid #eee', borderRadius: 8, overflow: 'hidden', background: '#fafafa' }}>
+          <div style={{ position: 'absolute', inset: 0, width: (l.venda / max * 100) + '%', background: i === 0 ? '#E8F5EC' : '#F1F5F9' }} />
+          <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 11px', gap: 10 }}>
+            <div style={{ fontSize: 13, fontWeight: i === 0 ? 800 : 600, color: '#243', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i === 0 ? '🥇 ' : (i + 1) + '. '}{l.nome}</div>
+            <div style={{ display: 'flex', gap: 14, flexShrink: 0, fontSize: 12.5 }}>
+              <span style={{ color: '#888' }}>{(l.unidades || 0).toLocaleString('pt-BR')} un</span>
+              <span style={{ fontWeight: 800, color: i === 0 ? destaque : '#334' }}>R$ {Math.round(l.venda || 0).toLocaleString('pt-BR')}</span>
+            </div>
+          </div>
+        </div>
+      ))}
+      {!linhas.length && <div style={{ color: '#999', fontSize: 13, padding: 8 }}>Sem venda no período.</div>}
+    </div>
+  );
+}
+
+function TabProdutos({ itens, brl }) {
+  const [busca, setBusca] = useState('');
+  const [fLab, setFLab] = useState(''); const [fGrupo, setFGrupo] = useState('');
+  const labs = useMemo(() => [...new Set(itens.map(i => i.laboratorio))].sort(), [itens]);
+  const grupos = useMemo(() => [...new Set(itens.map(i => i.grupo_remarc))].sort(), [itens]);
+  const filtrados = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    return itens.filter(i => (!fLab || i.laboratorio === fLab) && (!fGrupo || i.grupo_remarc === fGrupo) &&
+      (!q || i.produto.toLowerCase().includes(q) || String(i.ean).includes(q)));
+  }, [itens, busca, fLab, fGrupo]);
+  const cols = [
+    { k: 'produto', label: 'Produto', get: i => i.produto, tipo: 'txt' },
+    { k: 'laboratorio', label: 'Laboratório', get: i => i.laboratorio, tipo: 'txt' },
+    { k: 'grupo_remarc', label: 'Grupo remarc.', get: i => i.grupo_remarc, tipo: 'txt' },
+    { k: 'unidades', label: 'Unid.', get: i => i.unidades, tipo: 'num' },
+    { k: 'venda', label: 'Venda', get: i => i.venda, tipo: 'num' },
+    { k: 'margem', label: 'Margem', get: i => (i.margem == null ? -9999 : i.margem), tipo: 'num' },
+  ];
+  const { linhas, ordem, clicar, seta } = useOrdenavel(filtrados, cols, { col: 'venda', dir: 'desc' });
+  return (
+    <>
+      <FiltroBar>
+        <label style={UI.fld}>Buscar produto<input value={busca} onChange={e => setBusca(e.target.value)} placeholder="nome ou código" style={UI.inp} /></label>
+        <label style={UI.fld}>Laboratório<select value={fLab} onChange={e => setFLab(e.target.value)} style={UI.inp}><option value="">Todos</option>{labs.map(l => <option key={l} value={l}>{l}</option>)}</select></label>
+        <label style={UI.fld}>Grupo remarcação<select value={fGrupo} onChange={e => setFGrupo(e.target.value)} style={UI.inp}><option value="">Todos</option>{grupos.map(g => <option key={g} value={g}>{g}</option>)}</select></label>
+        <div style={{ alignSelf: 'flex-end', fontSize: 12, color: '#888' }}>{linhas.length} de {itens.length} itens</div>
+      </FiltroBar>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+          <thead><tr>{cols.map(c => <ThOrd key={c.k} c={c} ordem={ordem} clicar={clicar} seta={seta} base={c.tipo === 'num' ? thR : UI.th} />)}</tr></thead>
+          <tbody>
+            {linhas.slice(0, 300).map(i => (
+              <tr key={i.embalagemid} style={{ borderTop: '1px solid #f0f0f0' }}>
+                <td style={{ ...UI.td, maxWidth: 280, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i.produto}</td>
+                <td style={UI.td}>{i.laboratorio}</td>
+                <td style={UI.td}>{i.grupo_remarc}</td>
+                <td style={tdR}>{(i.unidades || 0).toLocaleString('pt-BR')}</td>
+                <td style={{ ...tdR, fontWeight: 700 }}>{brl(i.venda)}</td>
+                <td style={{ ...tdR, color: i.margem == null ? '#bbb' : i.margem < 0 ? '#C0392B' : i.margem < 20 ? '#BA7517' : '#1E874B' }}>{i.margem == null ? '—' : i.margem + '%'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {linhas.length > 300 && <div style={{ fontSize: 11.5, color: '#999', padding: 6 }}>Mostrando 300 de {linhas.length}. Use a busca/filtros pra afinar.</div>}
+      </div>
+    </>
+  );
+}
+
+function AbaTabloide({ API, brl }) {
+  const [cadLista, setCadLista] = useState(null);
+  const [buscaCad, setBuscaCad] = useState('');
+  const [sel, setSel] = useState([]);
+  const [loja, setLoja] = useState('');
+  const pr = usePeriodo('mes_atual');
+  const [vigencia, setVigencia] = useState(false);
+  const [dados, setDados] = useState(null);
+  const [carreg, setCarreg] = useState(false);
+  const [modo, setModo] = useState('produtos');
+
+  const carregarCadernos = useCallback(q => {
+    setCadLista(null);
+    API.get('/painel/tabloide-cadernos', { params: q ? { q } : {} }).then(r => setCadLista(r.data.cadernos || [])).catch(() => setCadLista([]));
+  }, [API]);
+  useEffect(() => { carregarCadernos(''); }, [carregarCadernos]);
+
+  const toggle = id => setSel(s2 => s2.includes(id) ? s2.filter(x => x !== id) : [...s2, id]);
+  const analisar = useCallback(() => {
+    if (!sel.length) return;
+    setCarreg(true); setDados(null);
+    const params = { cadernos: sel.join(','), loja };
+    if (vigencia) params.vigencia = '1'; else Object.assign(params, pr.params || {});
+    API.get('/painel/tabloide', { params }).then(r => setDados(r.data)).catch(() => setDados(false)).finally(() => setCarreg(false));
+  }, [API, sel, loja, vigencia, pr.params]);
+
+  const MODOS = [['produtos', '💊 Produtos'], ['lojas', '🏪 Lojas'], ['vendedores', '🧑‍💼 Vendedores'], ['semanas', '📅 Semanas'], ['laboratorios', '🏭 Laboratórios'], ['grupos', '🏷️ Grupos'], ['cadernos', '📒 Comparar cadernos']];
+
+  return (
+    <div style={s.card}>
+      <div style={{ fontSize: 13, fontWeight: 800, color: '#334', marginBottom: 8 }}>1 · Escolha os cadernos de oferta</div>
+      <FiltroBar>
+        <label style={UI.fld}>Buscar caderno (traz meses anteriores)
+          <input value={buscaCad} onChange={e => setBuscaCad(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') carregarCadernos(buscaCad.trim()); }} placeholder="nome do caderno…" style={{ ...UI.inp, minWidth: 220 }} />
+        </label>
+        <button style={{ ...UI.btn, alignSelf: 'flex-end' }} onClick={() => carregarCadernos(buscaCad.trim())}>Buscar</button>
+        {buscaCad && <button style={{ ...UI.btn, alignSelf: 'flex-end' }} onClick={() => { setBuscaCad(''); carregarCadernos(''); }}>Limpar</button>}
+      </FiltroBar>
+      <div style={{ maxHeight: 220, overflowY: 'auto', border: '1px solid #eee', borderRadius: 8, marginBottom: 10 }}>
+        {cadLista == null && <div style={{ padding: 10, color: '#999', fontSize: 13 }}>Carregando cadernos…</div>}
+        {cadLista && !cadLista.length && <div style={{ padding: 10, color: '#999', fontSize: 13 }}>Nenhum caderno. Tente buscar pelo nome.</div>}
+        {cadLista && cadLista.map(c => {
+          const on = sel.includes(c.id);
+          return (
+            <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 11px', borderBottom: '1px solid #f3f3f3', cursor: 'pointer', background: on ? '#EAF5EE' : '#fff' }}>
+              <input type="checkbox" checked={on} onChange={() => toggle(c.id)} />
+              <span style={{ flex: 1, fontSize: 13, fontWeight: 600 }}>{c.nome}</span>
+              <span style={{ fontSize: 11.5, color: '#888' }}>{c.ini === c.fim ? c.ini : `${c.ini} → ${c.fim}`}</span>
+              <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 10, color: c.vigente ? '#1E874B' : '#999', background: c.vigente ? '#E8F5EC' : '#f1f1f1' }}>{c.vigente ? 'vigente' : 'encerrado'}</span>
+              <span style={{ fontSize: 11, color: '#aaa' }}>{c.itens} itens</span>
+            </label>
+          );
+        })}
+      </div>
+
+      <div style={{ fontSize: 13, fontWeight: 800, color: '#334', marginBottom: 8 }}>2 · Período e lojas</div>
+      <FiltroBar>
+        <label style={{ ...UI.fld, flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-end' }}>
+          <input type="checkbox" checked={vigencia} onChange={e => setVigencia(e.target.checked)} /> Usar a vigência do caderno
+        </label>
+        {!vigencia && <CampoPeriodo periodo={pr.periodo} setPeriodo={pr.setPeriodo} ini={pr.ini} setIni={pr.setIni} fim={pr.fim} setFim={pr.setFim} diasOpc={[7, 15, 30, 60, 90]} />}
+        <label style={UI.fld}>Lojas<MultiLojaSelect value={loja} onChange={setLoja} compact /></label>
+        <button disabled={!sel.length} onClick={analisar} style={{ ...UI.btn, alignSelf: 'flex-end', background: sel.length ? '#0E7C5A' : '#ccc', color: '#fff', borderColor: 'transparent', cursor: sel.length ? 'pointer' : 'default' }}>Analisar{sel.length ? ` (${sel.length})` : ''}</button>
+      </FiltroBar>
+
+      {carreg && <div style={{ textAlign: 'center', color: '#888', padding: 20 }}>Analisando o ERP…</div>}
+      {dados === false && <div style={{ color: '#C0392B', padding: 12 }}>Não consegui ler o ERP agora. Tente de novo em instantes.</div>}
+      {dados && dados.erp === false && <div style={{ color: '#C0392B', padding: 12 }}>ERP indisponível no momento.</div>}
+      {dados && dados.erp !== false && !carreg && (() => {
+        const t = dados.totais || {}; const per = dados.periodo || {};
+        const perTxt = dados.vigencia ? `vigência · ${per.ini} → ${per.fim}` : per.ini ? `${per.ini} → ${per.fim}` : `últimos ${per.dias} dias`;
+        return (
+          <>
+            <div style={{ fontSize: 12, color: '#888', margin: '4px 0 10px' }}>Período: {perTxt} · {sel.length} caderno(s)</div>
+            <KpiGrid>
+              <Kpi label="Venda das ofertas" valor={brl(t.venda)} cor="#0E7C5A" />
+              <Kpi label="Unidades vendidas" valor={(t.unidades || 0).toLocaleString('pt-BR')} />
+              <Kpi label="Itens com venda" valor={`${t.com_venda || 0} / ${t.itens || 0}`} sub="ofertas que venderam" />
+              <Kpi label="Cupons" valor={(t.cupons || 0).toLocaleString('pt-BR')} />
+            </KpiGrid>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0 12px' }}>
+              {MODOS.filter(([k]) => k !== 'cadernos' || (dados.por_caderno || []).length > 1).map(([k, lbl]) => (
+                <button key={k} onClick={() => setModo(k)} style={{ ...UI.btn, padding: '5px 10px', fontSize: 12, ...(modo === k ? { background: '#0E7C5A', color: '#fff', borderColor: 'transparent' } : {}) }}>{lbl}</button>
+              ))}
+            </div>
+            {modo === 'produtos' && <TabProdutos itens={dados.itens || []} brl={brl} />}
+            {modo === 'lojas' && <BarraRank linhas={(dados.por_loja || []).map(l => ({ nome: l.loja, venda: l.venda, unidades: l.unidades }))} />}
+            {modo === 'vendedores' && <BarraRank linhas={(dados.por_vendedor || []).map(v => ({ nome: v.nome, venda: v.venda, unidades: v.unidades }))} />}
+            {modo === 'semanas' && <BarraRank linhas={(dados.por_semana || []).map(w => ({ nome: 'Semana de ' + w.semana_ini, venda: w.venda, unidades: w.unidades }))} />}
+            {modo === 'laboratorios' && <BarraRank linhas={(dados.labs || []).map(l => ({ nome: l.nome, venda: l.venda, unidades: l.unidades }))} />}
+            {modo === 'grupos' && <BarraRank linhas={(dados.grupos || []).map(g => ({ nome: g.nome, venda: g.venda, unidades: g.unidades }))} />}
+            {modo === 'cadernos' && <BarraRank linhas={(dados.por_caderno || []).map(c => ({ nome: c.nome, venda: c.venda, unidades: c.unidades }))} />}
+          </>
+        );
+      })()}
     </div>
   );
 }

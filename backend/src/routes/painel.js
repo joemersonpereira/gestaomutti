@@ -511,6 +511,29 @@ router.get('/supervisor', async (req, res) => {
   res.json({ mes, ano, media_rede: media, lojas: resultado, resumo_rede });
 });
 
+// GET /painel/tabloide?caderno=&loja=&ini=&fim=&dias= — ofertas de um caderno com a venda do período
+// (por produto / laboratório / grupo de remarcação), ao vivo do ERP.
+router.get('/tabloide', async (req, res) => {
+  const emp = req.usuario.empresa_id;
+  const { cadernos, caderno, loja, ini, fim, dias, vigencia, lab, grupo, q, limite } = req.query;
+  try {
+    const r = await require('../lib/tabloideErp').analise(emp, { cadernos: cadernos || caderno, loja: loja || '', ini, fim, dias, vigencia, lab, grupo, q, limite });
+    res.json(r);
+  } catch (e) {
+    res.status(502).json({ erp: true, itens: [], erro: 'ERP indisponível no momento.', detalhe: String(e.message || e) });
+  }
+});
+
+// GET /painel/tabloide-cadernos?q=&desde= — seletor de cadernos (mês atual; busca traz meses anteriores)
+router.get('/tabloide-cadernos', async (req, res) => {
+  try {
+    const cadernos = await require('../lib/tabloideErp').cadernos({ q: req.query.q, desde: req.query.desde });
+    res.json({ cadernos });
+  } catch (e) {
+    res.status(502).json({ cadernos: [], erro: 'ERP indisponível no momento.' });
+  }
+});
+
 // GET /painel/diretoria?mes=&ano= — visão executiva: o que a Direção precisa bater o olho e cobrar por setor.
 // valorRef das áreas MENSAIS LEVES para um mês qualquer (usado p/ semear a tendência do mês anterior
 // sem recalcular o painel inteiro — não inclui as áreas pesadas de loja).
