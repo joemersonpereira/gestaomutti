@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import PainelGerente from './PainelGerente';
 import MultiLojaSelect from '../components/MultiLojaSelect';
@@ -672,11 +672,16 @@ function AbaTabloide({ API, brl }) {
   const [carreg, setCarreg] = useState(false);
   const [modo, setModo] = useState('produtos');
 
+  const buscaSeq = useRef(0);
   const carregarCadernos = useCallback(q => {
+    const seq = ++buscaSeq.current;        // ignora respostas fora de ordem (ERP lento) — evita busca "trocada"
     setCadLista(null);
-    API.get('/painel/tabloide-cadernos', { params: q ? { q } : {} }).then(r => setCadLista(r.data.cadernos || [])).catch(() => setCadLista([]));
+    API.get('/painel/tabloide-cadernos', { params: q ? { q } : {} })
+      .then(r => { if (seq === buscaSeq.current) setCadLista(r.data.cadernos || []); })
+      .catch(() => { if (seq === buscaSeq.current) setCadLista([]); });
   }, [API]);
-  useEffect(() => { carregarCadernos(''); }, [carregarCadernos]);
+  // Busca ao vivo (debounce 400ms): digita e a lista atualiza sozinha; busca com texto traz meses anteriores.
+  useEffect(() => { const t = setTimeout(() => carregarCadernos(buscaCad.trim()), 400); return () => clearTimeout(t); }, [buscaCad, carregarCadernos]);
 
   const toggle = id => setSel(s2 => s2.includes(id) ? s2.filter(x => x !== id) : [...s2, id]);
   const analisar = useCallback(() => {

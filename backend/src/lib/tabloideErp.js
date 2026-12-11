@@ -30,7 +30,7 @@ const eData = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 async function cadernos({ q = '', desde = '' } = {}) {
   if (!habilitado()) return [];
   const hoje = new Date();
-  const padrao = q ? ymd(new Date(hoje.getFullYear(), hoje.getMonth() - 12, 1))
+  const padrao = q ? ymd(new Date(hoje.getFullYear(), hoje.getMonth() - 24, 1))
     : `${hoje.getFullYear()}-${pad2(hoje.getMonth() + 1)}-01`;
   const d = eData(desde) ? desde : padrao;
   const params = [d]; let whereQ = '';
