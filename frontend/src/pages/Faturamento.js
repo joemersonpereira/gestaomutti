@@ -64,7 +64,7 @@ function ExplicaModal({ ek, onClose }) {
 }
 
 export function FaturamentoOnline() { return <Faturamento canal="entrega" />; }
-export default function Faturamento({ canal = 'todos' } = {}) {
+export default function Faturamento({ canal = 'todos', embutido = false } = {}) {
   const { API, usuario } = useAuth();
   const online = canal === 'entrega';
   const gestao = GESTAO.includes(usuario?.funcao);
@@ -100,8 +100,8 @@ export default function Faturamento({ canal = 'todos' } = {}) {
   const escopo = loja ? (lojas.find(l => l.id === loja)?.nome || 'loja') : 'Rede (todas as lojas)';
 
   return (
-    <div style={{ padding: '18px 20px' }}>
-      <Banner emoji={online ? '🛒' : '📊'} titulo={online ? 'Online' : 'Faturamento'} cor="verde" sub={online ? 'As mesmas informações do Faturamento, mas apenas do que foi faturado por ENTREGA (vendas online) — por loja, vendedor e grupo/classificação, com metas próprias.' : 'Venda, CMV, unidades, clientes e ticket por loja, vendedor e grupo/classificação — do espelho do ERP. Inclui a projeção do mês (mesma base do orçamento de Compras).'} />
+    <div style={{ padding: embutido ? 0 : '18px 20px' }}>
+      {!embutido && <Banner emoji={online ? '🛒' : '📊'} titulo={online ? 'Online' : 'Faturamento'} cor="verde" sub={online ? 'As mesmas informações do Faturamento, mas apenas do que foi faturado por ENTREGA (vendas online) — por loja, vendedor e grupo/classificação, com metas próprias.' : 'Venda, CMV, unidades, clientes e ticket por loja, vendedor e grupo/classificação — do espelho do ERP. Inclui a projeção do mês (mesma base do orçamento de Compras).'} />}
       <div style={{ ...c.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
         <label style={c.fld}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...c.inp, minWidth: 190 }}>
           <option value="">Rede (todas)</option>

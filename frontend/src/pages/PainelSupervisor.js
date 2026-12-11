@@ -7,6 +7,7 @@ import { usePeriodo, CampoPeriodo } from '../components/Periodo';
 import { useOrdenavel, ThOrd } from '../components/Ordenavel';
 import MeuSetor from './MeuSetor';
 import CRM from './CRM';
+import Faturamento from './Faturamento';
 
 const corNota = n => (n == null ? '#999' : n >= 90 ? '#3B6D11' : n >= 75 ? '#BA7517' : '#993C1D');
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -58,7 +59,7 @@ export default function PainelSupervisor() {
       </div>
 
       <div style={s.tabs}>
-        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['cmv', '📊 CMV'], ['tabloide', '🧾 Tabloide'], ['crm', '💙 CRM'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
+        {[['rede', '🌐 Rede'], ['metas', '🎯 Metas & alertas'], ['faturamento', '📊 Faturamento'], ['cmv', '📊 CMV'], ['tabloide', '🧾 Tabloide'], ['crm', '💙 CRM'], ['meusetor', '🏆 Meu Setor'], ['checklist', '✅ Checklist'], ['campanhas', '📣 Campanhas'], ['conduta', '🧭 Conduta'], ['fechamento', '🏁 Fechamento']].map(([k, lbl]) => (
           <button key={k} onClick={() => setAba(k)} style={{ ...s.tab, ...(aba === k ? s.tabOn : {}) }}>{lbl}</button>
         ))}
       </div>
@@ -70,6 +71,7 @@ export default function PainelSupervisor() {
       {aba === 'fechamento' && <AbaFechamento API={API} mes={mes} ano={ano} brl={brl} />}
       {aba === 'cmv' && <AbaCmv API={API} brl={brl} />}
       {aba === 'tabloide' && <AbaTabloide API={API} brl={brl} />}
+      {aba === 'faturamento' && <div style={s.card}><Faturamento embutido /></div>}
       {aba === 'crm' && <div style={s.card}><CRM embutido /></div>}
       {aba === 'meusetor' && <div style={s.card}><MeuSetor embutido /></div>}
 
