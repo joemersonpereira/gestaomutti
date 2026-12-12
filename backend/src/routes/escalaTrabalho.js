@@ -151,14 +151,33 @@ router.get('/grade', (req, res) => ok(res, () => {
       else d.motoTaxi = ''; // sem moto-táxi livre no dia (ou sem cadastro) → genérico "Moto-táxi"
     }
   }
+  // lojas ABERTAS por dia = as que têm pelo menos 1 EFETIVO trabalhando (define se a loja abriu; volante
+  // não conta, senão ele "abre" a loja sozinho). Folga em loja FECHADA é descanso normal (ex.: Mutti 1 no
+  // domingo) e NÃO deve disparar alerta.
+  const abertaDia = {};
+  for (const c of cel) { if (c.volante || c.estagiario) continue; for (const d of (c.dias || [])) {
+    if (TRABV.has(d.t) && d.loja) (abertaDia[d.iso] = abertaDia[d.iso] || new Set()).add(d.loja);
+  } }
+  const aberta = (iso, loja) => loja && abertaDia[iso] && abertaDia[iso].has(loja);
+  // VOLANTE SEM COBERTURA trabalha na BASE (Joe 2026-12-12): volante que num dia não tem ninguém da
+  // função dele pra cobrir não fica "—"/perdido em outra loja — ele trabalha NORMAL na loja-base dele
+  // (horário = disponibilidade). Só flutua pra cobrir quando há folga da função dele. Se a base não abre
+  // nesse dia, vira folga (não inventa trabalho em loja fechada).
+  for (const c of cel) {
+    if (!c.volante) continue;
+    for (const d of (c.dias || [])) {
+      if (!TRABV.has(d.t) || d.cobreNome) continue;    // cobrindo alguém: fica onde cobre
+      if (aberta(d.iso, c.lojaBase)) { d.loja = c.lojaBase; d.semCobertura = false; if (!d.hor && c.disponibilidade) d.hor = c.disponibilidade; }
+      else { d.t = 'folga'; d.loja = null; d.semCobertura = false; } // base fechada → folga (sem cobrir ninguém)
+    }
+  }
   // ALERTA de folga SEM SUBSTITUTO (Joe 2026-12-12): efetivo de folga que ninguém cobriu (nem volante,
-  // nem moto-táxi) ganha um marcador chamativo "❓" pra gestão enxergar o buraco. Estagiário/volante não
-  // contam (são mão-extra/cobertura). Dias úteis têm poucas folgas; domingo é onde os buracos aparecem.
+  // nem moto-táxi) ganha um "❓" — MAS só se a loja-base dele ABRE nesse dia. Estagiário/volante não contam.
   for (const c of cel) {
     if (c.volante || c.estagiario) continue;
     for (const d of (c.dias || [])) {
       if (d.t !== 'folga') continue;
-      if (!d.cobertoPor && d.motoTaxi == null) d.semSubstituto = true;
+      if (aberta(d.iso, c.lojaBase) && !d.cobertoPor && d.motoTaxi == null) d.semSubstituto = true;
     }
   }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };
