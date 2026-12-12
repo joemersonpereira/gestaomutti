@@ -111,4 +111,34 @@ function parse(empresaId, buffer, { anoBaseDez, cidade, resolucoes } = {}) {
   return { aba, folgas, pessoasCasadas, naoCasou: [...naoCasou], ambiguos };
 }
 
-module.exports = { parse, casar, nomesQueFolgam, ALIAS };
+// ---- SEED das folgas (Joe 2026-12-12: "sobe considerando as folgas, não precisa subir planilha") -----
+// Planilha de folgas do mês embutida no repo; aplica no boot (trava as folgas como células manuais) se
+// ainda não aplicada. Reaproveita parse() + gen.importarFolgas (o mesmo caminho da tela). Mês específico
+// (Dez/2026→08.01.2027): a cada mês novo, sobe-se a planilha do mês pela tela. v2.0: mesma ideia em Postgres.
+const path = require('path');
+const fs = require('fs');
+const ARQ_FOLGAS = path.join(__dirname, '..', 'db', 'seeds', 'escala', 'folgas-dezembro-2026.xlsx');
+const FLAG_FOLGAS = 'escala_seed_folgas_dez2026_v1';
+const ANO_BASE_FOLGAS = 2026;
+
+function semearFolgasSePreciso(empresaId, cidade) {
+  try {
+    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_FOLGAS)) return { pulou: 'ja-feito' };
+    if (!fs.existsSync(ARQ_FOLGAS)) return { pulou: 'sem-arquivo' };
+    const buf = fs.readFileSync(ARQ_FOLGAS);
+    const r = parse(empresaId, buf, { anoBaseDez: ANO_BASE_FOLGAS, cidade });
+    if (!r.folgas.length) return { pulou: 'sem-folgas' };
+    const porMes = {};  // "ano-mes" → { colaborador_id: Set(iso) }
+    for (const f of r.folgas) { const [ano, mes] = f.iso.split('-'); const k = ano + '-' + mes; (porMes[k] = porMes[k] || {}); (porMes[k][f.colaborador_id] = porMes[k][f.colaborador_id] || new Set()).add(f.iso); }
+    const gen = require('./escalaGerador');
+    let aplicadas = 0;
+    for (const k of Object.keys(porMes)) { const [ano, mes] = k.split('-').map(Number); const r2 = gen.importarFolgas(empresaId, cidade, ano, mes, porMes[k]); aplicadas += r2.aplicadas; }
+    db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?)
+      ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_FOLGAS, new Date().toISOString().slice(0, 10));
+    console.log(`✅ escala: folgas semeadas (${cidade}) — ${aplicadas} folga(s).`);
+    if ((r.naoCasou || []).length) console.log('   ⚠️ folgas não casaram (substitutos/novatas):', r.naoCasou.join(', '));
+    return { ok: true, aplicadas, naoCasou: r.naoCasou };
+  } catch (e) { console.error('escala: seed de folgas falhou —', e.message); return { erro: e.message }; }
+}
+
+module.exports = { parse, casar, nomesQueFolgam, ALIAS, semearFolgasSePreciso, FLAG_FOLGAS };

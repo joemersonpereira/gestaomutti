@@ -292,11 +292,13 @@ setTimeout(() => {
           const now = new Date(); const ano = now.getFullYear(); const mes = now.getMonth() + 1;
           const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
             WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
-          // semeia o rodízio de domingo e de sábado (do quadro oficial) antes de regenerar — só se ainda não tem.
+          // semeia rodízio de domingo + sábado + folgas (do quadro oficial) antes de regenerar — só se ainda não tem.
           const sab = require('./lib/escalaSabados');
+          const folgasImp = require('./lib/escalaFolgasImport');
           cidades.forEach(cid => {
             try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
             try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
+            try { folgasImp.semearFolgasSePreciso(eid, cid); } catch (e) { console.error('[escala-folgas-seed]', cid, e.message); }
           });
           cidades.forEach(cid => {
             try {
