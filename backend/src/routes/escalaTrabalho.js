@@ -86,14 +86,22 @@ router.get('/grade', (req, res) => ok(res, () => {
   }
   for (const iso of Object.keys(folgaQ)) for (const l of Object.keys(folgaQ[iso]))
     folgaQ[iso][l].sort((x, y) => String(x.horario).localeCompare(String(y.horario)));
-  for (const c of cel) {
-    if (!c.volante) continue;
+  // Quem o volante cobre segue a FUNÇÃO dele (Joe 2026-12-12): volante Caixa cobre folga de Caixa,
+  // motoboy (volante Entregador) cobre folga de Entregador — uma pessoa específica por posto, sem
+  // bagunça. Regras: (a) especialista pega a MESMA função primeiro; (b) ENTREGADOR só é coberto por
+  // motoboy/moto-táxi — volante comum NUNCA cobre entrega; (c) volante comum pega a 1ª folga que não
+  // é entrega. Processo os especialistas (com função) antes dos genéricos, pra ficarem com a vaga certa.
+  const vols = cel.filter(c => c.volante).sort((a, b) => (a.funcao ? 0 : 1) - (b.funcao ? 0 : 1));
+  for (const c of vols) {
+    const minhaFunc = c.funcao, souMoto = minhaFunc === 'Entregador';
     for (const d of (c.dias || [])) {
       if (!TRABV.has(d.t) || !d.loja) continue;
       const fila = (folgaQ[d.iso] && folgaQ[d.iso][d.loja]) || [];
-      const cobre = fila.shift();           // consome: cada folga é coberta por 1 volante
-      if (cobre) { d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || ''; }
-      else d.semCobertura = true;           // volante trabalhando sem folga pra cobrir → sem horário fixo
+      let idx = minhaFunc ? fila.findIndex(f => f.funcao === minhaFunc) : -1;        // (a) mesma função primeiro
+      if (idx < 0) idx = souMoto ? (fila.length ? 0 : -1)                            // motoboy sem entrega: último caso cobre qualquer um
+                                 : fila.findIndex(f => f.funcao !== 'Entregador');   // (b)(c) genérico: 1ª não-entrega
+      if (idx >= 0 && idx < fila.length) { const cobre = fila.splice(idx, 1)[0]; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || ''; }
+      else d.semCobertura = true;           // nada compatível → sem horário fixo (folga de entrega fica pro moto-táxi)
     }
   }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };

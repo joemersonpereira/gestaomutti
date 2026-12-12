@@ -164,7 +164,7 @@ function salvarPessoa(empresaId, colaboradorId, b) {
       carga_semanal_horas=excluded.carga_semanal_horas, pode_domingo=excluded.pode_domingo,
       estagiario=excluded.estagiario, cobre_efetivo=excluded.cobre_efetivo, turma_id=excluded.turma_id,
       tambem_online=excluded.tambem_online, disponibilidade=excluded.disponibilidade, atualizado_em=datetime('now')`)
-    .run(colaboradorId, empresaId, volante ? null : (b.loja_base_id || null), volante,
+    .run(colaboradorId, empresaId, (b.loja_base_id || null), volante,
       S(b.funcao_escala), S(b.horario_semana), b.fecha_noite ? 1 : 0,
       b.domingo_quinzenal ? 1 : 0, b.tambem_caixa ? 1 : 0, b.ativo === false ? 0 : 1,
       (b.regime === '5x2' || b.regime === '6x1') ? b.regime : null, nNull(b.carga_semanal_horas),

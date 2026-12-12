@@ -45,7 +45,7 @@ function quadroHTML(grade, al, corLoja, alvo) {
           if (c.t === 'fer') return '<td class="fer">Feriado</td>';
           if (!TRAB(c)) return '<td class="folga">Folga</td>';
           const cc = corLoja[c.loja] || cor;
-          const sub = (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>` : (p.volante && c.semCobertura ? '<div class="outra">sem cobertura</div>' : '');
+          const sub = (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>` : (p.volante && c.semCobertura ? '<div class="outra">sem cobertura</div>' : (p.estagiario && (p.horario || p.disponibilidade) ? `<div class="outra">🕐 ${esc(p.horario || p.disponibilidade)}</div>` : ''));
           return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span>${sub}</td>`;
         }).join('');
         const nome = esc(String(p.nome).split(' ').slice(0, 2).join(' '));
@@ -573,14 +573,15 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
                       else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
                       else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc;
                         if (porFaixa) { txt = (c.t === 'plantao' ? '$ ' : '') + (lojaAp[c.loja] || '—');
-                          if (p.volante && c.cobreNome) outra = 'cobre ' + String(c.cobreNome).split(' ').slice(0, 2).join(' ') + (c.cobreHorario ? ' · ' + c.cobreHorario : '');
-                          else if (p.volante && c.semCobertura) outra = 'sem cobertura'; }
-                        else { txt = (c.t === 'plantao' ? '$ ' : '') + janela(p, c); if (c.loja !== k) outra = lojaAp[c.loja]; } }
+                          if (p.volante && c.cobreNome) outra = '↪ cobre ' + String(c.cobreNome).split(' ').slice(0, 2).join(' ') + (c.cobreHorario ? ' · ' + c.cobreHorario : '');
+                          else if (p.volante && c.semCobertura) outra = '↪ sem cobertura';
+                          else if (p.estagiario && (p.horario || p.disponibilidade)) outra = '🕐 ' + (p.horario || p.disponibilidade); }
+                        else { txt = (c.t === 'plantao' ? '$ ' : '') + janela(p, c); if (c.loja !== k) outra = '↪ ' + lojaAp[c.loja]; } }
                       return (
                         <td key={d._idx} style={{ ...UI.td, textAlign: 'center', padding: 2, opacity: d.noMes ? 1 : .5 }}>
                           <div style={{ background: bg, color: fg, fontWeight: 700, fontSize: 10.5, lineHeight: 1.25, padding: '5px 4px', borderRadius: 5, minHeight: 20 }}>
                             {txt}
-                            {outra && <div style={{ fontSize: 8.5, fontWeight: 600, opacity: .8 }}>↪ {outra}</div>}
+                            {outra && <div style={{ fontSize: 8.5, fontWeight: 600, opacity: .8 }}>{outra}</div>}
                           </div>
                         </td>
                       );
@@ -968,7 +969,7 @@ function CadPessoas({ API, cidade, opc }) {
                         <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.nome}</div>
                         <div style={{ fontSize: 10, color: CORES.fraco, fontWeight: 400 }}>{p.funcao_cadastro || '—'}</div>
                       </td>
-                      <td style={td}><select style={{ ...tdInp, minWidth: 120 }} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></td>
+                      <td style={td}><select style={{ ...tdInp, minWidth: 120 }} value={p.loja_base_id || ''} title="Loja-casa — define a cidade/escala da pessoa. Volante também pode ter base (onde ele pertence)." onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></td>
                       <td style={td}><select style={{ ...tdInp, minWidth: 100 }} value={p.funcao_escala || ''} onChange={e => upd(p.colaborador_id, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></td>
                       <td style={td}><select style={{ ...tdInp, minWidth: 130 }} value={p.turma_id || ''} disabled={p.volante || !ts.length} title={p.volante ? 'Volante não tem turma fixa' : (!ts.length ? 'Cadastre turmas desta loja na aba Turmas' : '')} onChange={e => upd(p.colaborador_id, 'turma_id', e.target.value === '' ? null : Number(e.target.value))}><option value="">{p.volante ? '— (volante)' : (ts.length ? '— sem turma' : '— (cadastre)')}</option>{ts.map(t => <option key={t.id} value={t.id}>{t.nome} ({t.inicio}-{t.fim})</option>)}</select></td>
                       <td style={td}><select style={{ ...tdInp, width: 78 }} value={p.regime || ''} onChange={e => upd(p.colaborador_id, 'regime', e.target.value)}><option value="">global</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></td>
