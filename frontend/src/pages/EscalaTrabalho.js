@@ -332,7 +332,7 @@ function DiaView({ grade, corLoja, diaSel }) {
     else if (c.t === 'folga') folga++; else if (c.t === 'fe') ferias++; else if (c.t === 'fer') fer++;
   });
   // horário EFETIVO no dia: volante assume o horário de quem ele cobre (não o dele).
-  const effHor = p => (p.volante && p._c && p._c.cobreHorario) ? p._c.cobreHorario : (p.horario || '');
+  const effHor = p => (p.volante && p._c && p._c.cobreHorario) ? p._c.cobreHorario : ((p._c && p._c.hor) || p.horario || '');
   Object.values(porLoja).forEach(arr => arr.sort((a, b) => entradaNum(effHor(a)) - entradaNum(effHor(b)) || String(a.nome).localeCompare(String(b.nome))));
   const lojasComGente = (grade.lojas || []).filter(l => (porLoja[l.id] || []).length);
   const totalTrab = Object.values(porLoja).reduce((s, a) => s + a.length, 0);
@@ -347,7 +347,7 @@ function DiaView({ grade, corLoja, diaSel }) {
   // grupo por horário — volante NÃO tem horário fixo: assume o de quem cobre; sem folga pra cobrir = "Sem cobertura".
   const grupoKey = (p) => {
     if (p.volante) { if (p._c && p._c.cobreHorario) return p._c.cobreHorario; if (p._c && p._c.semCobertura) return 'Sem cobertura'; }
-    return p.horario || (p.disponibilidade ? 'Disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'Plantão' : 'Sem horário'));
+    return (p._c && p._c.hor) || p.horario || (p.disponibilidade ? 'Disp.: ' + p.disponibilidade : (p._c.t === 'plantao' ? 'Plantão' : 'Sem horário'));
   };
   return (
     <div style={{ ...UI.card }}>
@@ -524,9 +524,9 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
   const primeiroEstag = porFaixa ? ordem.find(ehEstagBloco) : null;
   const papelTxt = (p) => p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : ''));
   const janela = (p, c) => {
-    if (c.t === 'plantao') return p.horario || 'plantão';
+    if (c.t === 'plantao') return c.hor || p.horario || 'plantão';
     if (p.volante) return c.cobreHorario || (c.semCobertura ? '—' : (lojaAp[c.loja] || ''));
-    return p.horario || (lojaAp[c.loja] || '');
+    return c.hor || p.horario || (lojaAp[c.loja] || ''); // horário da turma (quem não tem horário próprio) antes do nome da loja
   };
   return (
     <div style={{ ...UI.card, overflowX: 'auto' }}>

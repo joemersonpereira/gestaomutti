@@ -228,6 +228,66 @@ function aplicarManuais(cel, ctx, gradeAnterior) {
 // ---- custo ---------------------------------------------------------------------------------------
 const TRAB = new Set(['trab', 'plantao']);
 
+// span (início→fim) de uma turma a partir das faixas (manhã..tarde).
+function spanTurma(faixas) {
+  let ini = 99, fim = 0;
+  for (const f of (faixas || [])) { const a = hNumG(f.inicio); const b = hNumG(f.fim) > a ? hNumG(f.fim) : a + 1; if (a < ini) ini = a; if (b > fim) fim = b; }
+  return [ini === 99 ? 0 : ini, fim];
+}
+function podeFuncG(p, func) {
+  if (func === 'Estágio') return false; // estágio é mão-extra: não entra na GARANTIA (só alerta)
+  return p.funcao === func || (func === 'Caixa' && p.tambemCaixa) || (func === 'Online' && p.tambemOnline);
+}
+// TURMA MANDA (Joe 2026-12-12): aloca cada pessoa que trabalha na loja/dia a UMA turma, preenchendo o
+// mínimo por função. Quem tem horário próprio fica onde o horário casa; quem NÃO tem recebe o horário da
+// turma (as faixas juntas). Devolve o que faltou (custo p/ turma oficial), o bônus (opcional) e o horário
+// atribuído por pessoa (p/ exibir no lugar do nome da loja). Cada pessoa é usada UMA vez (sem double-count).
+function coberturaTurmasDia(ctx, cel, di, lid, preencheExtra) {
+  const { pessoas, dias, turmasLoja } = ctx;
+  const out = { unmet: 0, bonus: 0, hor: {} };
+  const tl = turmasLoja && turmasLoja[lid]; if (!tl || !tl.length) return out;
+  const dow = dias[di].dow;
+  const turmas = tl.filter(t => t.dias[dow]).slice().sort((a, b) => (b.oficial ? 1 : 0) - (a.oficial ? 1 : 0));
+  const usado = new Set();
+  for (const t of turmas) {
+    const min = t.min_func || {}; const horStr = (t.faixas || []).map(f => f.inicio + '-' + f.fim).join(' / ');
+    const [sIni, sFim] = spanTurma(t.faixas);
+    for (const func of Object.keys(min)) {
+      if (func === 'Estágio') continue;
+      const need = min[func] || 0; let have = 0;
+      for (const flexPass of [false, true]) { // 1º quem tem horário que casa; 2º flex (sem horário)
+        for (let pi = 0; pi < pessoas.length && have < need; pi++) {
+          if (usado.has(pi)) continue;
+          const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
+          const p = pessoas[pi]; if (p.estagiario && !p.cobreEfetivo) continue;
+          const temHor = !!(p.horarioSemana && String(p.horarioSemana).trim());
+          if (flexPass === temHor) continue;
+          if (temHor && !presenteNaFaixaG(p.horarioSemana, sIni, sFim)) continue;
+          if (!podeFuncG(p, func)) continue;
+          usado.add(pi); have++;
+          if (!temHor) out.hor[pi] = horStr;
+        }
+      }
+      const falta = Math.max(0, need - have);
+      if (t.oficial) out.unmet += falta; else out.bonus += Math.min(have, need);
+    }
+  }
+  // só p/ EXIBIR: quem trabalha, não é estagiário, não tem horário e ficou sem turma recebe o horário de
+  // uma turma da loja (round-robin) — assim a célula mostra um horário no lugar do nome da loja.
+  if (preencheExtra && turmas.length) {
+    let k = 0;
+    for (let pi = 0; pi < pessoas.length; pi++) {
+      if (usado.has(pi) || out.hor[pi]) continue;
+      const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
+      const p = pessoas[pi]; if (p.estagiario) continue;
+      if (p.horarioSemana && String(p.horarioSemana).trim()) continue;
+      const t = turmas[k % turmas.length]; k++;
+      out.hor[pi] = (t.faixas || []).map(f => f.inicio + '-' + f.fim).join(' / ');
+    }
+  }
+  return out;
+}
+
 function custoDia(ctx, cel, di) {
   const { pessoas, lojas, dias, feriados } = ctx;
   let c = 0;
@@ -260,29 +320,10 @@ function custoDia(ctx, cel, di) {
     if (entreg < dem.minEntreg) c += (dem.minEntreg - entreg) * PESOS.faltaEntregMoto; // entregador PODE folgar: moto-táxi supre (peso baixo, Joe 2026-12-09)
     if (online < dem.minOnline) c += (dem.minOnline - online) * PESOS.faltaFuncao;
     if (fecha < dem.fechamNoite) c += (dem.fechamNoite - fecha) * PESOS.faltaFechaNoite;
-    // TURMAS respeitadas pelo gerador: OFICIAL garante o mínimo na faixa; OPCIONAL dá bônus se há gente.
-    const tl = ctx.turmasLoja && ctx.turmasLoja[lid];
-    if (tl) for (const t of tl) {
-      if (!t.dias[dias[di].dow]) continue;
-      const min = t.min_func || {};
-      for (const fx of t.faixas) {
-        const tIni = hNumG(fx.inicio); const tFim = hNumG(fx.fim) > tIni ? hNumG(fx.fim) : tIni + 1;
-        const cont = {};
-        for (let pi = 0; pi < pessoas.length; pi++) {
-          const cl2 = cel[pi][di]; if (!TRAB.has(cl2.t) || cl2.loja !== lid) continue;
-          const p2 = pessoas[pi]; if (p2.estagiario && !p2.cobreEfetivo) continue;
-          if (!presenteNaFaixaG(p2.horarioSemana, tIni, tFim)) continue;
-          if (p2.funcao) cont[p2.funcao] = (cont[p2.funcao] || 0) + 1;
-          if (p2.tambemCaixa && p2.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
-          if (p2.tambemOnline && p2.funcao !== 'Online') cont.Online = (cont.Online || 0) + 1;
-        }
-        for (const f of Object.keys(min)) {
-          const need = min[f] || 0, have = cont[f] || 0;
-          if (t.oficial) { if (have < need) c += (need - have) * PESOS.faltaTurmaOficial; }
-          else c -= Math.min(have, need) * PESOS.bonusTurmaOpcional; // opcional: bônus limitado ao mínimo
-        }
-      }
-    }
+    // TURMA MANDA: aloca gente nas turmas (sem double-count). OFICIAL garante o mínimo; OPCIONAL dá bônus.
+    const cob = coberturaTurmasDia(ctx, cel, di, lid);
+    c += cob.unmet * PESOS.faltaTurmaOficial;
+    c -= cob.bonus * PESOS.bonusTurmaOpcional;
   }
   return c;
 }
@@ -436,13 +477,22 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
 }
 
 function montarPayload(ctx, cel) {
+  // horário atribuído pela TURMA (quem não tem horário próprio) por pessoa/dia — p/ exibir no lugar da loja.
+  const horG = ctx.pessoas.map(() => []);
+  for (let di = 0; di < ctx.dias.length; di++) {
+    for (const lid of Object.keys(ctx.lojas)) {
+      if (!demandaDia(ctx.lojas[lid], ctx.dias[di], ctx.feriados).abre) continue;
+      const cob = coberturaTurmasDia(ctx, cel, di, lid, true);
+      for (const pi of Object.keys(cob.hor)) horG[pi][di] = cob.hor[pi];
+    }
+  }
   return {
     cidade: ctx.lojasArr[0] ? ctx.lojasArr[0].cidade : '',
     dias: ctx.dias.map(d => ({ iso: d.iso, dow: d.dow, noMes: d.noMes, semana: d.semana, feriado: ctx.feriados[d.iso] ? ctx.feriados[d.iso].tipo : null })),
     lojas: ctx.lojasArr.map(l => ({ id: l.loja_id, nome: l.nome, apelido: l.apelido })),
     cel: ctx.pessoas.map((p, pi) => ({
       id: p.id, nome: p.nome, funcao: p.funcao, lojaBase: p.lojaBase, volante: p.volante,
-      dias: cel[pi].map((c, di) => ({ iso: ctx.dias[di].iso, t: c.t, loja: c.loja, manual: !!c.manual, dompago: !!c.dompago })),
+      dias: cel[pi].map((c, di) => ({ iso: ctx.dias[di].iso, t: c.t, loja: c.loja, manual: !!c.manual, dompago: !!c.dompago, hor: horG[pi][di] || '' })),
     })),
   };
 }

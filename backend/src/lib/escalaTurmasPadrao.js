@@ -93,7 +93,8 @@ function _plano(empresaId, cidade) {
     return {
       loja_id: t.loja_id, nome: t.nome, faixas: t.faixas, dias: t.dias,
       min_func: t.funcao ? { [t.funcao]: t.qtd } : { 'Estágio': t.qtd }, // estágio = mão-extra (alerta leve)
-      opcional: 0, oficial: 0, ordem: ord[t.loja_id]++, ativo: true,
+      // turma manda: operacional entra OFICIAL (gerador garante a quantidade); estágio fica Normal (só avisa).
+      opcional: 0, oficial: t.funcao ? 1 : 0, ordem: ord[t.loja_id]++, ativo: true,
       _dia: t.diaLabel, _func: t.funcao || 'Estágio (extra)', _qtd: t.qtd,
     };
   });
