@@ -43,7 +43,12 @@ function quadroHTML(grade, al, corLoja, alvo) {
         const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
           if (c.t === 'fe') return '<td class="fe">Férias</td>';
           if (c.t === 'fer') return '<td class="fer">Feriado</td>';
-          if (!TRAB(c)) return c.motoTaxi != null ? `<td class="folga">Folga<div class="outra">🏍️ ${esc(c.motoTaxi || 'Moto-táxi')}</div></td>` : '<td class="folga">Folga</td>';
+          if (!TRAB(c)) {
+            if (c.cobertoPor) return `<td class="folga">Folga<div class="outra">↪ coberto por ${esc(String(c.cobertoPor).split(' ').slice(0, 2).join(' '))}</div></td>`;
+            if (c.motoTaxi != null) return `<td class="folga">Folga<div class="outra">🏍️ ${esc(c.motoTaxi || 'Moto-táxi')}</div></td>`;
+            if (c.semSubstituto) return `<td class="folga" style="background:#fee2e2;color:#b91c1c;font-weight:800">❓ Folga<div class="outra" style="color:#b91c1c">sem substituto</div></td>`;
+            return '<td class="folga">Folga</td>';
+          }
           const cc = corLoja[c.loja] || cor;
           const sub = (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>` : (p.volante && c.semCobertura ? '<div class="outra">sem cobertura</div>' : (p.estagiario && (p.horario || p.disponibilidade) ? `<div class="outra">🕐 ${esc(p.horario || p.disponibilidade)}</div>` : ''));
           return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span>${sub}</td>`;

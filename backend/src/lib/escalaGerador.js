@@ -223,7 +223,13 @@ function aplicarManuais(cel, ctx, gradeAnterior) {
     for (const c of row.dias || []) {
       const di = dIdx[c.iso]; if (di == null) continue;
       if (ferDe && ferDe.has(c.iso)) continue;           // FÉRIAS sempre vence o ajuste manual anterior (não reagenda trabalho)
-      if (c.manual) cel[pi][di] = { t: c.t, loja: c.loja || null, manual: true, dompago: !!c.dompago };
+      if (c.manual) {
+        let loja = c.loja || null;
+        // ajuste salvo de TRABALHO sem loja vira "fantasma" (some da tela, que só desenha lojas reais).
+        // Joe 2026-12-12: trabalho sem loja cai na loja-base (ou lotação do dia). Nunca trab com loja nula.
+        if (!loja && (c.t === 'trab' || c.t === 'plantao')) loja = (ctx.pessoas[pi].baseDia && ctx.pessoas[pi].baseDia[di]) || ctx.pessoas[pi].lojaBase || null;
+        cel[pi][di] = { t: c.t, loja, manual: true, dompago: !!c.dompago };
+      }
     }
   }
 }
@@ -501,7 +507,12 @@ function montarPayload(ctx, cel) {
     lojas: ctx.lojasArr.map(l => ({ id: l.loja_id, nome: l.nome, apelido: l.apelido })),
     cel: ctx.pessoas.map((p, pi) => ({
       id: p.id, nome: p.nome, funcao: p.funcao, lojaBase: p.lojaBase, volante: p.volante,
-      dias: cel[pi].map((c, di) => ({ iso: ctx.dias[di].iso, t: c.t, loja: c.loja, manual: !!c.manual, dompago: !!c.dompago, hor: horG[pi][di] || '' })),
+      dias: cel[pi].map((c, di) => {
+        // trava: trabalho SEMPRE com loja (senão a pessoa some da tela). Fallback: lotação do dia → base.
+        let loja = c.loja;
+        if (!loja && (c.t === 'trab' || c.t === 'plantao')) loja = (p.baseDia && p.baseDia[di]) || p.lojaBase || null;
+        return { iso: ctx.dias[di].iso, t: c.t, loja, manual: !!c.manual, dompago: !!c.dompago, hor: horG[pi][di] || '' };
+      }),
     })),
   };
 }
