@@ -292,8 +292,12 @@ setTimeout(() => {
           const now = new Date(); const ano = now.getFullYear(); const mes = now.getMonth() + 1;
           const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
             WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
-          // semeia o rodízio de domingo (do quadro oficial) antes de regenerar — só se a cidade ainda não tem.
-          cidades.forEach(cid => { try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); } });
+          // semeia o rodízio de domingo e de sábado (do quadro oficial) antes de regenerar — só se ainda não tem.
+          const sab = require('./lib/escalaSabados');
+          cidades.forEach(cid => {
+            try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
+            try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
+          });
           cidades.forEach(cid => {
             try {
               gen.gerar(eid, cid, ano, mes, {}); // manterManuais=true: preserva células travadas pela gestão

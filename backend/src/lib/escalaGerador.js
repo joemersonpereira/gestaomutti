@@ -113,8 +113,18 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
   // FERIADOS — regra do Joe: quem trabalhou no ÚLTIMO DOMINGO trabalha o feriado na loja de PLANTÃO
   // (os demais seguem a situação da sua loja + o rodízio justo do otimizador).
   const domingos = {}, feriadoRoster = {}, domingosHor = {};
+  const sabados = {}, sabadosHor = {}, sabadosLoja = {};
   try {
     const dom = require('./escalaDomingos');
+    // SÁBADO: rodízio por loja (cada um na sua loja, com horário da vaga). Reaproveita a âncora do domingo.
+    try {
+      const sab = require('./escalaSabados');
+      for (const d of dias) if (d.dow === 5) {
+        const ids = sab.idsDoSabado(empresaId, cidade, d.iso); if (ids && ids.size) sabados[d.iso] = ids;
+        const hor = sab.horariosDoSabado(empresaId, cidade, d.iso); if (hor) sabadosHor[d.iso] = hor;
+        const lj = sab.lojasDoSabado(empresaId, cidade, d.iso); if (lj) sabadosLoja[d.iso] = lj;
+      }
+    } catch { /* sem rodízio de sábado */ }
     if (dom.getCfg(empresaId, cidade)) {
       for (const d of dias) if (d.dow === 6) {
         const ids = dom.idsDoDomingo(empresaId, cidade, d.iso); if (ids && ids.size) domingos[d.iso] = ids;
@@ -151,7 +161,7 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
       (turmasLoja[t.loja_id] = turmasLoja[t.loja_id] || []).push(t);
     }
   } catch { /* sem turmas */ }
-  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, domingosHor, feriadoRoster, turmasLoja };
+  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, domingosHor, sabados, sabadosHor, sabadosLoja, feriadoRoster, turmasLoja };
 }
 
 // necessidade/horário efetivos de uma loja num dia (resolve feriado: normal/fechada/plantão).
@@ -180,7 +190,7 @@ function demandaDia(loja, dia, feriados) {
 
 // ---- estado: cel[pi][di] = {t, loja} ; t ∈ folga|trab|fe|fer|plantao ----------------------------
 function estadoInicial(ctx) {
-  const { pessoas, dias, lojas, ferias, feriados, domingos, feriadoRoster } = ctx;
+  const { pessoas, dias, lojas, ferias, feriados, domingos, sabados, sabadosLoja, feriadoRoster } = ctx;
   // lojas ABERTAS em cada domingo — pra fixar o roster na loja certa (base se abrir; senão a de domingo).
   const abreDom = {};
   dias.forEach(d => { if (d.dow === 6) abreDom[d.iso] = Object.keys(lojas).filter(lid => demandaDia(lojas[lid], d, feriados).abre); });
@@ -193,6 +203,15 @@ function estadoInicial(ctx) {
       const fe = feriados[d.iso];
       const plantaoLoja = Object.keys(lojas).find(lid => fe && fe.sit[lid] === 'plantao');
       if (plantaoLoja) return { t: 'plantao', loja: plantaoLoja, manual: true, fer: true };
+    }
+    // SÁBADO com rodízio semeado: cada um na SUA loja (do quadro), com horário da vaga; o resto folga.
+    const rostSab = sabados && sabados[d.iso];
+    if (rostSab) {
+      if (rostSab.has(String(p.id))) {
+        const loja = (sabadosLoja[d.iso] && sabadosLoja[d.iso][String(p.id)]) || (p.baseDia && p.baseDia[di]) || p.lojaBase || null;
+        return { t: 'trab', loja, manual: true, sab: true };
+      }
+      return { t: 'folga', loja: null, manual: true, sab: true };
     }
     // DOMINGO com rodízio semeado: escala AUTOMÁTICA e travada — quem está no roster trabalha, o resto folga.
     const rost = domingos && domingos[d.iso];
@@ -226,9 +245,9 @@ function aplicarManuais(cel, ctx, gradeAnterior) {
     for (const c of row.dias || []) {
       const di = dIdx[c.iso]; if (di == null) continue;
       if (ferDe && ferDe.has(c.iso)) continue;           // FÉRIAS sempre vence o ajuste manual anterior (não reagenda trabalho)
-      // DOMINGO com rodízio semeado: o ROSTER manda (Joe 2026-12-12). Não restaura o manual antigo — senão
-      // mantém a placação velha (gente na Ultra/Mutti 1, que não abrem domingo) por cima do roster novo.
-      if (ctx.domingos && ctx.domingos[c.iso]) continue;
+      // DOMINGO/SÁBADO com rodízio semeado: o ROSTER manda (Joe 2026-12-12). Não restaura o manual antigo —
+      // senão mantém a placação velha (loja/horário errados) por cima do roster novo.
+      if ((ctx.domingos && ctx.domingos[c.iso]) || (ctx.sabados && ctx.sabados[c.iso])) continue;
       if (c.manual) {
         let loja = c.loja || null;
         // ajuste salvo de TRABALHO sem loja vira "fantasma" (some da tela, que só desenha lojas reais).
@@ -518,8 +537,11 @@ function montarPayload(ctx, cel) {
   // ESTABILIZA o horário (Joe 2026-12-12): quem não tem horário fixo preenchia turmas diferentes a cada
   // dia → horário "sem sentido" variando. Agora usa o MAIS COMUM em todos os dias. Volante fica de fora
   // (ele assume de propósito o horário de quem cobre, que muda).
-  // o DOMINGO tem horário próprio (vaga do quadro) — não entra na média e não é sobrescrito por ela.
-  const ehDom = di => ctx.dias[di].dow === 6 && ctx.domingos && ctx.domingos[ctx.dias[di].iso];
+  // o DOMINGO/SÁBADO têm horário próprio (vaga do quadro) — não entram na média nem são sobrescritos por ela.
+  const ehDom = di => {
+    const iso = ctx.dias[di].iso;
+    return (ctx.dias[di].dow === 6 && ctx.domingos && ctx.domingos[iso]) || (ctx.dias[di].dow === 5 && ctx.sabados && ctx.sabados[iso]);
+  };
   for (let pi = 0; pi < ctx.pessoas.length; pi++) {
     const p = ctx.pessoas[pi];
     if (p.volante || (p.horarioSemana && String(p.horarioSemana).trim())) continue;
@@ -528,12 +550,13 @@ function montarPayload(ctx, cel) {
     const mode = chaves.sort((a, b) => cnt[b] - cnt[a])[0];
     for (let di = 0; di < ctx.dias.length; di++) if (!ehDom(di) && horG[pi][di]) horG[pi][di] = mode;
   }
-  // HORÁRIO DO DOMINGO (Joe 2026-12-12): cada pessoa do rodízio faz o horário da SUA vaga (quadro oficial),
-  // trabalhando no Mutti 2. Sobrepõe o horário de turma pra o domingo.
-  if (ctx.domingosHor) {
+  // HORÁRIO DO DOMINGO/SÁBADO (Joe 2026-12-12): cada pessoa do rodízio faz o horário da SUA vaga (quadro
+  // oficial). Sobrepõe o horário de turma no fim de semana.
+  {
     const idIdx = {}; ctx.pessoas.forEach((p, i) => { idIdx[String(p.id)] = i; });
     for (let di = 0; di < ctx.dias.length; di++) {
-      const mapa = ctx.domingosHor[ctx.dias[di].iso]; if (!mapa) continue;
+      const iso = ctx.dias[di].iso;
+      const mapa = (ctx.domingosHor && ctx.domingosHor[iso]) || (ctx.sabadosHor && ctx.sabadosHor[iso]); if (!mapa) continue;
       for (const id of Object.keys(mapa)) { const pi = idIdx[id]; if (pi != null && TRAB.has((cel[pi][di] || {}).t)) horG[pi][di] = mapa[id]; }
     }
   }

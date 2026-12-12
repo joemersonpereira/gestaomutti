@@ -18,6 +18,7 @@ const ALIAS = {
   'joao': 'joao pereira santos filho', 'joao l': 'joao lucas', 'luiz': 'luiz ryan rocha dos santos',
   'bel': 'maria isabel', 'lurdinha': 'maria de lourdes oliveira dos santos', 'piedade': 'thiago batista da piedade',
   'edivania': 'edvania carvalho ferreira', 'nathiele': 'natiely', 'kauny': 'kauanny santos vidal',
+  'jennifer': 'jennnfer de melo',
   // novatas (acham por busca do primeiro nome na produção):
   'heloisa': 'heloisa', 'raelma': 'raelma',
 };
