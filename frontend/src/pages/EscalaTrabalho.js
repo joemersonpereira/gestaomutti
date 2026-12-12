@@ -361,12 +361,26 @@ function DiaView({ grade, corLoja, diaSel }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
         {lojasComGente.map(l => {
           const cor = corLoja[l.id] || CORES.marca; const gente = porLoja[l.id] || [];
-          // agrupa por HORÁRIO (Joe 2026-12-08: "agrupar as funções por horário"); sem horário cadastrado cai num grupo só.
-          const grupos = {}; gente.forEach(p => { const k = grupoKey(p); (grupos[k] = grupos[k] || []).push(p); });
+          // SEPARA time fixo (efetivo/volante) dos ESTAGIÁRIOS (mão-extra) — Joe 2026-12-12: estagiários
+          // numa seção própria pra não fragmentar os horários do time fixo.
+          const fixos = gente.filter(p => !p.estagiario);
+          const estags = gente.filter(p => p.estagiario).slice().sort((a, b) => entradaNum(effHor(a)) - entradaNum(effHor(b)) || String(a.nome).localeCompare(String(b.nome)));
+          // resumo de FUNÇÕES do time fixo (bate o olho na cobertura): volante conta no posto que assume.
+          const resumo = {}; fixos.forEach(p => { const f = (p.volante && p._c && p._c.cobreFuncao) ? p._c.cobreFuncao : (p.funcao || (p.volante ? 'Volante' : '—')); resumo[f] = (resumo[f] || 0) + 1; });
+          const resumoArr = Object.entries(resumo).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+          // time fixo agrupado por HORÁRIO (Joe 2026-12-08: "agrupar as funções por horário").
+          const grupos = {}; fixos.forEach(p => { const k = grupoKey(p); (grupos[k] = grupos[k] || []).push(p); });
           const chaves = Object.keys(grupos).sort((a, b) => entradaNum(a) - entradaNum(b) || a.localeCompare(b));
           return (
             <div key={l.id} style={{ border: `1px solid ${CORES.bordaInp}`, borderRadius: 10, overflow: 'hidden' }}>
               <div style={{ background: cor + '18', color: cor, fontWeight: 800, padding: '7px 10px', fontSize: 13, borderBottom: `2px solid ${cor}` }}>{l.apelido || l.nome} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></div>
+              {resumoArr.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '6px 10px', background: '#fafbfc', borderBottom: '1px solid #eef2f6' }}>
+                  {resumoArr.map(([f, n]) => (
+                    <span key={f} style={{ fontSize: 10, fontWeight: 700, color: CORES.suave, background: '#fff', border: `1px solid ${CORES.bordaInp}`, borderRadius: 999, padding: '1px 7px' }}>{f} <span style={{ color: cor }}>{n}</span></span>
+                  ))}
+                </div>
+              )}
               {chaves.map(k => (
                 <div key={k}>
                   <div style={{ background: '#f8fafc', color: CORES.suave, fontWeight: 700, fontSize: 11, padding: '4px 10px', borderTop: '1px solid #eef2f6' }}>🕐 {k} <span style={{ fontWeight: 500 }}>· {grupos[k].length}</span></div>
@@ -377,7 +391,6 @@ function DiaView({ grade, corLoja, diaSel }) {
                           <td style={{ padding: '5px 8px 5px 14px', fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>
                             {p._c.t === 'plantao' && <span title="plantão" style={{ color: '#b91c1c' }}>$ </span>}
                             {String(p.nome).split(' ').slice(0, 2).join(' ')}
-                            {p.estagiario && <span style={{ fontSize: 9, color: '#7c3aed', marginLeft: 3 }}>🎓</span>}
                             {p.volante && <span style={{ fontSize: 9, color: CORES.marca, marginLeft: 3 }}>🔁</span>}
                           </td>
                           <td style={{ padding: '5px 8px', color: CORES.suave, whiteSpace: 'nowrap', textAlign: 'right' }}>{papel(p)}</td>
@@ -387,6 +400,22 @@ function DiaView({ grade, corLoja, diaSel }) {
                   </table>
                 </div>
               ))}
+              {estags.length > 0 && (
+                <div>
+                  <div style={{ background: '#f5f3ff', color: '#7c3aed', fontWeight: 700, fontSize: 11, padding: '4px 10px', borderTop: '1px solid #ede9fe' }}>🎓 Estagiários <span style={{ fontWeight: 500 }}>· {estags.length}</span></div>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    <tbody>
+                      {estags.map(p => (
+                        <tr key={p.id} style={{ borderTop: '1px solid #f4f6f8' }}>
+                          <td style={{ padding: '5px 8px 5px 14px', fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>{String(p.nome).split(' ').slice(0, 2).join(' ')}</td>
+                          <td style={{ padding: '5px 4px', color: '#7c3aed', fontSize: 10.5, whiteSpace: 'nowrap', textAlign: 'right' }}>{effHor(p) || (p.disponibilidade ? 'disp. ' + p.disponibilidade : '—')}</td>
+                          <td style={{ padding: '5px 8px 5px 4px', color: CORES.suave, fontSize: 10, whiteSpace: 'nowrap', textAlign: 'right' }}>{p.tambemCaixa ? 'caixa entrega' : (p.tambemOnline ? 'suporte online' : '')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           ); })}
       </div>
@@ -573,6 +602,7 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
                       let bg = '#f8fafc', fg = '#94a3b8', txt = 'Folga', outra = null;
                       if (c.t === 'folga' && c.cobertoPor) outra = '↪ coberto por ' + String(c.cobertoPor).split(' ').slice(0, 2).join(' ');
                       else if (c.t === 'folga' && c.motoTaxi != null) outra = '🏍️ ' + (c.motoTaxi || 'Moto-táxi');
+                      else if (c.t === 'folga' && c.semSubstituto) { bg = '#fee2e2'; fg = '#b91c1c'; txt = '❓ Folga'; outra = 'sem substituto'; }
                       if (c.t === 'fe') { bg = '#eff6ff'; fg = '#1d4ed8'; txt = 'Férias'; }
                       else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
                       else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc;

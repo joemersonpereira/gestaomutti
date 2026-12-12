@@ -151,6 +151,16 @@ router.get('/grade', (req, res) => ok(res, () => {
       else d.motoTaxi = ''; // sem moto-táxi livre no dia (ou sem cadastro) → genérico "Moto-táxi"
     }
   }
+  // ALERTA de folga SEM SUBSTITUTO (Joe 2026-12-12): efetivo de folga que ninguém cobriu (nem volante,
+  // nem moto-táxi) ganha um marcador chamativo "❓" pra gestão enxergar o buraco. Estagiário/volante não
+  // contam (são mão-extra/cobertura). Dias úteis têm poucas folgas; domingo é onde os buracos aparecem.
+  for (const c of cel) {
+    if (c.volante || c.estagiario) continue;
+    for (const d of (c.dias || [])) {
+      if (d.t !== 'folga') continue;
+      if (!d.cobertoPor && d.motoTaxi == null) d.semSubstituto = true;
+    }
+  }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };
 }));
 router.get('/alertas', (req, res) => ok(res, () => { const a = alvo(req); return al.alertas(emp(req), a.cidade, a.ano, a.mes); }));
