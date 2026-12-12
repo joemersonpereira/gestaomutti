@@ -31,11 +31,14 @@ function quadroHTML(grade, al, corLoja, alvo) {
     const im = dias.filter(d => d.noMes);
     const faixaTit = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
     const blocos = {}; (grade.cel || []).forEach(p => { const k = faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
-    const chaves = Object.keys(blocos).sort((a, b) => firstMin(a) - firstMin(b) || a.localeCompare(b));
+    const ehEstagBloco = k => (blocos[k] || []).length > 0 && blocos[k].every(p => p.estagiario);
+    const chaves = Object.keys(blocos).sort((a, b) => (Number(ehEstagBloco(a)) - Number(ehEstagBloco(b))) || firstMin(a) - firstMin(b) || a.localeCompare(b));
+    const primeiroEstag = chaves.find(ehEstagBloco);
     const ths = dias.map(d => `<th class="${d.dow === 6 ? 'dom' : ''}"><div class="dw">${SEM[d.dow]}</div><div class="dn">${diaNum(d.iso)}</div></th>`).join('');
     const sec = chaves.map((k, ki) => {
       const cor = LOJA_CORES[ki % LOJA_CORES.length];
-      const gente = blocos[k].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+      const divEstag = k === primeiroEstag ? `<tr class="estagh"><td colspan="${dias.length + 1}">🎓 Estagiários — mão extra, fora do mínimo</td></tr>` : '';
+      const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
       const linhas = gente.map(p => {
         const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
           if (c.t === 'fe') return '<td class="fe">Férias</td>';
@@ -49,7 +52,7 @@ function quadroHTML(grade, al, corLoja, alvo) {
         const pap = esc(p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : '')));
         return `<tr><td class="nome">${nome} <span class="pap">${pap}</span></td>${tds}</tr>`;
       }).join('');
-      return `<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">🕐 ${esc(k)} · ${gente.length}</td></tr>${linhas}`;
+      return `${divEstag}<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">🕐 ${esc(k)} · ${gente.length}</td></tr>${linhas}`;
     }).join('');
     return `<div class="sem"><h2>Semana ${idx + 1} · ${faixaTit}</h2><div class="legenda">Agrupado por faixa de horário · cada célula = a loja em que a pessoa trabalha naquele dia (cor = loja).</div><table class="grade"><thead><tr><th class="nomeh">Colaborador</th>${ths}</tr></thead><tbody>${sec}</tbody></table></div>`;
   };
@@ -65,6 +68,7 @@ function quadroHTML(grade, al, corLoja, alvo) {
     .noprint{margin-bottom:12px} .noprint button{background:#0E7C5A;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
     .sem{margin-bottom:16px;page-break-inside:avoid} .sem h2{font-size:13px;color:#0E7C5A;margin:0 0 6px}
     .legenda{font-size:9px;color:#64748b;margin:0 0 4px}
+    tr.estagh td{background:#f1f5f9;color:#64748b;font-weight:800;text-align:left;padding:4px 8px;border-top:2px dashed #cbd5e1;font-size:10px}
     table.grade{width:100%;border-collapse:collapse;font-size:10px} table.grade th,table.grade td{border:1px solid #e5e7eb;padding:3px 4px;text-align:center;vertical-align:middle}
     table.grade th{background:#f1f5f9;color:#475569} th.dom{background:#fff7ed} th.nomeh,td.nome{text-align:left;min-width:120px}
     .dw{font-size:8px;color:#94a3b8} .dn{font-weight:700} td.nome{font-weight:600} .pap{font-size:8px;color:#94a3b8;margin-left:3px}
@@ -501,9 +505,13 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
     const k = porFaixa ? faixaDaPessoa(p) : lojaDaSemana(p);
     (blocos[k] = blocos[k] || []).push(p);
   });
+  // Estagiário é mão EXTRA (fora da necessidade): fica depois dos efetivos. No modo Faixa, os blocos
+  // só de estagiário vão pro fim; no modo Loja, a ordenação de cada bloco joga estagiário pra baixo.
+  const ehEstagBloco = k => (blocos[k] || []).length > 0 && blocos[k].every(p => p.estagiario);
   const ordem = porFaixa
-    ? Object.keys(blocos).sort((a, b) => firstMin(a) - firstMin(b) || a.localeCompare(b))
+    ? Object.keys(blocos).sort((a, b) => (Number(ehEstagBloco(a)) - Number(ehEstagBloco(b))) || firstMin(a) - firstMin(b) || a.localeCompare(b))
     : (grade.lojas || []).map(l => l.id).filter(id => blocos[id]);
+  const primeiroEstag = porFaixa ? ordem.find(ehEstagBloco) : null;
   const papelTxt = (p) => p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : ''));
   const janela = (p, c) => {
     if (c.t === 'plantao') return p.horario || 'plantão';
@@ -540,9 +548,10 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
           {ordem.length === 0 && <tr><td colSpan={dias.length + 1} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém aparece nesta semana.</td></tr>}
           {ordem.map((k, ki) => { const cor = porFaixa ? LOJA_CORES[ki % LOJA_CORES.length] : (corLoja[k] || CORES.marca);
             const titulo = porFaixa ? ('🕐 ' + k) : lojaAp[k];
-            const gente = blocos[k].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+            const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
             return (
               <React.Fragment key={k}>
+                {k === primeiroEstag && <tr><td colSpan={dias.length + 1} style={{ background: '#f1f5f9', color: CORES.suave, fontWeight: 800, padding: '5px 10px', fontSize: 11.5, borderTop: '2px dashed #cbd5e1' }}>🎓 Estagiários <span style={{ fontWeight: 500 }}>— mão extra, fora do mínimo</span></td></tr>}
                 <tr><td colSpan={dias.length + 1} style={{ background: cor + '16', color: cor, fontWeight: 800, padding: '6px 10px', fontSize: 12.5, borderTop: `2px solid ${cor}` }}>{titulo} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></td></tr>
                 {gente.map(p => (
                   <tr key={p.id} style={{ borderTop: '1px solid #f1f3f5' }}>
