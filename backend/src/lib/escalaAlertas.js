@@ -19,8 +19,9 @@ function matriz(ctx, payload) {
 }
 
 function alertas(empresaId, cidade, ano, mes) {
-  const ctx = gen.carregar(empresaId, cidade, ano, mes);
   const g = gen.carregarGrade(empresaId, cidade, ano, mes);
+  const inicio = (g && g.payload && g.payload.inicio) || null; // mesmo período "a partir de" da grade
+  const ctx = gen.carregar(empresaId, cidade, ano, mes, inicio);
   const out = { cidade, ano, mes, temGrade: !!g, gerado_em: g ? g.gerado_em : null, alertas: [], abonos: null, ferias: [], pendencias: [] };
   // Pendências de cadastro valem mesmo sem grade.
   out.pendencias = pendencias(ctx);

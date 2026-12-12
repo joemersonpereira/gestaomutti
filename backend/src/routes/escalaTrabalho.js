@@ -58,7 +58,8 @@ const alvo = req => ({ cidade: CAM(req, 'cidade'), ano: Number(CAM(req, 'ano')),
 
 router.post('/gerar', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
   const a = alvo(req); if (!a.cidade || !a.ano || !a.mes) throw new Error('cidade, ano e mês são obrigatórios');
-  return gen.gerar(emp(req), a.cidade, a.ano, a.mes, { iteracoes: Number(req.body.iteracoes) || undefined, manterManuais: req.body.manterManuais !== false });
+  const inicio = (typeof req.body.inicio === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.body.inicio)) ? req.body.inicio : null;
+  return gen.gerar(emp(req), a.cidade, a.ano, a.mes, { iteracoes: Number(req.body.iteracoes) || undefined, manterManuais: req.body.manterManuais !== false, inicio });
 }));
 router.get('/grade', (req, res) => ok(res, () => {
   const a = alvo(req); const g = gen.carregarGrade(emp(req), a.cidade, a.ano, a.mes);

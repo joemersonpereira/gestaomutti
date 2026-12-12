@@ -133,6 +133,7 @@ function GradeView({ API, alvo }) {
   const [fLoja, setFLoja] = useState(''); // '' = cidade inteira; senão filtra a grade por loja
   const [vista, setVista] = useState('mes'); // 'mes' = grade do mês | 'dia' = quem trabalha no dia, por horário
   const [diaSel, setDiaSel] = useState(''); // dia selecionado na visão "Por dia"
+  const [inicio, setInicio] = useState(''); // '' = mês inteiro; senão gera só a partir desta data
   const [menu, setMenu] = useState(null); // {pi, pessoa, dia}
   const corLoja = useMemo(() => { const m = {}; (grade?.lojas || []).forEach((l, i) => { m[l.id] = LOJA_CORES[i % LOJA_CORES.length]; }); return m; }, [grade]);
 
@@ -146,7 +147,7 @@ function GradeView({ API, alvo }) {
   useEffect(() => { carregar(); }, [carregar]);
   const salvarCober = (data, texto) => { setCober(c => ({ ...c, [data]: texto })); API.put('/escala-trabalho/coberturas', { cidade: alvo.cidade, data, texto }).catch(() => {}); };
 
-  const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', alvo).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
+  const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', { ...alvo, inicio: inicio || undefined }).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
   const abrirQuadro = () => { try { const w = window.open('', '_blank'); if (!w) { alert('Permita pop-ups para abrir o Quadro Oficial.'); return; } w.document.write(quadroHTML(grade, al, corLoja, alvo)); w.document.close(); } catch (e) { alert('Erro ao gerar o quadro: ' + e.message); } };
   // Reconstrói a ESCALA-BASE (horários + necessidade por função) a partir da planilha padrão EMBUTIDA — sem upload.
   // Usa quando a escala vier com gente/funções que não batem com a planilha (ex.: Ultra com online/entrega).
@@ -192,6 +193,9 @@ function GradeView({ API, alvo }) {
         <button style={{ ...UI.btn, background: `linear-gradient(95deg,${CORES.marca},${CORES.marcaEsc})`, color: '#fff', borderColor: 'transparent' }} onClick={gerar} disabled={carreg}>
           {carreg ? '⏳ Gerando…' : (grade ? '🔄 Gerar de novo' : '⚙️ Gerar escala')}
         </button>
+        <label style={{ display: 'flex', flexDirection: 'column', fontSize: 10.5, color: CORES.suave, fontWeight: 700, gap: 2 }}>A partir de (opcional)
+          <input type="date" value={inicio} min={`${alvo.ano}-${String(alvo.mes).padStart(2, '0')}-01`} max={`${alvo.ano}-${String(alvo.mes).padStart(2, '0')}-${String(new Date(alvo.ano, alvo.mes, 0).getDate()).padStart(2, '0')}`} onChange={e => setInicio(e.target.value)} title="Gera a escala só a partir desta data (vazio = mês inteiro). Os dias antes não entram." style={{ ...UI.inp, padding: '5px 7px', fontSize: 12 }} />
+        </label>
         <button style={{ ...UI.btn }} onClick={reconstruir} disabled={reseed} title="Recarrega horários e necessidade por função a partir da planilha-base embutida (sem upload), zera resíduo antigo e regenera o mês. Use quando a escala trouxer gente/funções que não batem com a planilha.">
           {reseed ? '⏳ Reconstruindo…' : '🧩 Reconstruir pela planilha'}
         </button>

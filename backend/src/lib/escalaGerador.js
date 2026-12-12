@@ -56,10 +56,16 @@ function horaNum(txt) { // "07:30" -> 7.5 ; primeiro horário de "10:00-13:00 / 
 }
 
 // período: semanas inteiras (Seg..Dom) que cobrem o mês.
-function montarDias(ano, mes) {
+function montarDias(ano, mes, inicio) {
   const ini = new Date(Date.UTC(ano, mes - 1, 1));
   const fim = new Date(Date.UTC(ano, mes, 0)); // último dia do mês
-  const d0 = addDias(ini, -dowSeg0(ini));      // volta até a segunda
+  let d0 = addDias(ini, -dowSeg0(ini));        // volta até a segunda (padrão: mês inteiro)
+  // "Gerar a partir de" (Joe 2026-12-12): começa EXATAMENTE na data pedida (1ª semana parcial);
+  // os dias antes dela nem entram na grade. Só vale se a data cai dentro do mês-alvo.
+  if (inicio && /^\d{4}-\d{2}-\d{2}$/.test(inicio)) {
+    const di = new Date(inicio + 'T00:00:00Z');
+    if (di > d0 && di <= fim) d0 = di;
+  }
   const d1 = addDias(fim, 6 - dowSeg0(fim));   // avança até o domingo
   const dias = [];
   for (let d = new Date(d0); d <= d1; d = addDias(d, 1)) {
@@ -70,7 +76,7 @@ function montarDias(ano, mes) {
 }
 
 // ---- carga dos cadastros ------------------------------------------------------------------------
-function carregar(empresaId, cidade, ano, mes) {
+function carregar(empresaId, cidade, ano, mes, inicio) {
   const regra = esc.getRegra(empresaId);
   const lojasArr = esc.listarLojas(empresaId, cidade).filter(l => l.config && l.config.abre.some(x => x));
   const lojas = {}; lojasArr.forEach(l => { lojas[l.loja_id] = { id: l.loja_id, nome: l.nome, ...l.config }; });
@@ -89,7 +95,7 @@ function carregar(empresaId, cidade, ano, mes) {
     // Usada p/ escolher substituto compatível com o turno; vazio = sem restrição.
     disponibilidade: p.disponibilidade || '',
   }));
-  const dias = montarDias(ano, mes);
+  const dias = montarDias(ano, mes, inicio);
   // férias → mapa colaborador→Set(dias)
   const ferias = {};
   for (const f of esc.listarFerias(empresaId)) {
@@ -367,14 +373,17 @@ function custoTotal(ctx, cel) {
 }
 
 // ---- recozimento simulado -----------------------------------------------------------------------
-function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais = true } = {}) {
-  const ctx = carregar(empresaId, cidade, ano, mes);
+function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais = true, inicio = null } = {}) {
+  const existente = carregarGrade(empresaId, cidade, ano, mes);
+  // "a partir de" fica PEGAJOSO: se não vier no parâmetro, herda o da grade salva (boot/resemear não zeram).
+  const inicioEff = inicio || (existente && existente.payload && existente.payload.inicio) || null;
+  const ctx = carregar(empresaId, cidade, ano, mes, inicioEff);
   if (!ctx.pessoas.length || !Object.keys(ctx.lojas).length) {
     return { ok: false, erro: 'Sem lojas configuradas (que abrem) ou sem pessoas com loja base nesta cidade.' };
   }
   const cel = estadoInicial(ctx);
   let anterior = null;
-  if (manterManuais) { const g = carregarGrade(empresaId, cidade, ano, mes); if (g) { anterior = g.payload; aplicarManuais(cel, ctx, anterior); } }
+  if (manterManuais && existente) { anterior = existente.payload; aplicarManuais(cel, ctx, anterior); }
   const { pessoas, dias, lojas, feriados } = ctx;
   const lojasCidade = Object.keys(lojas);
   // lojas ABERTAS em cada dia (trabalho só pode cair em loja que abre no dia — senão vira "loja fechada").
@@ -421,6 +430,7 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
     T *= cool;
   }
   const payload = montarPayload(ctx, best);
+  if (inicioEff) payload.inicio = inicioEff; // guarda o "a partir de" na grade (pegajoso)
   salvarGrade(empresaId, cidade, ano, mes, payload);
   return { ok: true, custo: bestCusto, ...payload, resumo: resumoGrade(ctx, best) };
 }
