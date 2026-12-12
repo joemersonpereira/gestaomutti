@@ -280,7 +280,7 @@ setTimeout(() => {
     // apagar a grade — só reotimiza as células não-travadas com o custo novo.
     // v3 (Joe 2026-12-12): roster de domingo semeado do quadro oficial + não-volante preso à base +
     // horário estável + "sem substituto" pela turma mínima. Flag nova força regenerar no boot.
-    const GENFLAG = 'escala_grade_regen_v3';
+    const GENFLAG = 'escala_grade_regen_v4'; // v4: Rio Real funções (UPSERT) + turmas semeadas → regerar
     const dom = require('./lib/escalaDomingos');
     empresas.forEach(eid => {
       try {
