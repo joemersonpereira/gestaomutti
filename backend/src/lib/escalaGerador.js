@@ -80,7 +80,7 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
   const regra = esc.getRegra(empresaId);
   const lojasArr = esc.listarLojas(empresaId, cidade).filter(l => l.config && l.config.abre.some(x => x));
   const lojas = {}; lojasArr.forEach(l => { lojas[l.loja_id] = { id: l.loja_id, nome: l.nome, ...l.config }; });
-  const pessoasAll = esc.listarPessoas(empresaId, cidade).filter(p => p.ativo);
+  const pessoasAll = esc.listarPessoas(empresaId, cidade).filter(p => p.ativo && !p.moto_taxi); // moto-táxi fica fora do rodízio (cobre entrega via pool)
   // só quem tem loja base (ou é volante) numa loja da cidade
   const idsLoja = new Set(Object.keys(lojas));
   const pessoas = pessoasAll.filter(p => p.volante || (p.loja_base_id && idsLoja.has(p.loja_base_id))).map(p => ({

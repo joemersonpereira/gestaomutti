@@ -116,7 +116,12 @@ router.get('/grade', (req, res) => ok(res, () => {
   // MOTO-TÁXI (Joe 2026-12-12): entregador de folga é coberto por moto-táxi externo. Marca na folga do
   // entregador QUAL moto-táxi cobre a rota (rodízio entre os ativos da loja/cidade), pra equipe saber.
   // Só quando NÃO foi um motoboy que cobriu. Sem cadastro, mostra "Moto-táxi" genérico.
-  const motos = (() => { try { return esc.listarMotoTaxi(emp(req), a.cidade).filter(m => m.ativo); } catch { return []; } })();
+  // pool de moto-táxi = cadastro (aba Moto-táxi) ∪ colaboradores marcados 🏍️ Moto (ex.: Wallan)
+  const motos = (() => {
+    let base = []; try { base = esc.listarMotoTaxi(emp(req), a.cidade).filter(m => m.ativo); } catch { /* sem cadastro */ }
+    let colab = []; try { colab = esc.listarPessoas(emp(req), a.cidade).filter(p => p.moto_taxi).map(p => ({ nome: p.nome, loja_id: p.loja_base_id })); } catch { /* sem pessoas */ }
+    return base.concat(colab);
+  })();
   const rr = {};
   for (const c of cel) {
     if (c.funcao !== 'Entregador' || c.estagiario) continue;

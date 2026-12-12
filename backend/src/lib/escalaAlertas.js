@@ -31,7 +31,9 @@ function alertas(empresaId, cidade, ano, mes) {
   const A = []; const push = (tipo, grave, msg, base, itens) => A.push({ tipo, grave: !!grave, msg, base: base || '', itens: itens || [] });
   const { pessoas, dias, lojas, feriados, regra } = ctx;
   // Estagiário comum é mão EXTRA: não satisfaz necessidade/função. Estagiário VOLANTE (cobreEfetivo) conta.
-  const conta = p => !p.estagiario || p.cobreEfetivo;
+  // Função "Estágio" (escolhida no dropdown) também marca estagiário, mesmo sem o marcador Estag.
+  const ehEstag = p => p.estagiario || p.funcao === 'Estágio';
+  const conta = p => !ehEstag(p) || p.cobreEfetivo;
 
   // 1/2/3 — cobertura: faltas por loja/dia + "gente a mais necessária" (pior semana ÷ 5).
   // NÃO existe "gente sobrando": a necessidade cadastrada é o MÍNIMO OPERACIONAL (piso), não o
@@ -72,6 +74,7 @@ function alertas(empresaId, cidade, ano, mes) {
   // 4b — TURNO DESCOBERTO: por turma da loja, no dia em que ela vale, conta quem está PRESENTE na faixa
   // (overlap do horário cadastrado) por função × o mínimo da turma. Estagiário comum não conta; volante conta.
   const turnoDescoberto = [];
+  const estagFalta = []; // 🎓 estágio abaixo do alvo da turma — mão-extra, só avisa (não trava)
   const turmasPorLoja = {};
   try {
     for (const t of esc.listarTurmas(empresaId)) {
@@ -90,17 +93,24 @@ function alertas(empresaId, cidade, ano, mes) {
         const faixas = (t.faixas && t.faixas.length) ? t.faixas : [{ inicio: t.inicio, fim: t.fim }];
         for (const fx of faixas) { // cada faixa da turma precisa do mínimo (manhã e tarde, etc.)
           const tIni = hNum(fx.inicio); const tFim = hNum(fx.fim) > tIni ? hNum(fx.fim) : tIni + 1;
-          const cont = {}; // função -> nº presentes na faixa
+          const cont = {}; // função -> nº presentes na faixa (só quem conta como operação)
+          let estagN = 0; // estagiários "puros" presentes na faixa (mão-extra)
           for (let pi = 0; pi < pessoas.length; pi++) {
             const c = cel[pi][di]; if (!TRAB.has(c.t) || c.loja !== lid) continue;
-            const p = pessoas[pi]; if (!conta(p)) continue;
+            const p = pessoas[pi];
             if (!presenteNaFaixa(p.horarioSemana, tIni, tFim)) continue;
+            if (!conta(p)) { if (ehEstag(p)) estagN++; continue; } // estagiário comum = mão-extra
             if (p.funcao) cont[p.funcao] = (cont[p.funcao] || 0) + 1;
             if (p.tambemCaixa && p.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
             if (p.tambemOnline && p.funcao !== 'Online') cont.Online = (cont.Online || 0) + 1; // suporte/estag. que cobre o online conta na turma Online (Joe 2026-12-09)
           }
           const turmaLbl = faixas.length > 1 ? `${t.nome} (${fx.inicio}–${fx.fim})` : t.nome;
           for (const f of Object.keys(min)) {
+            if (f === 'Estágio') { // mão-extra: só avisa, não entra no turno descoberto
+              const faltaE = (min[f] || 0) - estagN;
+              if (faltaE > 0) estagFalta.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, lojaId: lid, turma: turmaLbl, faltam: faltaE, leve: 1 });
+              continue;
+            }
             const falta = (min[f] || 0) - (cont[f] || 0);
             if (falta > 0) turnoDescoberto.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, lojaId: lid, turma: turmaLbl, funcao: f, faltam: falta });
           }
@@ -109,6 +119,7 @@ function alertas(empresaId, cidade, ano, mes) {
     }
   }
   if (turnoDescoberto.length) push('turno_descoberto', true, `${turnoDescoberto.length} turno(s) com função descoberta — turma sem o mínimo de gente na faixa.`, 'cadastro de turmas (mín. por função)', turnoDescoberto);
+  if (estagFalta.length) push('estagio_faltando', false, `${estagFalta.length} turno(s) com menos estagiários que o planejado — mão-extra (não trava a escala).`, 'cadastro de turmas (🎓 estágio)', estagFalta);
 
   // 5 — pessoa escalada em loja fechada
   const emFechada = [];

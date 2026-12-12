@@ -626,7 +626,7 @@ function Alertas({ al, API, alvo, onCorrigido }) {
   const [abrir, setAbrir] = useState(null);
   const [fix, setFix] = useState(null); // { key, busy, it, candidatos }
   if (!al.alertas.length) return <div style={{ ...UI.card, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum alerta — escala dentro das regras.</div>;
-  const corrigivel = it => !!(it && it.lojaId && it.dia);
+  const corrigivel = it => !!(it && it.lojaId && it.dia && !it.leve); // estágio é aviso leve: sem Corrigir
   const rotulo = it => {
     const p = [];
     if (it.dow) p.push(it.dow); if (it.dia) p.push(diaNum(it.dia));
@@ -800,6 +800,7 @@ function CadPessoas({ API, cidade, opc }) {
   const [busca, setBusca] = useState('');
   const [fLoja, setFLoja] = useState('');
   const [modo, setModo] = useState('tabela'); // 'tabela' (cidade inteira, denso) | 'cards'
+  const [verInativos, setVerInativos] = useState(false); // mostrar quem foi excluído da escala (ativo=false)
   const [salvando, setSalvando] = useState(() => new Set()); // ids em gravação
   const [salvandoTudo, setSalvandoTudo] = useState(false);
   const carregar = useCallback(() => {
@@ -858,10 +859,14 @@ function CadPessoas({ API, cidade, opc }) {
   const lojaNome = (id) => { const l = lojas.find(x => x.loja_id === id); return l ? (l.apelido || l.nome) : null; };
 
   const q = busca.trim().toLowerCase();
+  const inativosN = pessoas.filter(p => p.ativo === false).length;
   const lista = pessoas.filter(p =>
+    (verInativos ? p.ativo === false : p.ativo !== false) &&
     (!q || String(p.nome || '').toLowerCase().includes(q) || String(p.funcao_cadastro || '').toLowerCase().includes(q)) &&
     (!fLoja || (fLoja === '__volante' ? p.volante : (!p.volante && p.loja_base_id === fLoja)))
   );
+  const excluir = (p) => { if (!window.confirm(`Excluir ${p.nome} da escala? Ele sai da geração (dá pra restaurar depois em "ver excluídos").`)) return; upd(p.colaborador_id, 'ativo', false); salvar({ ...p, ativo: false }); };
+  const restaurar = (p) => { upd(p.colaborador_id, 'ativo', true); salvar({ ...p, ativo: true }); };
 
   const selInp = { ...UI.inp, padding: '5px 7px', fontSize: 12, width: '100%' };
 
@@ -880,6 +885,7 @@ function CadPessoas({ API, cidade, opc }) {
           </select>
         </label>
         <div style={{ fontSize: 12, color: CORES.suave, fontWeight: 600, paddingBottom: 7 }}>{lista.length} de {pessoas.length} pessoa(s)</div>
+        {(inativosN > 0 || verInativos) && <button onClick={() => setVerInativos(v => !v)} title="Pessoas excluídas da escala (ativo desligado)" style={{ ...UI.btn, padding: '6px 10px', fontSize: 11, ...(verInativos ? { background: CORES.alerta, color: '#fff', borderColor: CORES.alerta } : { color: CORES.suave }) }}>{verInativos ? '↩ ver ativos' : `🚫 ver excluídos (${inativosN})`}</button>}
         <div style={{ flex: 1 }} />
         <div style={{ display: 'inline-flex', border: `1px solid ${CORES.borda}`, borderRadius: 999, overflow: 'hidden' }} title="Como ver a cidade">
           {[['tabela', '▦ Tabela'], ['cards', '▭ Cards']].map(([k, lbl]) => (
@@ -974,7 +980,7 @@ function CadPessoas({ API, cidade, opc }) {
                         <div style={{ fontSize: 10, color: CORES.fraco, fontWeight: 400 }}>{p.funcao_cadastro || '—'}</div>
                       </td>
                       <td style={td}><select style={{ ...tdInp, minWidth: 120 }} value={p.loja_base_id || ''} title="Loja-casa — define a cidade/escala da pessoa. Volante também pode ter base (onde ele pertence)." onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></td>
-                      <td style={td}><select style={{ ...tdInp, minWidth: 100 }} value={p.funcao_escala || ''} onChange={e => upd(p.colaborador_id, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></td>
+                      <td style={td}><select style={{ ...tdInp, minWidth: 100 }} value={p.funcao_escala || ''} onChange={e => { const v = e.target.value; upd(p.colaborador_id, 'funcao_escala', v); if (v === 'Estágio' && !p.estagiario) upd(p.colaborador_id, 'estagiario', true); }}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}<option value="Estágio">🎓 Estágio</option></select></td>
                       <td style={td}><select style={{ ...tdInp, minWidth: 130 }} value={p.turma_id || ''} disabled={p.volante || !ts.length} title={p.volante ? 'Volante não tem turma fixa' : (!ts.length ? 'Cadastre turmas desta loja na aba Turmas' : '')} onChange={e => upd(p.colaborador_id, 'turma_id', e.target.value === '' ? null : Number(e.target.value))}><option value="">{p.volante ? '— (volante)' : (ts.length ? '— sem turma' : '— (cadastre)')}</option>{ts.map(t => <option key={t.id} value={t.id}>{t.nome} ({t.inicio}-{t.fim})</option>)}</select></td>
                       <td style={td}><select style={{ ...tdInp, width: 78 }} value={p.regime || ''} onChange={e => upd(p.colaborador_id, 'regime', e.target.value)}><option value="">global</option><option value="5x2">5x2</option><option value="6x1">6x1</option></select></td>
                       <td style={{ ...td, textAlign: 'center' }}><input type="number" step="0.5" style={{ ...tdInp, width: 60, textAlign: 'center' }} title="Horas/semana — vazio usa o global" value={p.carga_semanal_horas == null ? '' : p.carga_semanal_horas} placeholder={String(cargaGlobal)} onChange={e => upd(p.colaborador_id, 'carga_semanal_horas', e.target.value === '' ? null : Number(e.target.value))} /></td>
@@ -993,10 +999,14 @@ function CadPessoas({ API, cidade, opc }) {
                           <Pill small on={!!p.domingo_quinzenal} onClick={() => upd(p.colaborador_id, 'domingo_quinzenal', !p.domingo_quinzenal)} title="Domingo sim, domingo não">Quinz</Pill>
                           <Pill small on={!!p.tambem_caixa} onClick={() => upd(p.colaborador_id, 'tambem_caixa', !p.tambem_caixa)} title="Também opera o caixa">Caixa</Pill>
                           <Pill small on={!!p.tambem_online} onClick={() => upd(p.colaborador_id, 'tambem_online', !p.tambem_online)} title="Também cobre o Online nos dias sem perfumaria (ex.: domingo)">Online</Pill>
+                          <Pill small on={!!p.moto_taxi} onClick={() => upd(p.colaborador_id, 'moto_taxi', !p.moto_taxi)} title="É o moto-táxi: sai do rodízio da escala e cobre as entregas (aparece 🏍️ Moto-táxi no dia do entregador)">🏍️ Moto</Pill>
                         </div>
                       </td>
-                      <td style={{ ...td, textAlign: 'center' }}>
+                      <td style={{ ...td, textAlign: 'center', whiteSpace: 'nowrap' }}>
                         <button onClick={() => salvar(p)} disabled={sv || (!p._dirty && !p._flash)} title={p._dirty ? 'Salvar' : 'Sem alterações'} style={{ ...UI.btn, padding: '4px 9px', fontSize: 11, whiteSpace: 'nowrap', ...(p._flash ? { background: '#15803d', color: '#fff', borderColor: '#15803d' } : p._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{sv ? '⏳' : p._flash ? '✓' : p._dirty ? '✓ Salvar' : 'Salvo'}</button>
+                        {p.ativo === false
+                          ? <button onClick={() => restaurar(p)} title="Trazer de volta p/ a escala" style={{ ...UI.btn, padding: '4px 8px', fontSize: 11, marginLeft: 5, color: '#15803d', borderColor: '#bbf7d0' }}>↩ Restaurar</button>
+                          : <button onClick={() => excluir(p)} title="Excluir da escala (sai da geração; dá pra restaurar depois)" style={{ ...UI.btn, padding: '4px 8px', fontSize: 11, marginLeft: 5, color: CORES.alerta, borderColor: '#fecaca' }}>✕</button>}
                       </td>
                     </tr>
                   );
@@ -1028,7 +1038,7 @@ function CadPessoas({ API, cidade, opc }) {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
                 <Fld lbl="Loja base"><select style={selInp} value={p.loja_base_id || ''} disabled={p.volante} onChange={e => upd(p.colaborador_id, 'loja_base_id', e.target.value)}><option value="">—</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></Fld>
-                <Fld lbl="Função escala"><select style={selInp} value={p.funcao_escala || ''} onChange={e => upd(p.colaborador_id, 'funcao_escala', e.target.value)}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}</select></Fld>
+                <Fld lbl="Função escala"><select style={selInp} value={p.funcao_escala || ''} onChange={e => { const v = e.target.value; upd(p.colaborador_id, 'funcao_escala', v); if (v === 'Estágio' && !p.estagiario) upd(p.colaborador_id, 'estagiario', true); }}><option value="">—</option>{opc.funcoes.map(f => <option key={f} value={f}>{f}</option>)}<option value="Estágio">🎓 Estágio</option></select></Fld>
                 <Fld lbl="Turma (faixa de horário)">
                   {(() => {
                     const ts = (p.volante ? [] : (turmasPorLoja[p.loja_base_id] || []));
@@ -1060,6 +1070,10 @@ function CadPessoas({ API, cidade, opc }) {
                 <Pill on={!!p.domingo_quinzenal} onClick={() => upd(p.colaborador_id, 'domingo_quinzenal', !p.domingo_quinzenal)} title="Domingo sim, domingo não">Dom. quinzenal</Pill>
                 <Pill on={!!p.tambem_caixa} onClick={() => upd(p.colaborador_id, 'tambem_caixa', !p.tambem_caixa)} title="Também opera o caixa">Faz caixa</Pill>
                 <Pill on={!!p.tambem_online} onClick={() => upd(p.colaborador_id, 'tambem_online', !p.tambem_online)} title="Também cobre o Online nos dias sem perfumaria (ex.: domingo)">Faz online</Pill>
+                <Pill on={!!p.moto_taxi} onClick={() => upd(p.colaborador_id, 'moto_taxi', !p.moto_taxi)} title="É o moto-táxi: sai do rodízio da escala e cobre as entregas (aparece 🏍️ Moto-táxi no dia do entregador)">🏍️ Moto-táxi</Pill>
+                {p.ativo === false
+                  ? <Pill on onClick={() => restaurar(p)} title="Trazer de volta p/ a escala">↩ Restaurar</Pill>
+                  : <Pill on={false} onClick={() => excluir(p)} title="Excluir da escala">✕ Excluir</Pill>}
               </div>
             </div>
           );
@@ -1163,7 +1177,7 @@ function CadTurmas({ API, cidade, opc }) {
   const salvarTudo = () => { turmas.forEach((t, idx) => { if (t._dirty) salvar(t, idx); }); };
   const excluir = (t, idx) => { if (t._novo) { setTurmas(ts => ts.filter((_, i) => i !== idx)); return; } if (!window.confirm('Excluir a turma "' + t.nome + '"?')) return; API.delete('/escala-trabalho/turmas/' + t.id).then(() => setTurmas(ts => ts.filter((_, i) => i !== idx))).catch(() => {}); };
 
-  const totalMin = (t) => Object.values(t.min_func || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  const totalMin = (t) => Object.entries(t.min_func || {}).reduce((a, [k, b]) => a + (k === 'Estágio' ? 0 : (Number(b) || 0)), 0); // estágio é mão-extra, não entra no total operacional
   const selInp = { ...UI.inp, padding: '5px 7px', fontSize: 12 };
 
   return (
@@ -1256,7 +1270,12 @@ function CadTurmas({ API, cidade, opc }) {
                     <input type="number" min="0" style={{ ...selInp, width: 46, padding: '3px 5px' }} value={t.min_func && t.min_func[f] != null ? t.min_func[f] : ''} placeholder="0" onChange={e => updMin(idx, f, e.target.value === '' ? 0 : Number(e.target.value))} />
                   </label>
                 ))}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#7c3aed' }} title="Estagiário é mão-extra: não cobre a necessidade operacional. Este número é o alvo de estagiários do turno — se faltar, o sistema só AVISA (alerta leve), não trava a escala.">
+                  <span style={{ flex: 1 }}>🎓 Estágio</span>
+                  <input type="number" min="0" style={{ ...selInp, width: 46, padding: '3px 5px', borderColor: '#ddd6fe' }} value={t.min_func && t.min_func['Estágio'] != null ? t.min_func['Estágio'] : ''} placeholder="0" onChange={e => updMin(idx, 'Estágio', e.target.value === '' ? 0 : Number(e.target.value))} />
+                </label>
               </div>
+              <div style={{ fontSize: 10, color: '#7c3aed', marginTop: 4 }}>🎓 Estágio = mão-extra: só avisa se faltar (não trava, não entra no "turno descoberto").</div>
               <div style={{ marginTop: 10, borderTop: `1px solid ${CORES.borda}`, paddingTop: 8, fontSize: 11.5 }}>
                 <span style={{ color: CORES.suave }}>Cadastrado: <b style={{ color: CORES.texto }}>{tot}</b> pessoa(s)</span>
                 {s && s.sugerido != null && <span style={{ marginLeft: 10, color: abaixo ? '#b45309' : '#15803d' }}>ERP sugere <b>{s.sugerido}</b> (pico {s.pico} v/h){abaixo ? ' ⚠️' : ' ✓'}</span>}
