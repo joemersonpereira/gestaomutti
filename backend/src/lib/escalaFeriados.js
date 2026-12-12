@@ -75,9 +75,35 @@ const DOMINGO_FIXO = {
   },
 };
 
+// FERIADO pelo PADRÃO MUTTI (Joe 2026-12-12): "quem trabalhou no ÚLTIMO DOMINGO antes do feriado pega
+// o feriado", MESMO quantitativo. A loja manda só a DATA + horário do feriado; o TIME é DERIVADO do
+// último domingo COM expediente (DOMINGO_FIXO) anterior à data — 20/12 (CONFRA) não conta, então 25/12
+// herda o time de 13/12. Feriados futuros derivam sozinhos. v2.0: regra no seed, nada hardcodado.
+const FERIADO_ULT_DOMINGO = {
+  'Rio Real-BA': {
+    '2026-12-25': { loja: 'loja-rioreal', horario: '08:00-14:00' },
+    // 01/01/2027 NÃO abre em Rio Real.
+  },
+};
+function expandirFeriadoUltDomingo(cidade) {
+  const cfg = FERIADO_ULT_DOMINGO[cidade], doms = DOMINGO_FIXO[cidade];
+  if (!cfg || !doms) return null;
+  const out = {};
+  for (const [data, c] of Object.entries(cfg)) {
+    const anteriores = Object.keys(doms).filter(d => d < data).sort();   // ISO → ordem lexicográfica = cronológica
+    const ultDom = anteriores[anteriores.length - 1];
+    if (!ultDom) continue;
+    const nomes = [];
+    for (const vagas of Object.values(doms[ultDom])) for (const v of vagas) nomes.push(v[2]);
+    out[data] = { [c.loja]: nomes.map(n => ['Feriado', c.horario, n]) };
+  }
+  return out;
+}
+
 function semearFeriado(empresaId, cidade, { aplicar } = {}) {
-  const fer = FERIADO_PADRAO[cidade], dom = DOMINGO_FIXO[cidade];
-  if (!fer && !dom) return { pulou: 'sem-padrao' };
+  const fer = { ...(FERIADO_PADRAO[cidade] || {}), ...(expandirFeriadoUltDomingo(cidade) || {}) };
+  const dom = DOMINGO_FIXO[cidade];
+  if (!Object.keys(fer).length && !dom) return { pulou: 'sem-padrao' };
   const colabs = esc.listarPessoas(empresaId, cidade).map(p => ({ id: p.colaborador_id, nome: p.nome }));
   const cache = {}, naoCasou = new Set();
   const linhas = [];       // {data, tipo, loja_id, vaga, ordem, colaborador_id, horario}
