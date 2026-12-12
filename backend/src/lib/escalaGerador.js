@@ -272,17 +272,23 @@ function coberturaTurmasDia(ctx, cel, di, lid, preencheExtra) {
       if (t.oficial) out.unmet += falta; else out.bonus += Math.min(have, need);
     }
   }
-  // só p/ EXIBIR: quem trabalha, não é estagiário, não tem horário e ficou sem turma recebe o horário de
-  // uma turma da loja (round-robin) — assim a célula mostra um horário no lugar do nome da loja.
+  // só p/ EXIBIR: quem trabalha e não tem horário próprio e ficou sem turma recebe um horário de turma
+  // (round-robin) — assim a célula mostra um horário no lugar do nome da loja. Estagiário pega uma turma
+  // de ESTÁGIO da loja (se houver); efetivo pega uma turma operacional. Sem a turma certa, qualquer uma.
   if (preencheExtra && turmas.length) {
-    let k = 0;
+    const horDe = t => (t.faixas || []).map(f => f.inicio + '-' + f.fim).join(' / ');
+    const estagTurmas = turmas.filter(t => (t.min_func || {})['Estágio']);
+    const opTurmas = turmas.filter(t => !(t.min_func || {})['Estágio']);
+    let kE = 0, kO = 0;
     for (let pi = 0; pi < pessoas.length; pi++) {
       if (usado.has(pi) || out.hor[pi]) continue;
       const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
-      const p = pessoas[pi]; if (p.estagiario) continue;
+      const p = pessoas[pi];
       if (p.horarioSemana && String(p.horarioSemana).trim()) continue;
-      const t = turmas[k % turmas.length]; k++;
-      out.hor[pi] = (t.faixas || []).map(f => f.inicio + '-' + f.fim).join(' / ');
+      if (p.disponibilidade && String(p.disponibilidade).trim()) { out.hor[pi] = String(p.disponibilidade).trim(); continue; } // estagiário/volante com janela própria
+      const pool = p.estagiario ? (estagTurmas.length ? estagTurmas : turmas) : (opTurmas.length ? opTurmas : turmas);
+      const t = pool[(p.estagiario ? kE++ : kO++) % pool.length];
+      out.hor[pi] = horDe(t);
     }
   }
   return out;
