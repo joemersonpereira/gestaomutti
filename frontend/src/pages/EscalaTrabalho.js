@@ -43,7 +43,7 @@ function quadroHTML(grade, al, corLoja, alvo) {
         const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
           if (c.t === 'fe') return '<td class="fe">Férias</td>';
           if (c.t === 'fer') return '<td class="fer">Feriado</td>';
-          if (!TRAB(c)) return '<td class="folga">Folga</td>';
+          if (!TRAB(c)) return c.motoTaxi != null ? `<td class="folga">Folga<div class="outra">🏍️ ${esc(c.motoTaxi || 'Moto-táxi')}</div></td>` : '<td class="folga">Folga</td>';
           const cc = corLoja[c.loja] || cor;
           const sub = (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>` : (p.volante && c.semCobertura ? '<div class="outra">sem cobertura</div>' : (p.estagiario && (p.horario || p.disponibilidade) ? `<div class="outra">🕐 ${esc(p.horario || p.disponibilidade)}</div>` : ''));
           return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span>${sub}</td>`;
@@ -398,7 +398,8 @@ function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, on
   const lojaAp = {}; const lojaNome = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; lojaNome[l.id] = l.nome; });
   // tooltip de cada célula: loja + (se for volante cobrindo) "cobre Fulano · horário" — leva o "cobre" pro Mês sem poluir o grid
   const titulo = (c) => {
-    if (c.t === 'folga') return 'Folga'; if (c.t === 'fe') return 'Férias'; if (c.t === 'fer') return 'Feriado';
+    if (c.t === 'folga') return c.motoTaxi != null ? ('Folga · 🏍️ ' + (c.motoTaxi || 'Moto-táxi') + ' cobre a entrega') : 'Folga';
+    if (c.t === 'fe') return 'Férias'; if (c.t === 'fer') return 'Feriado';
     const base = (c.t === 'plantao' ? 'Plantão · ' : '') + (lojaNome[c.loja] || '');
     if (c.cobreNome) return base + ' · cobre ' + String(c.cobreNome).split(' ').slice(0, 2).join(' ') + (c.cobreHorario ? ' · ' + c.cobreHorario : '');
     return base + (c.manual ? ' · ajuste manual' : '');
@@ -451,6 +452,7 @@ function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, on
                   <div style={{ background: s.bg, color: s.fg, fontWeight: 700, padding: '6px 2px', borderRadius: 4, margin: 1, position: 'relative', opacity: grade.dias[di].noMes ? 1 : 0.5, outline: c.manual ? `1.5px solid ${CORES.marcaEsc}` : 'none' }}>
                     {s.txt}{c.dompago && <span style={{ position: 'absolute', top: -1, right: 1, fontSize: 8 }}>$</span>}
                     {c.cobreNome && <span style={{ position: 'absolute', bottom: -2, left: 1, fontSize: 8 }} title={titulo(c)}>↪</span>}
+                    {c.t === 'folga' && c.motoTaxi != null && <span style={{ position: 'absolute', bottom: -2, left: 1, fontSize: 8 }} title={titulo(c)}>🏍️</span>}
                   </div>
                 </td>
               ); })}
@@ -569,6 +571,7 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
                     </td>
                     {dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
                       let bg = '#f8fafc', fg = '#94a3b8', txt = 'Folga', outra = null;
+                      if (c.t === 'folga' && c.motoTaxi != null) outra = '🏍️ ' + (c.motoTaxi || 'Moto-táxi');
                       if (c.t === 'fe') { bg = '#eff6ff'; fg = '#1d4ed8'; txt = 'Férias'; }
                       else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
                       else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc;
@@ -706,11 +709,12 @@ function Cadastros({ API, cidade, ano, opc }) {
   const [sub, setSub] = useState('lojas');
   return (
     <div>
-      <Tabs itens={[['lojas', '🏪 Lojas'], ['pessoas', '🧑‍🤝‍🧑 Pessoas'], ['turmas', '⏰ Turmas'], ['ferias', '🏖️ Férias'], ['feriados', '📆 Feriados'], ['regras', '⚙️ Regras']]} ativa={sub} onChange={setSub} />
+      <Tabs itens={[['lojas', '🏪 Lojas'], ['pessoas', '🧑‍🤝‍🧑 Pessoas'], ['turmas', '⏰ Turmas'], ['ferias', '🏖️ Férias'], ['mototaxi', '🏍️ Moto-táxi'], ['feriados', '📆 Feriados'], ['regras', '⚙️ Regras']]} ativa={sub} onChange={setSub} />
       {sub === 'lojas' && <CadLojas API={API} cidade={cidade} opc={opc} />}
       {sub === 'pessoas' && <CadPessoas API={API} cidade={cidade} opc={opc} />}
       {sub === 'turmas' && <CadTurmas API={API} cidade={cidade} opc={opc} />}
       {sub === 'ferias' && <CadFerias API={API} cidade={cidade} />}
+      {sub === 'mototaxi' && <CadMotoTaxi API={API} cidade={cidade} opc={opc} />}
       {sub === 'feriados' && <CadFeriados API={API} cidade={cidade} ano={ano} />}
       {sub === 'regras' && <CadRegras API={API} />}
     </div>
@@ -1252,6 +1256,44 @@ function CadFerias({ API, cidade }) {
       </div>
       <table style={UI.tabela}><thead><tr><th style={UI.th}>Pessoa</th><th style={UI.th}>Início</th><th style={UI.th}>Fim</th><th style={UI.th}></th></tr></thead>
         <tbody>{ferias.map(f => <tr key={f.id}><td style={UI.td}>{f.nome}</td><td style={UI.td}>{f.inicio}</td><td style={UI.td}>{f.fim}</td><td style={UI.td}><button style={{ ...UI.btn, color: CORES.alerta, padding: '3px 8px' }} onClick={() => del(f.id)}>Excluir</button></td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function CadMotoTaxi({ API, cidade }) {
+  const [lista, setLista] = useState([]);
+  const [lojas, setLojas] = useState([]);
+  const [novo, setNovo] = useState({ nome: '', loja_id: '', telefone: '' });
+  const carregar = useCallback(() => {
+    API.get('/escala-trabalho/moto-taxi', { params: { cidade } }).then(r => setLista(r.data.motoTaxi || [])).catch(() => {});
+    API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {});
+  }, [API, cidade]);
+  useEffect(() => { carregar(); }, [carregar]);
+  const apLoja = {}; lojas.forEach(l => { apLoja[l.loja_id] = l.apelido || l.nome; });
+  const add = () => { if (!novo.nome.trim()) return; API.post('/escala-trabalho/moto-taxi', { ...novo, cidade }).then(() => { setNovo({ nome: '', loja_id: '', telefone: '' }); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
+  const toggle = (m) => API.post('/escala-trabalho/moto-taxi', { ...m, ativo: !m.ativo }).then(carregar).catch(() => {});
+  const del = (id) => { if (!window.confirm('Excluir este moto-táxi?')) return; API.delete(`/escala-trabalho/moto-taxi/${id}`).then(carregar).catch(() => {}); };
+  return (
+    <div style={UI.card}>
+      <div style={{ fontSize: 12, color: CORES.suave, marginBottom: 10 }}>🏍️ Cadastre o moto-táxi que cobre a rota quando o <b>entregador folga</b> (serviço externo, não é do ERP). Na escala, a folga do entregador mostra <b>“🏍️ Moto-táxi Fulano”</b> pra equipe saber quem está entregando. Loja em branco = atende a cidade toda.</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 }}>
+        <label style={UI.fld}>Nome<input style={UI.inp} value={novo.nome} placeholder="Ex.: João moto-táxi" onChange={e => setNovo({ ...novo, nome: e.target.value })} /></label>
+        <label style={UI.fld}>Loja (opcional)<select style={UI.inp} value={novo.loja_id} onChange={e => setNovo({ ...novo, loja_id: e.target.value })}><option value="">Cidade toda</option>{lojas.map(l => <option key={l.loja_id} value={l.loja_id}>{l.apelido || l.nome}</option>)}</select></label>
+        <label style={UI.fld}>Telefone (opcional)<input style={UI.inp} value={novo.telefone} placeholder="(00) 00000-0000" onChange={e => setNovo({ ...novo, telefone: e.target.value })} /></label>
+        <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={add}>Adicionar</button>
+      </div>
+      <table style={UI.tabela}><thead><tr><th style={UI.th}>Nome</th><th style={UI.th}>Loja</th><th style={UI.th}>Telefone</th><th style={UI.th}>Ativo</th><th style={UI.th}></th></tr></thead>
+        <tbody>
+          {lista.length === 0 && <tr><td colSpan={5} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Nenhum moto-táxi cadastrado nesta cidade.</td></tr>}
+          {lista.map(m => <tr key={m.id} style={{ opacity: m.ativo ? 1 : .5 }}>
+            <td style={{ ...UI.td, fontWeight: 600 }}>{m.nome}</td>
+            <td style={UI.td}>{m.loja_id ? (apLoja[m.loja_id] || m.loja_id) : <span style={{ color: CORES.fraco }}>Cidade toda</span>}</td>
+            <td style={UI.td}>{m.telefone || '—'}</td>
+            <td style={UI.td}><button style={{ ...UI.btn, padding: '3px 8px', ...(m.ativo ? { background: '#15803d', color: '#fff', borderColor: '#15803d' } : { color: CORES.fraco }) }} onClick={() => toggle(m)}>{m.ativo ? 'Ativo' : 'Inativo'}</button></td>
+            <td style={UI.td}><button style={{ ...UI.btn, color: CORES.alerta, padding: '3px 8px' }} onClick={() => del(m.id)}>Excluir</button></td>
+          </tr>)}
+        </tbody>
       </table>
     </div>
   );

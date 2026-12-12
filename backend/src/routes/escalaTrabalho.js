@@ -30,6 +30,9 @@ router.put('/pessoas/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () => e
 router.get('/ferias', (req, res) => ok(res, () => ({ ferias: esc.listarFerias(emp(req)) })));
 router.post('/ferias', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarFerias(emp(req), req.body)));
 router.delete('/ferias/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.excluirFerias(emp(req), req.params.id)));
+router.get('/moto-taxi', (req, res) => ok(res, () => ({ motoTaxi: esc.listarMotoTaxi(emp(req), req.query.cidade || undefined) })));
+router.post('/moto-taxi', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarMotoTaxi(emp(req), req.body)));
+router.delete('/moto-taxi/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.excluirMotoTaxi(emp(req), req.params.id)));
 
 // feriados (+ situação por loja)
 router.get('/feriados', (req, res) => ok(res, () => ({ feriados: esc.listarFeriados(emp(req), req.query.ano || undefined) })));
@@ -92,6 +95,7 @@ router.get('/grade', (req, res) => ok(res, () => {
   // motoboy/moto-táxi — volante comum NUNCA cobre entrega; (c) volante comum pega a 1ª folga que não
   // é entrega. Processo os especialistas (com função) antes dos genéricos, pra ficarem com a vaga certa.
   const vols = cel.filter(c => c.volante).sort((a, b) => (a.funcao ? 0 : 1) - (b.funcao ? 0 : 1));
+  const motoCobriu = new Set(); // 'iso|nomeEntregador' coberto por um motoboy → não vira moto-táxi
   for (const c of vols) {
     const minhaFunc = c.funcao, souMoto = minhaFunc === 'Entregador';
     for (const d of (c.dias || [])) {
@@ -100,8 +104,24 @@ router.get('/grade', (req, res) => ok(res, () => {
       let idx = minhaFunc ? fila.findIndex(f => f.funcao === minhaFunc) : -1;        // (a) mesma função primeiro
       if (idx < 0) idx = souMoto ? (fila.length ? 0 : -1)                            // motoboy sem entrega: último caso cobre qualquer um
                                  : fila.findIndex(f => f.funcao !== 'Entregador');   // (b)(c) genérico: 1ª não-entrega
-      if (idx >= 0 && idx < fila.length) { const cobre = fila.splice(idx, 1)[0]; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || ''; }
+      if (idx >= 0 && idx < fila.length) { const cobre = fila.splice(idx, 1)[0]; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || '';
+        if (cobre.funcao === 'Entregador') motoCobriu.add(d.iso + '|' + cobre.nome); }
       else d.semCobertura = true;           // nada compatível → sem horário fixo (folga de entrega fica pro moto-táxi)
+    }
+  }
+
+  // MOTO-TÁXI (Joe 2026-12-12): entregador de folga é coberto por moto-táxi externo. Marca na folga do
+  // entregador QUAL moto-táxi cobre a rota (rodízio entre os ativos da loja/cidade), pra equipe saber.
+  // Só quando NÃO foi um motoboy que cobriu. Sem cadastro, mostra "Moto-táxi" genérico.
+  const motos = (() => { try { return esc.listarMotoTaxi(emp(req), a.cidade).filter(m => m.ativo); } catch { return []; } })();
+  const rr = {};
+  for (const c of cel) {
+    if (c.funcao !== 'Entregador' || c.estagiario) continue;
+    for (const d of (c.dias || [])) {
+      if (d.t !== 'folga' || motoCobriu.has(d.iso + '|' + c.nome)) continue;
+      const pool = (() => { const esp = motos.filter(m => m.loja_id === c.lojaBase); return esp.length ? esp : motos.filter(m => !m.loja_id); })();
+      if (pool.length) { const k = c.lojaBase || '_'; rr[k] = rr[k] || 0; d.motoTaxi = pool[rr[k] % pool.length].nome; rr[k]++; }
+      else d.motoTaxi = ''; // sem cadastro → marcador genérico "Moto-táxi"
     }
   }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };

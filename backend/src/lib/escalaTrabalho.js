@@ -194,6 +194,30 @@ function excluirFerias(empresaId, id) {
   return { ok: true };
 }
 
+// ---- MOTO-TÁXI (cobre a folga do entregador; serviço externo, não é do ERP) ---------------------
+function listarMotoTaxi(empresaId, cidade) {
+  const where = cidade ? 'AND cidade=?' : '';
+  const args = cidade ? [empresaId, cidade] : [empresaId];
+  return db.prepare(`SELECT id, cidade, nome, loja_id, telefone, ativo FROM esc_moto_taxi
+    WHERE empresa_id=? ${where} ORDER BY nome`).all(...args)
+    .map(r => ({ ...r, ativo: !!r.ativo }));
+}
+function salvarMotoTaxi(empresaId, b) {
+  b = b || {};
+  if (!b.cidade || !b.nome) throw new Error('cidade e nome são obrigatórios');
+  const id = b.id || randomUUID();
+  db.prepare(`INSERT INTO esc_moto_taxi (id, empresa_id, cidade, nome, loja_id, telefone, ativo)
+    VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET cidade=excluded.cidade, nome=excluded.nome, loja_id=excluded.loja_id,
+      telefone=excluded.telefone, ativo=excluded.ativo`)
+    .run(id, empresaId, b.cidade, String(b.nome).trim(), b.loja_id || null, b.telefone || null, b.ativo === false ? 0 : 1);
+  return { ok: true, id };
+}
+function excluirMotoTaxi(empresaId, id) {
+  db.prepare('DELETE FROM esc_moto_taxi WHERE id=? AND empresa_id=?').run(id, empresaId);
+  return { ok: true };
+}
+
 // ---- FERIADOS (+ situação por loja) -------------------------------------------------------------
 function listarFeriados(empresaId, ano) {
   const where = ano ? " AND substr(data,1,4)=?" : '';
@@ -454,6 +478,7 @@ module.exports = {
   listarTurmas, salvarTurma, excluirTurma, curvaMovimentoLoja, sugerirTurmas,
   cidades, listarLojas, salvarLoja, listarPessoas, salvarPessoa,
   listarFerias, salvarFerias, excluirFerias,
+  listarMotoTaxi, salvarMotoTaxi, excluirMotoTaxi,
   listarFeriados, salvarFeriado, excluirFeriado,
   getRegra, salvarRegra, cargaDia,
   lotacaoMap, listarLotacao, salvarLotacao, salvarLotacaoSemana,
