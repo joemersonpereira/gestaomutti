@@ -105,9 +105,13 @@ router.get('/grade', (req, res) => ok(res, () => {
     for (const d of (c.dias || [])) {
       if (!TRABV.has(d.t) || !d.loja) continue;
       const fila = (folgaQ[d.iso] && folgaQ[d.iso][d.loja]) || [];
-      let idx = minhaFunc ? fila.findIndex(f => f.funcao === minhaFunc) : -1;        // (a) mesma função primeiro
-      if (idx < 0) idx = souMoto ? (fila.length ? 0 : -1)                            // motoboy sem entrega: último caso cobre qualquer um
-                                 : fila.findIndex(f => f.funcao !== 'Entregador');   // (b)(c) genérico: 1ª não-entrega
+      // (a) ESPECIALISTA (volante com função) cobre SÓ a mesma função — volante de Caixa cobre só caixa,
+      //     nunca vira balconista (Joe 2026-12-12). (b) Motoboy (Entregador) sem entrega de folga pode,
+      //     em último caso, cobrir qualquer um. (c) Volante GENÉRICO (sem função) pega a 1ª não-entrega.
+      let idx;
+      if (souMoto) { idx = fila.findIndex(f => f.funcao === 'Entregador'); if (idx < 0) idx = fila.length ? 0 : -1; }
+      else if (minhaFunc) idx = fila.findIndex(f => f.funcao === minhaFunc);         // especialista: estrito
+      else idx = fila.findIndex(f => f.funcao !== 'Entregador');                      // genérico
       if (idx >= 0 && idx < fila.length) { const cobre = fila.splice(idx, 1)[0]; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || '';
         (cobertoPor[d.iso] = cobertoPor[d.iso] || {})[cobre.nome] = c.nome; // quem está de folga → quem cobre
         if (cobre.funcao === 'Entregador') motoCobriu.add(d.iso + '|' + cobre.nome); }
