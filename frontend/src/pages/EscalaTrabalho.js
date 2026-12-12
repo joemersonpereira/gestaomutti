@@ -395,7 +395,14 @@ function DiaView({ grade, corLoja, diaSel }) {
 }
 
 function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, onCobertura }) {
-  const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
+  const lojaAp = {}; const lojaNome = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; lojaNome[l.id] = l.nome; });
+  // tooltip de cada célula: loja + (se for volante cobrindo) "cobre Fulano · horário" — leva o "cobre" pro Mês sem poluir o grid
+  const titulo = (c) => {
+    if (c.t === 'folga') return 'Folga'; if (c.t === 'fe') return 'Férias'; if (c.t === 'fer') return 'Feriado';
+    const base = (c.t === 'plantao' ? 'Plantão · ' : '') + (lojaNome[c.loja] || '');
+    if (c.cobreNome) return base + ' · cobre ' + String(c.cobreNome).split(' ').slice(0, 2).join(' ') + (c.cobreHorario ? ' · ' + c.cobreHorario : '');
+    return base + (c.manual ? ' · ajuste manual' : '');
+  };
   // filtro "ver por loja": mostra quem é BASE na loja ou TRABALHA nela em algum dia (volante que cobre aparece)
   const pessoas = fLoja ? (grade.cel || []).filter(p => p.lojaBase === fLoja || (p.dias || []).some(c => c.loja === fLoja)) : (grade.cel || []);
   // horário/vínculo da pessoa, mostrado embaixo do nome (fixo = horário; volante/estagiário = disponibilidade)
@@ -439,10 +446,11 @@ function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, on
                 {hor && <div style={{ fontSize: 9, color: CORES.suave, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{hor}</div>}
               </td>
               {p.dias.map((c, di) => { const s = cel(c); return (
-                <td key={di} onClick={() => onCelula(pi, p, c)} title={c.manual ? 'ajuste manual' : ''}
+                <td key={di} onClick={() => onCelula(pi, p, c)} title={titulo(c)}
                   style={{ ...UI.td, textAlign: 'center', padding: 0, cursor: 'pointer', borderTop: '1px solid #f1f3f5' }}>
                   <div style={{ background: s.bg, color: s.fg, fontWeight: 700, padding: '6px 2px', borderRadius: 4, margin: 1, position: 'relative', opacity: grade.dias[di].noMes ? 1 : 0.5, outline: c.manual ? `1.5px solid ${CORES.marcaEsc}` : 'none' }}>
                     {s.txt}{c.dompago && <span style={{ position: 'absolute', top: -1, right: 1, fontSize: 8 }}>$</span>}
+                    {c.cobreNome && <span style={{ position: 'absolute', bottom: -2, left: 1, fontSize: 8 }} title={titulo(c)}>↪</span>}
                   </div>
                 </td>
               ); })}
@@ -463,7 +471,7 @@ function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, on
         {[['ABC', 'trabalha', CORES.marca], ['F', 'folga', '#94a3b8'], ['Fé', 'férias', '#1d4ed8'], ['Fer', 'feriado', '#b45309'], ['$', 'plantão', '#b91c1c']].map(([t, lbl, cor]) => (
           <span key={lbl} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: cor + '18', border: `1px solid ${cor}33`, color: cor, borderRadius: 999, padding: '2px 8px', fontWeight: 700 }}>{t}<span style={{ color: CORES.suave, fontWeight: 400 }}>{lbl}</span></span>
         ))}
-        <span style={{ color: CORES.fraco, marginLeft: 4 }}>contorno verde = ajuste manual · clique numa célula pra ajustar</span>
+        <span style={{ color: CORES.fraco, marginLeft: 4 }}>↪ = volante cobrindo (passe o mouse p/ ver quem e o horário) · contorno verde = ajuste manual · clique numa célula pra ajustar</span>
       </div>
     </div>
   );
