@@ -1089,8 +1089,10 @@ function CadTurmas({ API, cidade, opc }) {
   const delFaixa = (idx, fi) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const fx = (t.faixas || []).filter((_, j) => j !== fi); return { ...t, faixas: fx.length ? fx : [{ inicio: '07:00', fim: '13:00' }], _dirty: true }; }));
   const setNivel = (idx, nivel) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, oficial: nivel === 'oficial', opcional: nivel === 'opcional', _dirty: true } : t));
   const nova = () => setTurmas(ts => [...ts, { nome: '', faixas: [{ inicio: '07:00', fim: '13:00' }], oficial: false, opcional: false, dias: [1, 1, 1, 1, 1, 1, 0], min_func: {}, _novo: true, _dirty: true }]);
-  const salvar = (t) => { const { _dirty, _novo, ...rest } = t; API.post('/escala-trabalho/turmas', { ...rest, loja_id: lojaSel }).then(() => carregarTurmas(lojaSel)).catch(e => alert(e.response?.data?.erro || 'Erro')); };
-  const excluir = (t) => { if (t._novo) { setTurmas(ts => ts.filter(x => x !== t)); return; } if (!window.confirm('Excluir a turma "' + t.nome + '"?')) return; API.delete('/escala-trabalho/turmas/' + t.id).then(() => carregarTurmas(lojaSel)).catch(() => {}); };
+  // NÃO recarrega a lista (senão apaga o que foi digitado nos OUTROS cards) — só limpa o pendente deste. [[dev]]
+  const salvar = (t, idx) => { const { _dirty, _novo, ...rest } = t; API.post('/escala-trabalho/turmas', { ...rest, loja_id: lojaSel }).then(r => setTurmas(ts => ts.map((x, i) => i === idx ? { ...x, _dirty: false, _novo: false, id: x.id || (r.data && r.data.id) } : x))).catch(e => alert(e.response?.data?.erro || 'Erro')); };
+  const salvarTudo = () => { turmas.forEach((t, idx) => { if (t._dirty) salvar(t, idx); }); };
+  const excluir = (t, idx) => { if (t._novo) { setTurmas(ts => ts.filter((_, i) => i !== idx)); return; } if (!window.confirm('Excluir a turma "' + t.nome + '"?')) return; API.delete('/escala-trabalho/turmas/' + t.id).then(() => setTurmas(ts => ts.filter((_, i) => i !== idx))).catch(() => {}); };
 
   const totalMin = (t) => Object.values(t.min_func || {}).reduce((a, b) => a + (Number(b) || 0), 0);
   const selInp = { ...UI.inp, padding: '5px 7px', fontSize: 12 };
@@ -1105,6 +1107,7 @@ function CadTurmas({ API, cidade, opc }) {
           </select>
         </label>
         <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={nova}>+ Nova turma</button>
+        {turmas.some(t => t._dirty) && <button onClick={salvarTudo} style={{ ...UI.btn, background: '#15803d', color: '#fff', borderColor: 'transparent' }}>💾 Salvar tudo ({turmas.filter(t => t._dirty).length})</button>}
         <div style={{ fontSize: 11.5, color: CORES.suave, paddingBottom: 7 }}>
           {sug.disponivel ? `Produtividade: ${sug.produtividade} vendas/h por pessoa` : (buscandoSug ? 'Buscando movimento do ERP…' : 'Movimento do ERP indisponível — sugestão desligada')}
         </div>
@@ -1120,8 +1123,8 @@ function CadTurmas({ API, cidade, opc }) {
             <div key={t.id || ('novo' + idx)} style={{ border: `1px solid ${t._dirty ? CORES.marca : CORES.borda}`, borderRadius: 12, padding: 12, background: '#fff' }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
                 <input style={{ ...selInp, fontWeight: 700, flex: 1 }} value={t.nome} placeholder="Nome (ex.: Manhã)" onChange={e => updT(idx, 'nome', e.target.value)} />
-                <button onClick={() => salvar(t)} style={{ ...UI.btn, padding: '5px 10px', fontSize: 12, ...(t._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{t._dirty ? '✓ Salvar' : 'Salvo'}</button>
-                <button onClick={() => excluir(t)} title="Excluir turma" style={{ ...UI.btn, padding: '5px 8px', fontSize: 12, color: '#b91c1c' }}>🗑</button>
+                <button onClick={() => salvar(t, idx)} style={{ ...UI.btn, padding: '5px 10px', fontSize: 12, ...(t._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{t._dirty ? '✓ Salvar' : 'Salvo'}</button>
+                <button onClick={() => excluir(t, idx)} title="Excluir turma" style={{ ...UI.btn, padding: '5px 8px', fontSize: 12, color: '#b91c1c' }}>🗑</button>
               </div>
               <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, marginBottom: 3 }}>Faixas de horário <span style={{ fontWeight: 400 }}>(até 4 — ex.: manhã + tarde com intervalo)</span></div>
               {(t.faixas || []).map((f, fi) => (
