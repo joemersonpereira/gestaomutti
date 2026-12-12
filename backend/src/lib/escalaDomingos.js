@@ -187,7 +187,67 @@ function estado(empresaId, cidade) {
   };
 }
 
+// ---- SEED PADRÃO do rodízio (Joe 2026-12-12: "não precisa subir planilha, já sobe considerando eles") --
+// Quadro oficial de domingo do Joe (ciclo de 4 semanas; âncora 06/12/2026 = semana 2). Linha 0 = datas,
+// linha 1 = semana do ciclo, demais = uma vaga por linha (rótulo + nome por domingo). É SEMENTE: roda no
+// boot só se o rodízio ainda não existe; depois é editável pela tela (Escala › Domingos › Semear).
+// v2.0 (Postgres): mesma matriz vira INSERTs em esc_domingo_vaga/_cfg; ou subir a planilha uma vez.
+// lojas que ABREM no domingo por cidade (o quadro oficial do Joe trabalha no ER2 e na Ultra; Mutti 1 fecha).
+// É semente: marca abre[domingo]=1 nessas lojas se o rodízio ainda não existe. Editável na tela de Lojas.
+const DOMINGO_LOJAS = { 'Entre Rios-BA': ['loja-entrerios2'] };   // Joe 2026-12-12: só o Mutti 2 abre domingo (Ultra NÃO).
+const ROSTER_PADRAO = {
+  'Entre Rios-BA': [
+    ['Domingo', '06/12/2026', '13/12/2026', '20/12/2026', '27/12/2026', '03/01/2027'],
+    ['', 2, 3, 4, 1, 2],
+    ['Equipe 1', 'Solange', 'Debora', 'Lurdinha', 'Andreia', 'Solange'],
+    ['Equipe 1', 'Antonio', 'Willian', 'Ailton', 'Joel', 'Antonio'],
+    ['Equipe 2', 'Geisa', 'Milton', 'Maira', 'Alessandra', 'Geisa'],
+    ['Equipe 2', 'Luciana', 'Luselete', 'Uiana', 'Thiago', 'Luciana'],
+    ['Apoio', 'Simara', 'Isaltina', 'Irys', 'Marinara', 'Simara'],
+    ['Online 1', 'Liliane', 'Rainara', 'Jaqueline', 'Juliana', 'Liliane'],
+    ['Online 2', 'Cleidison', 'Mario', 'Nicolas R', 'Nicoly', 'Cleidison'],
+    ['Online 3', 'Kauany', 'Gabriel/Joao', 'Breno', 'Natiely', 'Kauany'],
+    ['Caixa 1', 'Alexandre', 'Eduarda', 'Edivania', 'Thifany', 'Alexandre'],
+    ['Caixa 2', 'Edivania', 'Thifany', 'Alexandre', 'Eduarda', 'Edivania'],
+    ['Estagio 1', 'Joao L', 'Nicolas F', 'Mariana', 'Evely', 'Raelma'],
+    ['Estagio 2', 'Ayla', 'Julia Oliveira', 'Tauan', 'Heloisa', 'Julia Silveira'],
+    ['Estagio 3', 'Marconi', 'Ilmara', 'Luiz', 'Jenifer', 'Marconi'],
+    ['Entrega-1', 'Manaia', 'Matheus', 'Manaia', 'Matheus', 'Manaia'],
+    ['Entrega-2', 'Jonatas', 'Piedade', 'Jonatas', 'Piedade', 'Jonatas'],
+  ],
+};
+// semeia o rodízio PADRÃO se a cidade ainda não tem rodízio semeado. Idempotente (não mexe se já existe).
+function semearPadraoSePreciso(empresaId, cidade) {
+  try {
+    const temTab = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='esc_domingo_cfg'").get();
+    if (!temTab) return { pulou: 'sem-schema' };
+    if (getCfg(empresaId, cidade)) return { pulou: 'ja-semeado' };   // respeita o que o Joe editou na tela
+    const aoa = ROSTER_PADRAO[cidade]; if (!aoa) return { pulou: 'sem-padrao' };
+    // marca as lojas que abrem no domingo (sem isso o roster cai na loja-base, que fecha no domingo).
+    const abrem = DOMINGO_LOJAS[cidade] || [];
+    if (abrem.length) {
+      const lojas = esc.listarLojas(empresaId, cidade);
+      for (const lid of abrem) {
+        const l = lojas.find(x => x.loja_id === lid); if (!l) continue;
+        if (l.config && l.config.abre && l.config.abre[6]) continue;   // já abre domingo: não mexe
+        const cfg = { ...l.config, abre: [...(l.config.abre || [1, 1, 1, 1, 1, 1, 0])] };
+        cfg.abre[6] = 1;
+        esc.salvarLoja(empresaId, lid, cfg);
+        console.log(`✅ escala: loja ${lid} marcada como abre-domingo.`);
+      }
+    }
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Domingo');
+    const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+    const r = semear(empresaId, cidade, buf, { aplicar: true });
+    console.log(`✅ escala: rodízio de domingo semeado (${cidade}) — ${r.casadas} vaga(s), ciclo ${r.cicloLen}, âncora ${r.dataAncora}.`);
+    if ((r.naoCasou || []).length) console.log('   ⚠️ domingo não casou (ajustar na tela):', r.naoCasou.join(', '));
+    return { ok: true, casadas: r.casadas, naoCasou: r.naoCasou };
+  } catch (e) { console.error('escala: seed de domingo falhou —', e.message); return { erro: e.message }; }
+}
+
 module.exports = {
   semear, estado, getCfg, semanaDoCiclo, rosterDomingo, idsDoDomingo,
   ultimoDomingo, rosterUltimoDomingo, dataCelula, semanasEntre,
+  semearPadraoSePreciso, ROSTER_PADRAO,
 };

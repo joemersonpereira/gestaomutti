@@ -223,6 +223,9 @@ function aplicarManuais(cel, ctx, gradeAnterior) {
     for (const c of row.dias || []) {
       const di = dIdx[c.iso]; if (di == null) continue;
       if (ferDe && ferDe.has(c.iso)) continue;           // FÉRIAS sempre vence o ajuste manual anterior (não reagenda trabalho)
+      // DOMINGO com rodízio semeado: o ROSTER manda (Joe 2026-12-12). Não restaura o manual antigo — senão
+      // mantém a placação velha (gente na Ultra/Mutti 1, que não abrem domingo) por cima do roster novo.
+      if (ctx.domingos && ctx.domingos[c.iso]) continue;
       if (c.manual) {
         let loja = c.loja || null;
         // ajuste salvo de TRABALHO sem loja vira "fantasma" (some da tela, que só desenha lojas reais).

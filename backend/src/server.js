@@ -278,7 +278,10 @@ setTimeout(() => {
     // no boot SEM re-semear turmas. v2 (Joe 2026-12-10): volante só trabalha pra cobrir folga (acaba o
     // "turno fantasma"/sem cobertura). Regenera MANTENDO ajustes manuais (gerar c/ manterManuais) e sem
     // apagar a grade — só reotimiza as células não-travadas com o custo novo.
-    const GENFLAG = 'escala_grade_regen_v2';
+    // v3 (Joe 2026-12-12): roster de domingo semeado do quadro oficial + não-volante preso à base +
+    // horário estável + "sem substituto" pela turma mínima. Flag nova força regenerar no boot.
+    const GENFLAG = 'escala_grade_regen_v3';
+    const dom = require('./lib/escalaDomingos');
     empresas.forEach(eid => {
       try {
         const seedNovo = !db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, seed.FLAG);
@@ -289,6 +292,8 @@ setTimeout(() => {
           const now = new Date(); const ano = now.getFullYear(); const mes = now.getMonth() + 1;
           const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
             WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
+          // semeia o rodízio de domingo (do quadro oficial) antes de regenerar — só se a cidade ainda não tem.
+          cidades.forEach(cid => { try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); } });
           cidades.forEach(cid => {
             try {
               gen.gerar(eid, cid, ano, mes, {}); // manterManuais=true: preserva células travadas pela gestão
