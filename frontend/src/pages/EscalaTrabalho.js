@@ -1302,13 +1302,21 @@ function CadMotoTaxi({ API, cidade }) {
 function CadFeriados({ API, cidade, ano }) {
   const [fer, setFer] = useState([]);
   const [lojas, setLojas] = useState([]);
-  const [novo, setNovo] = useState({ data: '', nome: '', tipo: 'permitido' });
+  const [novo, setNovo] = useState({ data: '', nome: '', tipo: 'permitido', abrem: [] });
   const carregar = useCallback(() => {
     API.get('/escala-trabalho/feriados', { params: { ano } }).then(r => setFer(r.data.feriados || [])).catch(() => {});
     API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => setLojas(r.data.lojas || [])).catch(() => {});
   }, [API, cidade, ano]);
   useEffect(() => { carregar(); }, [carregar]);
-  const add = () => { if (!novo.data) return; API.post('/escala-trabalho/feriados', novo).then(() => { setNovo({ data: '', nome: '', tipo: 'permitido' }); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro')); };
+  const toggleAbre = (id) => setNovo(n => ({ ...n, abrem: n.abrem.includes(id) ? n.abrem.filter(x => x !== id) : [...n.abrem, id] }));
+  const add = () => {
+    if (!novo.data) return;
+    // Quem abre = plantão (entra no rodízio de quem trabalhou no último domingo); os demais = fechada.
+    // Se não escolher loja, deixa o backend aplicar o padrão do tipo.
+    const body = { data: novo.data, nome: novo.nome, tipo: novo.tipo };
+    if (novo.abrem.length) body.lojas = lojas.map(l => ({ loja_id: l.loja_id, situacao: novo.abrem.includes(l.loja_id) ? 'plantao' : 'fechada' }));
+    API.post('/escala-trabalho/feriados', body).then(() => { setNovo({ data: '', nome: '', tipo: 'permitido', abrem: [] }); carregar(); }).catch(e => alert(e.response?.data?.erro || 'Erro'));
+  };
   const setSit = (f, lojaId, situacao) => { const lojasUp = lojas.map(l => ({ loja_id: l.loja_id, situacao: l.loja_id === lojaId ? situacao : (f.lojas.find(s => s.loja_id === l.loja_id)?.situacao || 'normal') })); API.post('/escala-trabalho/feriados', { ...f, lojas: lojasUp }).then(carregar).catch(() => {}); };
   const del = (id) => API.delete(`/escala-trabalho/feriados/${id}`).then(carregar).catch(() => {});
   return (
@@ -1317,6 +1325,13 @@ function CadFeriados({ API, cidade, ano }) {
         <label style={UI.fld}>Data<input style={UI.inp} type="date" value={novo.data} onChange={e => setNovo({ ...novo, data: e.target.value })} /></label>
         <label style={UI.fld}>Nome<input style={UI.inp} value={novo.nome} onChange={e => setNovo({ ...novo, nome: e.target.value })} /></label>
         <label style={UI.fld}>Tipo<select style={UI.inp} value={novo.tipo} onChange={e => setNovo({ ...novo, tipo: e.target.value })}><option value="permitido">Permitido (R$110)</option><option value="vedado">Vedado (só plantão, R$130)</option></select></label>
+        <div style={{ ...UI.fld }}>Qual loja abre? <span style={{ fontWeight: 400, color: CORES.fraco, fontSize: 10 }}>(plantão · as outras fecham)</span>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 2 }}>
+            {lojas.map(l => { const on = novo.abrem.includes(l.loja_id); return (
+              <button key={l.loja_id} type="button" onClick={() => toggleAbre(l.loja_id)} style={{ ...UI.btn, padding: '4px 9px', fontSize: 11, ...(on ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.suave }) }}>{on ? '✓ ' : ''}{l.apelido || l.nome}</button>
+            ); })}
+          </div>
+        </div>
         <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={add}>Adicionar</button>
       </div>
       {fer.map(f => (
