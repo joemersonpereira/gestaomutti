@@ -45,7 +45,7 @@ function alertas(empresaId, cidade, ano, mes) {
       const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
       let n = 0; for (let pi = 0; pi < pessoas.length; pi++) { const c = cel[pi][di]; if (TRAB.has(c.t) && c.loja === lid && conta(pessoas[pi])) n++; }
       if (n < dem.nec) { const f = dem.nec - n; vagasDescobertas += f; faltaPorSemana[dias[di].semana] = (faltaPorSemana[dias[di].semana] || 0) + f;
-        (faltasLoja[lid] = faltasLoja[lid] || []).push({ dia: dias[di].iso, dow: SEM[dias[di].dow], faltam: f }); }
+        (faltasLoja[lid] = faltasLoja[lid] || []).push({ dia: dias[di].iso, dow: SEM[dias[di].dow], lojaId: lid, loja: lojas[lid].nome, faltam: f }); }
     }
   }
   out.sobra_dias = 0; out.sobra_itens = []; // compat: removido o indicador de "sobra" (piso ≠ ideal)
@@ -102,7 +102,7 @@ function alertas(empresaId, cidade, ano, mes) {
           const turmaLbl = faixas.length > 1 ? `${t.nome} (${fx.inicio}–${fx.fim})` : t.nome;
           for (const f of Object.keys(min)) {
             const falta = (min[f] || 0) - (cont[f] || 0);
-            if (falta > 0) turnoDescoberto.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, turma: turmaLbl, funcao: f, faltam: falta });
+            if (falta > 0) turnoDescoberto.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, lojaId: lid, turma: turmaLbl, funcao: f, faltam: falta });
           }
         }
       }

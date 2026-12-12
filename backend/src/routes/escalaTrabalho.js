@@ -102,6 +102,9 @@ router.get('/alertas', (req, res) => ok(res, () => { const a = alvo(req); return
 router.put('/grade/ajuste', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
   const a = alvo(req); return gen.ajusteManual(emp(req), a.cidade, a.ano, a.mes, req.body);
 }));
+router.post('/sugerir-correcao', exigePerfil(...GESTAO), (req, res) => ok(res, () => {
+  const a = alvo(req); return gen.sugerirCorrecao(emp(req), a.cidade, a.ano, a.mes, { iso: req.body.iso, lojaId: req.body.lojaId, funcao: req.body.funcao || null });
+}));
 router.get('/previsao-ferias', (req, res) => ok(res, () => al.previsaoFerias(emp(req), req.query.cidade, Number(req.query.ano))));
 
 // coberturas do dia (anotação livre: moto-taxi etc.)

@@ -308,7 +308,7 @@ function GradeView({ API, alvo }) {
       {grade && vista === 'mes' && <GradeTabela grade={grade} corLoja={corLoja} fLoja={fLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
       {grade && vista === 'dia' && <DiaView grade={grade} corLoja={corLoja} diaSel={diaSel} />}
       {grade && vista === 'grupo' && <GrupoView grade={grade} corLoja={corLoja} fLoja={fLoja} />}
-      {grade && al && <Alertas al={al} />}
+      {grade && al && <Alertas al={al} API={API} alvo={alvo} onCorrigido={carregar} />}
       {grade && al && al.abonos && al.abonos.lista.length > 0 && <Abonos abonos={al.abonos} />}
 
       {menu && <CelulaMenu menu={menu} grade={grade} onAjustar={ajustar} onFechar={() => setMenu(null)} />}
@@ -610,9 +610,29 @@ function CelulaMenu({ menu, grade, onAjustar, onFechar }) {
   );
 }
 
-function Alertas({ al }) {
+function Alertas({ al, API, alvo, onCorrigido }) {
   const [abrir, setAbrir] = useState(null);
+  const [fix, setFix] = useState(null); // { key, busy, it, candidatos }
   if (!al.alertas.length) return <div style={{ ...UI.card, color: CORES.ok, fontWeight: 600 }}>✅ Nenhum alerta — escala dentro das regras.</div>;
+  const corrigivel = it => !!(it && it.lojaId && it.dia);
+  const rotulo = it => {
+    const p = [];
+    if (it.dow) p.push(it.dow); if (it.dia) p.push(diaNum(it.dia));
+    if (it.loja) p.push(it.loja); if (it.turma) p.push(it.turma); if (it.funcao) p.push(it.funcao);
+    if (it.faltam != null) p.push('faltam ' + it.faltam);
+    return p.length ? p.join(' · ') : Object.entries(it).map(([kk, vv]) => `${kk}: ${vv}`).join(' · ');
+  };
+  const pedir = (ai, k, it) => {
+    const key = ai + '-' + k; setFix({ key, busy: true, it, candidatos: [] });
+    API.post('/escala-trabalho/sugerir-correcao', { cidade: alvo.cidade, ano: alvo.ano, mes: alvo.mes, iso: it.dia, lojaId: it.lojaId, funcao: it.funcao || null })
+      .then(r => setFix({ key, busy: false, it, candidatos: r.data.candidatos || [] }))
+      .catch(() => setFix({ key, busy: false, it, candidatos: [] }));
+  };
+  const escalar = (it, c) => {
+    API.put('/escala-trabalho/grade/ajuste', { cidade: alvo.cidade, ano: alvo.ano, mes: alvo.mes, colaborador_id: c.colaborador_id, iso: it.dia, t: 'trab', loja: it.lojaId })
+      .then(() => { setFix(null); onCorrigido && onCorrigido(); })
+      .catch(e => alert(e.response?.data?.erro || 'Erro ao escalar'));
+  };
   return (
     <div style={UI.card}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
@@ -632,8 +652,27 @@ function Alertas({ al }) {
             </div>
             {a.itens.length > 0 && <span style={{ fontSize: 11, color: CORES.fraco }}>{abrir === i ? '▲' : `▼ ${a.itens.length}`}</span>}
           </div>
-          {abrir === i && <div style={{ marginLeft: 26, marginTop: 4, fontSize: 11.5, color: CORES.suave, maxHeight: 180, overflowY: 'auto' }}>
-            {a.itens.slice(0, 60).map((it, k) => <div key={k}>• {Object.entries(it).map(([kk, vv]) => `${kk}: ${vv}`).join(' · ')}</div>)}
+          {abrir === i && <div style={{ marginLeft: 26, marginTop: 4, fontSize: 11.5, color: CORES.suave, maxHeight: 260, overflowY: 'auto' }}>
+            {a.itens.slice(0, 80).map((it, k) => { const key = i + '-' + k; const aberto = fix && fix.key === key; return (
+              <div key={k} style={{ padding: '3px 0', borderTop: k ? '1px solid #f8fafc' : 'none' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ flex: 1 }}>• {rotulo(it)}</span>
+                  {corrigivel(it) && <button onClick={() => aberto ? setFix(null) : pedir(i, k, it)} style={{ ...UI.btn, padding: '2px 8px', fontSize: 11, color: CORES.marca, borderColor: CORES.marca }}>{aberto ? 'fechar' : '💡 Corrigir'}</button>}
+                </div>
+                {aberto && <div style={{ margin: '4px 0 6px 10px', padding: 8, background: '#f8fafc', borderRadius: 8 }}>
+                  {fix.busy ? <span>Buscando quem pode cobrir…</span>
+                    : (fix.candidatos.length ? <>
+                      <div style={{ fontSize: 10.5, color: CORES.fraco, marginBottom: 4 }}>Quem pode cobrir {it.funcao ? it.funcao + ' em ' : ''}{it.loja} ({it.dow} {diaNum(it.dia)}):</div>
+                      {fix.candidatos.map(c => (
+                        <div key={c.colaborador_id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' }}>
+                          <span style={{ flex: 1 }}>{String(c.nome).split(' ').slice(0, 2).join(' ')} <span style={{ color: CORES.fraco }}>· {c.funcao} · {c.motivo}</span></span>
+                          <button onClick={() => escalar(it, c)} style={{ ...UI.btn, padding: '2px 8px', fontSize: 11, background: c.de_folga ? '#15803d' : '#b45309', color: '#fff', borderColor: 'transparent' }}>Escalar</button>
+                        </div>
+                      ))}
+                    </> : <span style={{ color: CORES.fraco }}>Ninguém livre pra cobrir — ajuste manual na grade.</span>)}
+                </div>}
+              </div>
+            ); })}
           </div>}
         </div>
       ))}

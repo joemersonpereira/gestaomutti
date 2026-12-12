@@ -520,4 +520,32 @@ function importarFolgas(empresaId, cidade, ano, mes, folgasPorId) {
   return { ok: true, aplicadas, pessoas: pessoas.size, foraDaEscala };
 }
 
-module.exports = { gerar, carregarGrade, salvarGrade, ajusteManual, importarFolgas, montarDias, carregar, custoTotal, demandaDia, PESOS, TRAB };
+// SUGESTÃO DE CORREÇÃO (Joe 2026-12-12): dado um buraco (loja, dia, [função]), acha quem pode cobrir.
+// Prioriza quem está de FOLGA (não abre buraco em outro lugar), com base na loja do buraco. Depois quem
+// trabalha em outra loja (abre buraco lá — avisa). Estagiário comum (mão extra) não satisfaz função.
+function sugerirCorrecao(empresaId, cidade, ano, mes, gap) {
+  const g = carregarGrade(empresaId, cidade, ano, mes);
+  if (!g || !g.payload) return { candidatos: [] };
+  const ctx = carregar(empresaId, cidade, ano, mes, g.payload.inicio || null);
+  const { pessoas, dias, lojas } = ctx;
+  const iso = gap.iso, lojaId = gap.lojaId || gap.loja, func = gap.funcao || null;
+  if (!dias.some(d => d.iso === iso) || !lojas[lojaId]) return { candidatos: [] };
+  const temFunc = p => !func || p.funcao === func || (func === 'Caixa' && p.tambemCaixa) || (func === 'Online' && p.tambemOnline);
+  const row = {}; (g.payload.cel || []).forEach(r => { row[r.id] = r; });
+  const cands = [];
+  for (const p of pessoas) {
+    if (p.estagiario && !p.cobreEfetivo) continue;      // mão extra não satisfaz função/necessidade
+    if (!temFunc(p)) continue;
+    const r = row[p.id]; if (!r) continue;
+    const cel = (r.dias || []).find(d => d.iso === iso); if (!cel || cel.manual) continue; // não mexe em travado
+    let prioridade, motivo;
+    if (cel.t === 'folga') { const naBase = p.lojaBase === lojaId; prioridade = naBase ? 1 : 2; motivo = naBase ? 'de folga · base nesta loja' : 'de folga'; }
+    else if ((cel.t === 'trab' || cel.t === 'plantao') && cel.loja !== lojaId) { prioridade = 4; motivo = 'trabalha em ' + ((lojas[cel.loja] || {}).nome || 'outra loja') + ' (abre buraco lá)'; }
+    else continue; // já nesta loja, férias ou feriado → não ajuda
+    cands.push({ colaborador_id: p.id, nome: p.nome, funcao: p.funcao || (p.volante ? 'Volante' : ''), motivo, prioridade, de_folga: cel.t === 'folga' });
+  }
+  cands.sort((a, b) => a.prioridade - b.prioridade || String(a.nome).localeCompare(String(b.nome)));
+  return { candidatos: cands.slice(0, 6), loja: lojas[lojaId].nome, lojaId, iso, funcao: func };
+}
+
+module.exports = { gerar, carregarGrade, salvarGrade, ajusteManual, importarFolgas, montarDias, carregar, custoTotal, demandaDia, sugerirCorrecao, PESOS, TRAB };
