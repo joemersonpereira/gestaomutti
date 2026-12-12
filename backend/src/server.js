@@ -297,8 +297,10 @@ setTimeout(() => {
           const fer = require('./lib/escalaFeriados');
           const folgasImp = require('./lib/escalaFolgasImport');
           const rr = require('./lib/escalaRioReal');
-          // Rio Real (loja nova): cadastra função/volante dos colaboradores ANTES de semear/regerar.
+          // Rio Real (loja nova): cadastra função/volante dos colaboradores ANTES de semear/regerar,
+          // e deriva as turmas (Abertura/Fechamento) dos horários já cadastrados em prod.
           try { rr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-riorreal-funcoes]', e.message); }
+          try { rr.semearTurmasRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-turmas]', e.message); }
           cidades.forEach(cid => {
             try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
             try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
