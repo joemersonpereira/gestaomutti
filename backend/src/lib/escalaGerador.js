@@ -136,12 +136,15 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
     p.baseDia = dias.map((d, i) => p.lotDia[i] || p.lojaBase);
   }
   // TURMAS que o gerador respeita (Joe 2026-12-12): OFICIAL (garante a faixa crucial) e OPCIONAL
-  // (bônus leve por preencher se sobra gente). Turma NORMAL não entra aqui (só gera alerta).
+  // (bônus leve por preencher se sobra gente). Turma NORMAL não entra na geração — MAS as de ESTÁGIO
+  // entram mesmo Normal, só p/ DAR HORÁRIO ao estagiário (o func 'Estágio' é ignorado no custo).
   const turmasLoja = {};
   try {
     for (const t of esc.listarTurmas(empresaId)) {
-      if (!t.ativo || !lojas[t.loja_id] || !(t.oficial || t.opcional)) continue;
+      if (!t.ativo || !lojas[t.loja_id]) continue;
       const min = t.min_func || {}; if (!Object.keys(min).some(f => min[f] > 0)) continue;
+      const temEstagio = !!min['Estágio'];
+      if (!(t.oficial || t.opcional || temEstagio)) continue;
       (turmasLoja[t.loja_id] = turmasLoja[t.loja_id] || []).push(t);
     }
   } catch { /* sem turmas */ }

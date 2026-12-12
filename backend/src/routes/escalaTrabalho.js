@@ -99,6 +99,7 @@ router.get('/grade', (req, res) => ok(res, () => {
   // é entrega. Processo os especialistas (com função) antes dos genéricos, pra ficarem com a vaga certa.
   const vols = cel.filter(c => c.volante).sort((a, b) => (a.funcao ? 0 : 1) - (b.funcao ? 0 : 1));
   const motoCobriu = new Set(); // 'iso|nomeEntregador' coberto por um motoboy → não vira moto-táxi
+  const cobertoPor = {};        // iso -> { nomeDeFolga: nomeDoVolante } — p/ mostrar quem substitui na folga
   for (const c of vols) {
     const minhaFunc = c.funcao, souMoto = minhaFunc === 'Entregador';
     for (const d of (c.dias || [])) {
@@ -108,8 +109,17 @@ router.get('/grade', (req, res) => ok(res, () => {
       if (idx < 0) idx = souMoto ? (fila.length ? 0 : -1)                            // motoboy sem entrega: último caso cobre qualquer um
                                  : fila.findIndex(f => f.funcao !== 'Entregador');   // (b)(c) genérico: 1ª não-entrega
       if (idx >= 0 && idx < fila.length) { const cobre = fila.splice(idx, 1)[0]; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || '';
+        (cobertoPor[d.iso] = cobertoPor[d.iso] || {})[cobre.nome] = c.nome; // quem está de folga → quem cobre
         if (cobre.funcao === 'Entregador') motoCobriu.add(d.iso + '|' + cobre.nome); }
       else d.semCobertura = true;           // nada compatível → sem horário fixo (folga de entrega fica pro moto-táxi)
+    }
+  }
+  // marca NA FOLGA de quem foi coberto quem o substitui (Joe 2026-12-12): "↪ coberto por Fulano".
+  for (const c of cel) {
+    for (const d of (c.dias || [])) {
+      if (d.t !== 'folga') continue;
+      const por = cobertoPor[d.iso] && cobertoPor[d.iso][c.nome];
+      if (por) d.cobertoPor = por;
     }
   }
 
@@ -122,14 +132,19 @@ router.get('/grade', (req, res) => ok(res, () => {
     let colab = []; try { colab = esc.listarPessoas(emp(req), a.cidade).filter(p => p.moto_taxi).map(p => ({ nome: p.nome, loja_id: p.loja_base_id })); } catch { /* sem pessoas */ }
     return base.concat(colab);
   })();
-  const rr = {};
+  // Cada moto-táxi cobre NO MÁXIMO 1 entregador por DIA (Joe 2026-12-12: impossível o mesmo cobrir 3 no
+  // mesmo domingo). Esgotado o pool do dia, o excedente vira "Moto-táxi" genérico (= contratar outro).
+  const usadoDia = {}; // iso -> Set(nomes de moto-táxi já usados naquele dia)
   for (const c of cel) {
     if (c.funcao !== 'Entregador' || c.estagiario) continue;
     for (const d of (c.dias || [])) {
       if (d.t !== 'folga' || motoCobriu.has(d.iso + '|' + c.nome)) continue;
-      const pool = (() => { const esp = motos.filter(m => m.loja_id === c.lojaBase); return esp.length ? esp : motos.filter(m => !m.loja_id); })();
-      if (pool.length) { const k = c.lojaBase || '_'; rr[k] = rr[k] || 0; d.motoTaxi = pool[rr[k] % pool.length].nome; rr[k]++; }
-      else d.motoTaxi = ''; // sem cadastro → marcador genérico "Moto-táxi"
+      const esp = motos.filter(m => m.loja_id === c.lojaBase);
+      const pool = esp.length ? esp : motos.filter(m => !m.loja_id);
+      const usados = usadoDia[d.iso] = usadoDia[d.iso] || new Set();
+      const livre = pool.find(m => !usados.has(m.nome));
+      if (livre) { d.motoTaxi = livre.nome; usados.add(livre.nome); }
+      else d.motoTaxi = ''; // sem moto-táxi livre no dia (ou sem cadastro) → genérico "Moto-táxi"
     }
   }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };

@@ -571,7 +571,8 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
                     </td>
                     {dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
                       let bg = '#f8fafc', fg = '#94a3b8', txt = 'Folga', outra = null;
-                      if (c.t === 'folga' && c.motoTaxi != null) outra = '🏍️ ' + (c.motoTaxi || 'Moto-táxi');
+                      if (c.t === 'folga' && c.cobertoPor) outra = '↪ coberto por ' + String(c.cobertoPor).split(' ').slice(0, 2).join(' ');
+                      else if (c.t === 'folga' && c.motoTaxi != null) outra = '🏍️ ' + (c.motoTaxi || 'Moto-táxi');
                       if (c.t === 'fe') { bg = '#eff6ff'; fg = '#1d4ed8'; txt = 'Férias'; }
                       else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
                       else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc;
