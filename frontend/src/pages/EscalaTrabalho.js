@@ -19,36 +19,38 @@ function quadroHTML(grade, al, corLoja, alvo) {
   const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
   const TRAB = c => c && (c.t === 'trab' || c.t === 'plantao');
   const semanas = []; { let cur = null; (grade.dias || []).forEach((d, i) => { if (d.dow === 0 || !cur) { cur = []; semanas.push(cur); } cur.push({ ...d, _idx: i }); }); }
-  const janela = (p, c) => {
-    if (c.t === 'plantao') return p.horario || 'plantão';
-    if (p.volante) return c.cobreHorario || (c.semCobertura ? '—' : (lojaAp[c.loja] || ''));
-    return p.horario || (lojaAp[c.loja] || '');
+  // faixa de horário (turno) da pessoa — chave de agrupamento do quadro
+  const faixaDaPessoa = (p) => {
+    if (p.horario && String(p.horario).trim()) return String(p.horario).trim();
+    if (p.estagiario) return p.disponibilidade ? ('Estágio · ' + p.disponibilidade) : 'Estágio (horário livre)';
+    if (p.volante) return 'Volante (cobre folgas)';
+    return 'Sem horário fixo';
   };
-  const lojaDaSemana = (p, dias) => { const cnt = {}; let best = null, bn = 0; dias.forEach(d => { const c = (p.dias || [])[d._idx]; if (TRAB(c) && c.loja) { cnt[c.loja] = (cnt[c.loja] || 0) + 1; if (cnt[c.loja] > bn) { bn = cnt[c.loja]; best = c.loja; } } }); return best || p.lojaBase || ((grade.lojas[0] || {}).id); };
+  const firstMin = s => { const m = /(\d{1,2}):(\d{2})/.exec(s || ''); return m ? (+m[1]) * 60 + (+m[2]) : 99999; };
   const semSecao = (dias, idx) => {
     const im = dias.filter(d => d.noMes);
-    const faixa = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
-    const blocos = {}; (grade.cel || []).forEach(p => { const l = lojaDaSemana(p, dias); (blocos[l] = blocos[l] || []).push(p); });
-    const lojas = (grade.lojas || []).map(l => l.id).filter(id => blocos[id]);
+    const faixaTit = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
+    const blocos = {}; (grade.cel || []).forEach(p => { const k = faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
+    const chaves = Object.keys(blocos).sort((a, b) => firstMin(a) - firstMin(b) || a.localeCompare(b));
     const ths = dias.map(d => `<th class="${d.dow === 6 ? 'dom' : ''}"><div class="dw">${SEM[d.dow]}</div><div class="dn">${diaNum(d.iso)}</div></th>`).join('');
-    const sec = lojas.map(lid => {
-      const cor = corLoja[lid] || '#0E7C5A';
-      const gente = blocos[lid].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+    const sec = chaves.map((k, ki) => {
+      const cor = LOJA_CORES[ki % LOJA_CORES.length];
+      const gente = blocos[k].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
       const linhas = gente.map(p => {
         const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
           if (c.t === 'fe') return '<td class="fe">Férias</td>';
           if (c.t === 'fer') return '<td class="fer">Feriado</td>';
           if (!TRAB(c)) return '<td class="folga">Folga</td>';
-          const cc = corLoja[c.loja] || cor; const outra = c.loja !== lid ? `<div class="outra">↪ ${esc(lojaAp[c.loja])}</div>` : '';
-          return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(janela(p, c))}</span>${outra}</td>`;
+          const cc = corLoja[c.loja] || cor;
+          return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span></td>`;
         }).join('');
         const nome = esc(String(p.nome).split(' ').slice(0, 2).join(' '));
         const pap = esc(p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : '')));
         return `<tr><td class="nome">${nome} <span class="pap">${pap}</span></td>${tds}</tr>`;
       }).join('');
-      return `<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">${esc(lojaAp[lid])} · ${gente.length}</td></tr>${linhas}`;
+      return `<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">🕐 ${esc(k)} · ${gente.length}</td></tr>${linhas}`;
     }).join('');
-    return `<div class="sem"><h2>Semana ${idx + 1} · ${faixa}</h2><table class="grade"><thead><tr><th class="nomeh">Colaborador</th>${ths}</tr></thead><tbody>${sec}</tbody></table></div>`;
+    return `<div class="sem"><h2>Semana ${idx + 1} · ${faixaTit}</h2><div class="legenda">Agrupado por faixa de horário · cada célula = a loja em que a pessoa trabalha naquele dia (cor = loja).</div><table class="grade"><thead><tr><th class="nomeh">Colaborador</th>${ths}</tr></thead><tbody>${sec}</tbody></table></div>`;
   };
   const corpo = semanas.map((w, i) => semSecao(w, i)).join('');
   const alHtml = (al && al.alertas && al.alertas.length)
@@ -61,6 +63,7 @@ function quadroHTML(grade, al, corLoja, alvo) {
     .top h1{font-size:17px;margin:0;color:#0E7C5A} .top .sub{font-size:11px;color:#475569}
     .noprint{margin-bottom:12px} .noprint button{background:#0E7C5A;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
     .sem{margin-bottom:16px;page-break-inside:avoid} .sem h2{font-size:13px;color:#0E7C5A;margin:0 0 6px}
+    .legenda{font-size:9px;color:#64748b;margin:0 0 4px}
     table.grade{width:100%;border-collapse:collapse;font-size:10px} table.grade th,table.grade td{border:1px solid #e5e7eb;padding:3px 4px;text-align:center;vertical-align:middle}
     table.grade th{background:#f1f5f9;color:#475569} th.dom{background:#fff7ed} th.nomeh,td.nome{text-align:left;min-width:120px}
     .dw{font-size:8px;color:#94a3b8} .dn{font-weight:700} td.nome{font-weight:600} .pap{font-size:8px;color:#94a3b8;margin-left:3px}
@@ -462,6 +465,7 @@ function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, on
 // DIA (loja diferente do bloco = "em outra loja", com etiqueta ↪). Navega por semana e filtra por loja.
 function GrupoView({ grade, corLoja, fLoja = '' }) {
   const [sem, setSem] = useState(0);
+  const [modo, setModo] = useState('faixa'); // 'faixa' | 'loja' — como agrupar a visão Grupo
   const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
   const semanas = useMemo(() => {
     const out = []; let cur = null;
@@ -477,8 +481,24 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
     dias.forEach(d => { const c = (p.dias || [])[d._idx]; if (TRAB(c) && c.loja) { cnt[c.loja] = (cnt[c.loja] || 0) + 1; if (cnt[c.loja] > bestN) { bestN = cnt[c.loja]; best = c.loja; } } });
     return best || p.lojaBase || ((grade.lojas[0] || {}).id);
   };
-  const blocos = {}; (grade.cel || []).forEach(p => { const l = lojaDaSemana(p); (blocos[l] = blocos[l] || []).push(p); });
-  const ordemLojas = (grade.lojas || []).map(l => l.id).filter(id => blocos[id] && (!fLoja || id === fLoja));
+  // faixa de horário (turno) da pessoa — chave de agrupamento no modo "Faixa"
+  const faixaDaPessoa = (p) => {
+    if (p.horario && String(p.horario).trim()) return String(p.horario).trim();
+    if (p.estagiario) return p.disponibilidade ? ('Estágio · ' + p.disponibilidade) : 'Estágio (horário livre)';
+    if (p.volante) return 'Volante (cobre folgas)';
+    return 'Sem horário fixo';
+  };
+  const firstMin = s => { const m = /(\d{1,2}):(\d{2})/.exec(s || ''); return m ? (+m[1]) * 60 + (+m[2]) : 99999; };
+  const porFaixa = modo === 'faixa';
+  const blocos = {};
+  (grade.cel || []).forEach(p => {
+    if (fLoja && lojaDaSemana(p) !== fLoja) return; // respeita o filtro "Ver por loja"
+    const k = porFaixa ? faixaDaPessoa(p) : lojaDaSemana(p);
+    (blocos[k] = blocos[k] || []).push(p);
+  });
+  const ordem = porFaixa
+    ? Object.keys(blocos).sort((a, b) => firstMin(a) - firstMin(b) || a.localeCompare(b))
+    : (grade.lojas || []).map(l => l.id).filter(id => blocos[id]);
   const papelTxt = (p) => p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : ''));
   const janela = (p, c) => {
     if (c.t === 'plantao') return p.horario || 'plantão';
@@ -491,8 +511,13 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
         {semanas.map((wk, i) => { const im = wk.filter(d => d.noMes); const r = im.length ? `${diaNum(im[0].iso)}–${diaNum(im[im.length - 1].iso)}` : ''; return (
           <button key={i} onClick={() => setSem(i)} style={{ border: `1px solid ${i === si ? CORES.marca : CORES.bordaInp}`, background: i === si ? CORES.marca : '#fff', color: i === si ? '#fff' : CORES.suave, borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Sem {i + 1}<span style={{ fontWeight: 500, opacity: .85 }}> · {r}</span></button>
         ); })}
+        <div style={{ display: 'inline-flex', border: `1px solid ${CORES.bordaInp}`, borderRadius: 8, overflow: 'hidden' }}>
+          {[['faixa', '🕐 Faixa de horário'], ['loja', '🏪 Loja']].map(([k, lbl]) => (
+            <button key={k} onClick={() => setModo(k)} style={{ border: 'none', padding: '5px 11px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', background: modo === k ? CORES.marca : '#fff', color: modo === k ? '#fff' : CORES.suave }}>{lbl}</button>
+          ))}
+        </div>
         <span style={{ flex: 1 }} />
-        <span style={{ fontSize: 11, color: CORES.suave, maxWidth: 360, textAlign: 'right' }}>Cada pessoa aparece no bloco da loja onde mais trabalha na semana; a cor da célula é a loja do dia (↪ = cobrindo outra loja).</span>
+        <span style={{ fontSize: 11, color: CORES.suave, maxWidth: 330, textAlign: 'right' }}>{porFaixa ? 'Agrupado pela faixa de horário; cada célula mostra a loja onde a pessoa trabalha no dia (cor = loja).' : 'Agrupado pela loja onde mais trabalha; a célula mostra o horário. ↪ = nesse dia trabalha na loja indicada.'}</span>
       </div>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
         <thead>
@@ -507,12 +532,13 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
           </tr>
         </thead>
         <tbody>
-          {ordemLojas.length === 0 && <tr><td colSpan={dias.length + 1} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém aparece nesta semana.</td></tr>}
-          {ordemLojas.map(lid => { const cor = corLoja[lid] || CORES.marca;
-            const gente = blocos[lid].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+          {ordem.length === 0 && <tr><td colSpan={dias.length + 1} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém aparece nesta semana.</td></tr>}
+          {ordem.map((k, ki) => { const cor = porFaixa ? LOJA_CORES[ki % LOJA_CORES.length] : (corLoja[k] || CORES.marca);
+            const titulo = porFaixa ? ('🕐 ' + k) : lojaAp[k];
+            const gente = blocos[k].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
             return (
-              <React.Fragment key={lid}>
-                <tr><td colSpan={dias.length + 1} style={{ background: cor + '16', color: cor, fontWeight: 800, padding: '6px 10px', fontSize: 12.5, borderTop: `2px solid ${cor}` }}>{lojaAp[lid]} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></td></tr>
+              <React.Fragment key={k}>
+                <tr><td colSpan={dias.length + 1} style={{ background: cor + '16', color: cor, fontWeight: 800, padding: '6px 10px', fontSize: 12.5, borderTop: `2px solid ${cor}` }}>{titulo} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></td></tr>
                 {gente.map(p => (
                   <tr key={p.id} style={{ borderTop: '1px solid #f1f3f5' }}>
                     <td style={{ ...UI.td, position: 'sticky', left: 0, background: '#fff', zIndex: 1, fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>
@@ -523,7 +549,9 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
                       let bg = '#f8fafc', fg = '#94a3b8', txt = 'Folga', outra = null;
                       if (c.t === 'fe') { bg = '#eff6ff'; fg = '#1d4ed8'; txt = 'Férias'; }
                       else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
-                      else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc; txt = (c.t === 'plantao' ? '$ ' : '') + janela(p, c); if (c.loja !== lid) outra = lojaAp[c.loja]; }
+                      else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc;
+                        if (porFaixa) { txt = (c.t === 'plantao' ? '$ ' : '') + (lojaAp[c.loja] || '—'); }
+                        else { txt = (c.t === 'plantao' ? '$ ' : '') + janela(p, c); if (c.loja !== k) outra = lojaAp[c.loja]; } }
                       return (
                         <td key={d._idx} style={{ ...UI.td, textAlign: 'center', padding: 2, opacity: d.noMes ? 1 : .5 }}>
                           <div style={{ background: bg, color: fg, fontWeight: 700, fontSize: 10.5, lineHeight: 1.25, padding: '5px 4px', borderRadius: 5, minHeight: 20 }}>
@@ -984,8 +1012,10 @@ function TurnosTimeline({ loja, turmas }) {
   const abertos = [0, 1, 2, 3, 4, 5, 6].filter(d => cfg.abre && cfg.abre[d]);
   const aberturas = abertos.map(d => toMin(cfg.abertura[d])).filter(x => x != null);
   const fechamentos = abertos.map(d => toMin(cfg.fechamento[d])).filter(x => x != null);
-  const tMin = turmas.map(t => toMin(t.inicio)).filter(x => x != null);
-  const tMax = turmas.map(t => toMin(t.fim)).filter(x => x != null);
+  const faixasDe = t => (t.faixas && t.faixas.length) ? t.faixas : [{ inicio: t.inicio, fim: t.fim }];
+  const allFx = turmas.flatMap(faixasDe);
+  const tMin = allFx.map(f => toMin(f.inicio)).filter(x => x != null);
+  const tMax = allFx.map(f => toMin(f.fim)).filter(x => x != null);
   if (!aberturas.length && !tMin.length) return null;
   let a = Math.min(...aberturas, ...tMin); let b = Math.max(...fechamentos, ...tMax);
   if (!isFinite(a) || !isFinite(b) || b <= a) { a = 6 * 60; b = 22 * 60; }
@@ -997,7 +1027,7 @@ function TurnosTimeline({ loja, turmas }) {
       <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 2 }}>🕐 {loja.apelido || loja.nome} — horário de funcionamento e turnos</div>
       <div style={{ fontSize: 11, color: CORES.suave, marginBottom: 10 }}>A barra azul-clara é o horário que a loja abre; os blocos coloridos são os turnos (o número é quantas pessoas no turno). <b>Buraco claro dentro do azul = faixa do dia sem turno cobrindo.</b></div>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
-        {turmas.map((t, i) => <span key={t.id || i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}><span style={{ width: 11, height: 11, borderRadius: 3, background: LOJA_CORES[i % LOJA_CORES.length] }} />{t.nome || 'turno'} <span style={{ color: CORES.suave }}>{t.inicio}–{t.fim} · <b>{totalMin(t)}</b> pessoa(s)</span></span>)}
+        {turmas.map((t, i) => <span key={t.id || i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}><span style={{ width: 11, height: 11, borderRadius: 3, background: LOJA_CORES[i % LOJA_CORES.length], opacity: t.opcional ? .5 : 1 }} />{t.nome || 'turno'} <span style={{ color: CORES.suave }}>{faixasDe(t).map(f => `${f.inicio}–${f.fim}`).join(' + ')} · <b>{totalMin(t)}</b>{t.opcional ? ' · opc.' : ''}</span></span>)}
         {!turmas.length && <span style={{ fontSize: 11, color: CORES.suave }}>Sem turnos ainda — crie abaixo e eles aparecem aqui.</span>}
       </div>
       <div style={{ position: 'relative', height: 13, marginLeft: 42 }}>
@@ -1010,9 +1040,9 @@ function TurnosTimeline({ loja, turmas }) {
             <span style={{ width: 36, fontSize: 11, fontWeight: 700, color: abre ? CORES.texto : CORES.fraco }}>{SEM[d]}</span>
             <div style={{ position: 'relative', flex: 1, height: 20, background: '#eef2f6', borderRadius: 4, overflow: 'hidden' }}>
               {abre && oa != null && of != null && <div title={`Aberta ${fmt(oa)}–${fmt(of)}`} style={{ position: 'absolute', left: pct(oa) + '%', width: (pct(of) - pct(oa)) + '%', top: 0, bottom: 0, background: '#dbeafe' }} />}
-              {abre && turmas.map((t, i) => { if (!(t.dias && t.dias[d])) return null; const ti = toMin(t.inicio), tf = toMin(t.fim); if (ti == null || tf == null) return null; const cor = LOJA_CORES[i % LOJA_CORES.length]; return (
-                <div key={t.id || i} title={`${t.nome}: ${t.inicio}–${t.fim} · ${totalMin(t)} pessoa(s)`} style={{ position: 'absolute', left: pct(ti) + '%', width: Math.max(1.5, pct(tf) - pct(ti)) + '%', top: 2, bottom: 2, background: cor + 'dd', borderRadius: 3, color: '#fff', fontSize: 9.5, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{totalMin(t) || ''}</div>
-              ); })}
+              {abre && turmas.map((t, i) => { if (!(t.dias && t.dias[d])) return null; const cor = LOJA_CORES[i % LOJA_CORES.length]; return faixasDe(t).map((f, fi) => { const ti = toMin(f.inicio), tf = toMin(f.fim); if (ti == null || tf == null) return null; return (
+                <div key={(t.id || i) + '-' + fi} title={`${t.nome}: ${f.inicio}–${f.fim} · ${totalMin(t)} pessoa(s)${t.opcional ? ' · opcional (extra)' : ''}`} style={{ position: 'absolute', left: pct(ti) + '%', width: Math.max(1.5, pct(tf) - pct(ti)) + '%', top: 2, bottom: 2, background: cor + (t.opcional ? '55' : 'dd'), border: t.opcional ? `1px dashed ${cor}` : 'none', borderRadius: 3, color: t.opcional ? cor : '#fff', fontSize: 9.5, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{totalMin(t) || ''}</div>
+              ); }); })}
               {!abre && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9.5, color: CORES.fraco }}>fechada</div>}
             </div>
           </div>
@@ -1051,7 +1081,11 @@ function CadTurmas({ API, cidade, opc }) {
   const updT = (idx, k, v) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, [k]: v, _dirty: true } : t));
   const updMin = (idx, func, v) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, min_func: { ...t.min_func, [func]: v }, _dirty: true } : t));
   const toggleDia = (idx, d) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const dias = t.dias.slice(); dias[d] = dias[d] ? 0 : 1; return { ...t, dias, _dirty: true }; }));
-  const nova = () => setTurmas(ts => [...ts, { nome: '', inicio: '07:00', fim: '13:00', dias: [1, 1, 1, 1, 1, 1, 0], min_func: {}, _novo: true, _dirty: true }]);
+  const updFaixa = (idx, fi, k, v) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, faixas: (t.faixas || []).map((f, j) => j === fi ? { ...f, [k]: v } : f), _dirty: true } : t));
+  const addFaixa = (idx) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const fx = (t.faixas || []).slice(); if (fx.length >= 4) return t; const last = fx[fx.length - 1] || { inicio: '13:00', fim: '17:00' }; fx.push({ inicio: last.fim, fim: last.fim }); return { ...t, faixas: fx, _dirty: true }; }));
+  const delFaixa = (idx, fi) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const fx = (t.faixas || []).filter((_, j) => j !== fi); return { ...t, faixas: fx.length ? fx : [{ inicio: '07:00', fim: '13:00' }], _dirty: true }; }));
+  const toggleOpcional = (idx) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, opcional: !t.opcional, _dirty: true } : t));
+  const nova = () => setTurmas(ts => [...ts, { nome: '', faixas: [{ inicio: '07:00', fim: '13:00' }], opcional: false, dias: [1, 1, 1, 1, 1, 1, 0], min_func: {}, _novo: true, _dirty: true }]);
   const salvar = (t) => { const { _dirty, _novo, ...rest } = t; API.post('/escala-trabalho/turmas', { ...rest, loja_id: lojaSel }).then(() => carregarTurmas(lojaSel)).catch(e => alert(e.response?.data?.erro || 'Erro')); };
   const excluir = (t) => { if (t._novo) { setTurmas(ts => ts.filter(x => x !== t)); return; } if (!window.confirm('Excluir a turma "' + t.nome + '"?')) return; API.delete('/escala-trabalho/turmas/' + t.id).then(() => carregarTurmas(lojaSel)).catch(() => {}); };
 
@@ -1086,10 +1120,20 @@ function CadTurmas({ API, cidade, opc }) {
                 <button onClick={() => salvar(t)} style={{ ...UI.btn, padding: '5px 10px', fontSize: 12, ...(t._dirty ? { background: CORES.marca, color: '#fff', borderColor: CORES.marca } : { color: CORES.fraco }) }}>{t._dirty ? '✓ Salvar' : 'Salvo'}</button>
                 <button onClick={() => excluir(t)} title="Excluir turma" style={{ ...UI.btn, padding: '5px 8px', fontSize: 12, color: '#b91c1c' }}>🗑</button>
               </div>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginBottom: 8 }}>
-                <Fld lbl="Início"><input type="time" style={selInp} value={t.inicio} onChange={e => updT(idx, 'inicio', e.target.value)} /></Fld>
-                <Fld lbl="Fim"><input type="time" style={selInp} value={t.fim} onChange={e => updT(idx, 'fim', e.target.value)} /></Fld>
-              </div>
+              <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, marginBottom: 3 }}>Faixas de horário <span style={{ fontWeight: 400 }}>(até 4 — ex.: manhã + tarde com intervalo)</span></div>
+              {(t.faixas || []).map((f, fi) => (
+                <div key={fi} style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 5 }}>
+                  <input type="time" style={{ ...selInp, width: 95 }} value={f.inicio} onChange={e => updFaixa(idx, fi, 'inicio', e.target.value)} />
+                  <span style={{ color: CORES.fraco, fontSize: 11 }}>às</span>
+                  <input type="time" style={{ ...selInp, width: 95 }} value={f.fim} onChange={e => updFaixa(idx, fi, 'fim', e.target.value)} />
+                  {(t.faixas || []).length > 1 && <button onClick={() => delFaixa(idx, fi)} title="Remover faixa" style={{ ...UI.btn, padding: '3px 8px', fontSize: 13, color: '#b91c1c' }}>×</button>}
+                </div>
+              ))}
+              {(t.faixas || []).length < 4 && <button onClick={() => addFaixa(idx)} style={{ ...UI.btn, padding: '3px 9px', fontSize: 11, marginBottom: 8 }}>+ faixa de horário</button>}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: CORES.suave, margin: '2px 0 8px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!t.opcional} onChange={() => toggleOpcional(idx)} />
+                <span>Turma <b>opcional</b> (extra) — não entra no mínimo; só preenche se sobrar gente.</span>
+              </label>
               <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, marginBottom: 3 }}>Dias</div>
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
                 {SEM.map((d, di) => <Pill key={d} on={!!t.dias[di]} onClick={() => toggleDia(idx, di)}>{d}</Pill>)}

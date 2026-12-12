@@ -313,29 +313,51 @@ function parseDias(j) { try { const a = JSON.parse(j); return Array.isArray(a) &
 function parseMinFunc(j) { try { const o = JSON.parse(j); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; } catch { return {}; } }
 const hNum = s => { const m = String(s || '').match(/(\d{1,2})/); return m ? Math.min(23, Math.max(0, Number(m[1]))) : 0; };
 
+// Faixas de horário da turma (até 4). faixas_json tem prioridade; senão cai no inicio/fim legado.
+function parseFaixas(j, inicio, fim) {
+  try {
+    const a = JSON.parse(j);
+    if (Array.isArray(a) && a.length) {
+      const out = a.filter(x => x && x.inicio && x.fim).slice(0, 4).map(x => ({ inicio: String(x.inicio), fim: String(x.fim) }));
+      if (out.length) return out;
+    }
+  } catch { /* usa o legado */ }
+  return (inicio && fim) ? [{ inicio, fim }] : [];
+}
 function listarTurmas(empresaId, lojaId) {
   const where = lojaId ? ' AND loja_id=?' : '';
   const params = lojaId ? [empresaId, lojaId] : [empresaId];
   return db.prepare(`SELECT * FROM esc_turma WHERE empresa_id=?${where} ORDER BY loja_id, ordem, inicio`).all(...params)
     .map(r => ({
       id: r.id, loja_id: r.loja_id, nome: r.nome, inicio: r.inicio, fim: r.fim,
+      faixas: parseFaixas(r.faixas_json, r.inicio, r.fim),
+      opcional: r.opcional == null ? false : !!r.opcional,
       dias: parseDias(r.dias_json), min_func: parseMinFunc(r.min_func_json),
       ordem: r.ordem || 0, ativo: r.ativo == null ? true : !!r.ativo,
     }));
 }
 function salvarTurma(empresaId, b) {
   b = b || {};
-  if (!b.loja_id || !b.nome || !b.inicio || !b.fim) throw new Error('Informe loja, nome, início e fim.');
+  if (!b.loja_id || !b.nome) throw new Error('Informe loja e nome da turma.');
+  // faixas (até 4); compat: aceita inicio/fim soltos como faixa única
+  let faixas = Array.isArray(b.faixas)
+    ? b.faixas.filter(f => f && f.inicio && f.fim).slice(0, 4).map(f => ({ inicio: String(f.inicio), fim: String(f.fim) }))
+    : [];
+  if (!faixas.length && b.inicio && b.fim) faixas = [{ inicio: String(b.inicio), fim: String(b.fim) }];
+  if (!faixas.length) throw new Error('Informe ao menos uma faixa de horário (início e fim).');
+  const inicio = faixas[0].inicio, fim = faixas[faixas.length - 1].fim; // span do dia (compat com código antigo)
+  const faixasJson = JSON.stringify(faixas);
+  const opcional = b.opcional === true || b.opcional === 1 ? 1 : 0;
   const dias = JSON.stringify((Array.isArray(b.dias) ? b.dias : [1, 1, 1, 1, 1, 1, 0]).slice(0, 7).map(x => x ? 1 : 0));
   const minFunc = {}; const mf = b.min_func || {};
   Object.keys(mf).forEach(k => { const n = Number(mf[k]); if (n > 0) minFunc[k] = Math.round(n); });
   if (b.id) {
-    db.prepare(`UPDATE esc_turma SET loja_id=?, nome=?, inicio=?, fim=?, dias_json=?, min_func_json=?, ordem=?, ativo=?, atualizado_em=datetime('now') WHERE id=? AND empresa_id=?`)
-      .run(b.loja_id, String(b.nome).trim(), b.inicio, b.fim, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1, b.id, empresaId);
+    db.prepare(`UPDATE esc_turma SET loja_id=?, nome=?, inicio=?, fim=?, faixas_json=?, opcional=?, dias_json=?, min_func_json=?, ordem=?, ativo=?, atualizado_em=datetime('now') WHERE id=? AND empresa_id=?`)
+      .run(b.loja_id, String(b.nome).trim(), inicio, fim, faixasJson, opcional, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1, b.id, empresaId);
     return { ok: true, id: b.id };
   }
-  const r = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, ordem, ativo) VALUES (?,?,?,?,?,?,?,?,?)`)
-    .run(empresaId, b.loja_id, String(b.nome).trim(), b.inicio, b.fim, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1);
+  const r = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, faixas_json, opcional, dias_json, min_func_json, ordem, ativo) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(empresaId, b.loja_id, String(b.nome).trim(), inicio, fim, faixasJson, opcional, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1);
   return { ok: true, id: r.lastInsertRowid };
 }
 function excluirTurma(empresaId, id) {

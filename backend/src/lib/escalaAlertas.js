@@ -83,21 +83,26 @@ function alertas(empresaId, cidade, ano, mes) {
     for (const lid of Object.keys(turmasPorLoja)) {
       const dem = gen.demandaDia(lojas[lid], dias[di], feriados); if (!dem.abre) continue;
       for (const t of turmasPorLoja[lid]) {
+        if (t.opcional) continue; // turma OPCIONAL (extra): não entra no mínimo nem gera alerta
         if (!t.dias[dow]) continue; // turma não vale neste dia da semana
         const min = t.min_func || {}; if (!Object.keys(min).some(f => min[f] > 0)) continue;
-        const tIni = hNum(t.inicio); const tFim = hNum(t.fim) > tIni ? hNum(t.fim) : tIni + 1;
-        const cont = {}; // função -> nº presentes na faixa
-        for (let pi = 0; pi < pessoas.length; pi++) {
-          const c = cel[pi][di]; if (!TRAB.has(c.t) || c.loja !== lid) continue;
-          const p = pessoas[pi]; if (!conta(p)) continue;
-          if (!presenteNaFaixa(p.horarioSemana, tIni, tFim)) continue;
-          if (p.funcao) cont[p.funcao] = (cont[p.funcao] || 0) + 1;
-          if (p.tambemCaixa && p.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
-          if (p.tambemOnline && p.funcao !== 'Online') cont.Online = (cont.Online || 0) + 1; // suporte/estag. que cobre o online conta na turma Online (Joe 2026-12-09)
-        }
-        for (const f of Object.keys(min)) {
-          const falta = (min[f] || 0) - (cont[f] || 0);
-          if (falta > 0) turnoDescoberto.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, turma: t.nome, funcao: f, faltam: falta });
+        const faixas = (t.faixas && t.faixas.length) ? t.faixas : [{ inicio: t.inicio, fim: t.fim }];
+        for (const fx of faixas) { // cada faixa da turma precisa do mínimo (manhã e tarde, etc.)
+          const tIni = hNum(fx.inicio); const tFim = hNum(fx.fim) > tIni ? hNum(fx.fim) : tIni + 1;
+          const cont = {}; // função -> nº presentes na faixa
+          for (let pi = 0; pi < pessoas.length; pi++) {
+            const c = cel[pi][di]; if (!TRAB.has(c.t) || c.loja !== lid) continue;
+            const p = pessoas[pi]; if (!conta(p)) continue;
+            if (!presenteNaFaixa(p.horarioSemana, tIni, tFim)) continue;
+            if (p.funcao) cont[p.funcao] = (cont[p.funcao] || 0) + 1;
+            if (p.tambemCaixa && p.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
+            if (p.tambemOnline && p.funcao !== 'Online') cont.Online = (cont.Online || 0) + 1; // suporte/estag. que cobre o online conta na turma Online (Joe 2026-12-09)
+          }
+          const turmaLbl = faixas.length > 1 ? `${t.nome} (${fx.inicio}–${fx.fim})` : t.nome;
+          for (const f of Object.keys(min)) {
+            const falta = (min[f] || 0) - (cont[f] || 0);
+            if (falta > 0) turnoDescoberto.push({ dia: dias[di].iso, dow: SEM[dow], loja: lojas[lid].nome, turma: turmaLbl, funcao: f, faltam: falta });
+          }
         }
       }
     }
