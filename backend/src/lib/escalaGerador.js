@@ -288,16 +288,19 @@ function coberturaTurmasDia(ctx, cel, di, lid, preencheExtra) {
     const horDe = t => (t.faixas || []).map(f => f.inicio + '-' + f.fim).join(' / ');
     const estagTurmas = turmas.filter(t => (t.min_func || {})['Estágio']);
     const opTurmas = turmas.filter(t => !(t.min_func || {})['Estágio']);
-    let kE = 0, kO = 0;
     for (let pi = 0; pi < pessoas.length; pi++) {
       if (usado.has(pi) || out.hor[pi]) continue;
       const cl = cel[pi][di]; if (!TRAB.has(cl.t) || cl.loja !== lid) continue;
       const p = pessoas[pi];
       if (p.horarioSemana && String(p.horarioSemana).trim()) continue;
-      if (p.disponibilidade && String(p.disponibilidade).trim()) { out.hor[pi] = String(p.disponibilidade).trim(); continue; } // estagiário/volante com janela própria
-      const pool = p.estagiario ? (estagTurmas.length ? estagTurmas : turmas) : (opTurmas.length ? opTurmas : turmas);
-      const t = pool[(p.estagiario ? kE++ : kO++) % pool.length];
-      out.hor[pi] = horDe(t);
+      if (p.disponibilidade && String(p.disponibilidade).trim()) { out.hor[pi] = String(p.disponibilidade).trim(); continue; } // janela própria (estágio/volante)
+      // ESTÁGIO (Joe 2026-12-12): NUNCA pega turma operacional (horário sem sentido, variando por dia).
+      // Só a turma de ESTÁGIO, escolhida de forma ESTÁVEL por pessoa (pi), igual todo dia. Sem turma de
+      // estágio, fica em branco → a tela mostra "🎓 estágio" (horário a definir no cadastro).
+      if (p.estagiario) { if (estagTurmas.length) out.hor[pi] = horDe(estagTurmas[pi % estagTurmas.length]); continue; }
+      // efetivo flex (sem horário): turma operacional ESTÁVEL por pessoa (pi), não rodízio por dia.
+      const pool = opTurmas.length ? opTurmas : turmas;
+      if (pool.length) out.hor[pi] = horDe(pool[pi % pool.length]);
     }
   }
   return out;
@@ -464,18 +467,23 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
     if (fe && (sitFer === 'plantao') && r < 0.34) {
       // troca descanso(fer/folga) ↔ plantão no feriado
       cel[pi][di] = TRAB.has(antes.t) ? { t: 'fer', loja: antes.loja, manual: false } : { t: 'plantao', loja: antes.loja || pessoas[pi].lojaBase, manual: false };
-    } else if (r < 0.67 && antes.t === 'trab' && abertasPorDia[di].length > 1) {
-      // muda de loja no dia — só entre lojas ABERTAS nesse dia
+    } else if (r < 0.67 && antes.t === 'trab' && pessoas[pi].volante && abertasPorDia[di].length > 1) {
+      // muda de loja no dia — SÓ VOLANTE cruza de loja (Joe 2026-12-12: não-volante fica preso à base/lotação).
       const outras = abertasPorDia[di].filter(l => l !== antes.loja);
       if (!outras.length) { T *= cool; continue; }
       cel[pi][di] = { t: 'trab', loja: outras[rnd(outras.length)], manual: false };
     } else {
-      // alterna folga ↔ trabalho — trabalho só em loja aberta (base se abrir; senão outra aberta)
+      // alterna folga ↔ trabalho — trabalho só em loja aberta
       if (TRAB.has(antes.t)) cel[pi][di] = { t: 'folga', loja: null, manual: false };
       else if (antes.t === 'folga') {
         const abertas = abertasPorDia[di]; if (!abertas.length) { T *= cool; continue; }
         const base = (pessoas[pi].baseDia && pessoas[pi].baseDia[di]) || pessoas[pi].lojaBase;
-        cel[pi][di] = { t: 'trab', loja: (base && abertas.includes(base)) ? base : abertas[rnd(abertas.length)], manual: false };
+        const baseAberta = base && abertas.includes(base);
+        // NÃO-VOLANTE fica na BASE/LOTAÇÃO (para o empréstimo entre lojas). Base fechada no dia → continua
+        // folga (não vai pra outra loja). Volante pode flutuar pra qualquer loja aberta.
+        if (pessoas[pi].volante) cel[pi][di] = { t: 'trab', loja: baseAberta ? base : abertas[rnd(abertas.length)], manual: false };
+        else if (baseAberta) cel[pi][di] = { t: 'trab', loja: base, manual: false };
+        else { T *= cool; continue; }
       } else { T *= cool; continue; } // fer sem plantão: não mexe
     }
     const delta = parcial(pi, di) - custoAntes;
@@ -500,6 +508,17 @@ function montarPayload(ctx, cel) {
       const cob = coberturaTurmasDia(ctx, cel, di, lid, true);
       for (const pi of Object.keys(cob.hor)) horG[pi][di] = cob.hor[pi];
     }
+  }
+  // ESTABILIZA o horário (Joe 2026-12-12): quem não tem horário fixo preenchia turmas diferentes a cada
+  // dia → horário "sem sentido" variando. Agora usa o MAIS COMUM em todos os dias. Volante fica de fora
+  // (ele assume de propósito o horário de quem cobre, que muda).
+  for (let pi = 0; pi < ctx.pessoas.length; pi++) {
+    const p = ctx.pessoas[pi];
+    if (p.volante || (p.horarioSemana && String(p.horarioSemana).trim())) continue;
+    const cnt = {}; for (let di = 0; di < ctx.dias.length; di++) { const h = horG[pi][di]; if (h) cnt[h] = (cnt[h] || 0) + 1; }
+    const chaves = Object.keys(cnt); if (chaves.length <= 1) continue;
+    const mode = chaves.sort((a, b) => cnt[b] - cnt[a])[0];
+    for (let di = 0; di < ctx.dias.length; di++) if (horG[pi][di]) horG[pi][di] = mode;
   }
   return {
     cidade: ctx.lojasArr[0] ? ctx.lojasArr[0].cidade : '',

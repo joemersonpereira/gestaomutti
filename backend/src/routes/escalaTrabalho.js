@@ -171,13 +171,40 @@ router.get('/grade', (req, res) => ok(res, () => {
       else { d.t = 'folga'; d.loja = null; d.semCobertura = false; } // base fechada → folga (sem cobrir ninguém)
     }
   }
-  // ALERTA de folga SEM SUBSTITUTO (Joe 2026-12-12): efetivo de folga que ninguém cobriu (nem volante,
-  // nem moto-táxi) ganha um "❓" — MAS só se a loja-base dele ABRE nesse dia. Estagiário/volante não contam.
+  // ALERTA de folga SEM SUBSTITUTO (Joe 2026-12-12): NÃO é toda folga de descanso — só quando a folga
+  // deixa a FUNÇÃO abaixo do mínimo da turma OFICIAL naquele dia/loja (buraco real). Ex.: no domingo a
+  // loja abre com time pequeno e a maioria folga — isso é normal, não dispara ❓.
+  let turmasOf = []; try { turmasOf = esc.listarTurmas(emp(req)).filter(t => t.ativo && t.oficial); } catch { /* sem turmas */ }
+  const dowByIso = {}; (g.payload.dias || []).forEach(d => { dowByIso[d.iso] = d.dow; });
+  // needed[loja][dow][funcao] = soma dos mínimos das turmas oficiais ativas nesse dia-da-semana
+  const needed = {};
+  for (const t of turmasOf) {
+    const td = Array.isArray(t.dias) ? t.dias : []; const mf = t.min_func || {};
+    for (let dw = 0; dw < 7; dw++) { if (!td[dw]) continue;
+      for (const f of Object.keys(mf)) { if (f === 'Estágio' || !(mf[f] > 0)) continue;
+        const L = needed[t.loja_id] = needed[t.loja_id] || {}; const D = L[dw] = L[dw] || {}; D[f] = (D[f] || 0) + mf[f]; } }
+  }
+  // funções que a pessoa COBRE naquele dia (p/ contar quem está trabalhando por função)
+  const cobreFunc = (c, d) => { const fs = []; if (c.funcao) fs.push(c.funcao);
+    if (c.tambemCaixa) fs.push('Caixa'); if (c.tambemOnline) fs.push('Online');
+    if (c.volante && d.cobreFuncao) fs.push(d.cobreFuncao); return fs; };
+  // working[iso][loja][funcao] = quantos trabalham por função
+  const working = {};
+  for (const c of cel) for (const d of (c.dias || [])) { if (!TRABV.has(d.t) || !d.loja) continue;
+    const I = working[d.iso] = working[d.iso] || {}; const L = I[d.loja] = I[d.loja] || {};
+    for (const f of cobreFunc(c, d)) L[f] = (L[f] || 0) + 1; }
+  // marca só o número de folgas = o que FALTA pra bater o mínimo (não todas as folgas da função)
+  const falta = {};
   for (const c of cel) {
-    if (c.volante || c.estagiario) continue;
+    if (c.volante || c.estagiario || !c.funcao || !c.lojaBase) continue;
     for (const d of (c.dias || [])) {
-      if (d.t !== 'folga') continue;
-      if (aberta(d.iso, c.lojaBase) && !d.cobertoPor && d.motoTaxi == null) d.semSubstituto = true;
+      if (d.t !== 'folga' || d.cobertoPor || d.motoTaxi != null) continue;
+      const dw = dowByIso[d.iso]; if (dw == null) continue;
+      const need = (needed[c.lojaBase] && needed[c.lojaBase][dw] && needed[c.lojaBase][dw][c.funcao]) || 0;
+      if (!need) continue; // função não exigida nesse dia/loja → folga normal
+      const k = d.iso + '|' + c.lojaBase + '|' + c.funcao;
+      if (!(k in falta)) { const have = (working[d.iso] && working[d.iso][c.lojaBase] && working[d.iso][c.lojaBase][c.funcao]) || 0; falta[k] = Math.max(0, need - have); }
+      if (falta[k] > 0) { d.semSubstituto = true; falta[k]--; }
     }
   }
   return { temGrade: true, gerado_em: g.gerado_em, ...g.payload, cel };
