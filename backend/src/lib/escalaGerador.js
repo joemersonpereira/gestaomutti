@@ -112,11 +112,14 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
   // Vazio quando a cidade ainda não tem rodízio; aí o domingo cai no fluxo normal do otimizador.
   // FERIADOS — regra do Joe: quem trabalhou no ÚLTIMO DOMINGO trabalha o feriado na loja de PLANTÃO
   // (os demais seguem a situação da sua loja + o rodízio justo do otimizador).
-  const domingos = {}, feriadoRoster = {};
+  const domingos = {}, feriadoRoster = {}, domingosHor = {};
   try {
     const dom = require('./escalaDomingos');
     if (dom.getCfg(empresaId, cidade)) {
-      for (const d of dias) if (d.dow === 6) { const ids = dom.idsDoDomingo(empresaId, cidade, d.iso); if (ids && ids.size) domingos[d.iso] = ids; }
+      for (const d of dias) if (d.dow === 6) {
+        const ids = dom.idsDoDomingo(empresaId, cidade, d.iso); if (ids && ids.size) domingos[d.iso] = ids;
+        const hor = dom.horariosDoDomingo(empresaId, cidade, d.iso); if (hor) domingosHor[d.iso] = hor; // colabId → horário da vaga
+      }
       for (const d of dias) {
         const fe = feriados[d.iso]; if (!fe) continue;
         if (!Object.values(fe.sit).includes('plantao')) continue;   // só feriado COM loja de plantão
@@ -148,7 +151,7 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
       (turmasLoja[t.loja_id] = turmasLoja[t.loja_id] || []).push(t);
     }
   } catch { /* sem turmas */ }
-  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, feriadoRoster, turmasLoja };
+  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, domingosHor, feriadoRoster, turmasLoja };
 }
 
 // necessidade/horário efetivos de uma loja num dia (resolve feriado: normal/fechada/plantão).
@@ -515,13 +518,24 @@ function montarPayload(ctx, cel) {
   // ESTABILIZA o horário (Joe 2026-12-12): quem não tem horário fixo preenchia turmas diferentes a cada
   // dia → horário "sem sentido" variando. Agora usa o MAIS COMUM em todos os dias. Volante fica de fora
   // (ele assume de propósito o horário de quem cobre, que muda).
+  // o DOMINGO tem horário próprio (vaga do quadro) — não entra na média e não é sobrescrito por ela.
+  const ehDom = di => ctx.dias[di].dow === 6 && ctx.domingos && ctx.domingos[ctx.dias[di].iso];
   for (let pi = 0; pi < ctx.pessoas.length; pi++) {
     const p = ctx.pessoas[pi];
     if (p.volante || (p.horarioSemana && String(p.horarioSemana).trim())) continue;
-    const cnt = {}; for (let di = 0; di < ctx.dias.length; di++) { const h = horG[pi][di]; if (h) cnt[h] = (cnt[h] || 0) + 1; }
+    const cnt = {}; for (let di = 0; di < ctx.dias.length; di++) { if (ehDom(di)) continue; const h = horG[pi][di]; if (h) cnt[h] = (cnt[h] || 0) + 1; }
     const chaves = Object.keys(cnt); if (chaves.length <= 1) continue;
     const mode = chaves.sort((a, b) => cnt[b] - cnt[a])[0];
-    for (let di = 0; di < ctx.dias.length; di++) if (horG[pi][di]) horG[pi][di] = mode;
+    for (let di = 0; di < ctx.dias.length; di++) if (!ehDom(di) && horG[pi][di]) horG[pi][di] = mode;
+  }
+  // HORÁRIO DO DOMINGO (Joe 2026-12-12): cada pessoa do rodízio faz o horário da SUA vaga (quadro oficial),
+  // trabalhando no Mutti 2. Sobrepõe o horário de turma pra o domingo.
+  if (ctx.domingosHor) {
+    const idIdx = {}; ctx.pessoas.forEach((p, i) => { idIdx[String(p.id)] = i; });
+    for (let di = 0; di < ctx.dias.length; di++) {
+      const mapa = ctx.domingosHor[ctx.dias[di].iso]; if (!mapa) continue;
+      for (const id of Object.keys(mapa)) { const pi = idIdx[id]; if (pi != null && TRAB.has((cel[pi][di] || {}).t)) horG[pi][di] = mapa[id]; }
+    }
   }
   return {
     cidade: ctx.lojasArr[0] ? ctx.lojasArr[0].cidade : '',

@@ -60,6 +60,22 @@ function idsDoDomingo(empresaId, cidade, isoDom) {
   const r = rosterDomingo(empresaId, cidade, isoDom);
   return r ? new Set(r.vagas.map(v => String(v.colaborador_id))) : null;
 }
+// HORÁRIO por vaga do quadro oficial de domingo (lado direito do PDF). O domingo roda só no Mutti 2;
+// cada pessoa faz o horário da SUA vaga. Editável aqui (ou, na v2.0, coluna horario em esc_domingo_vaga).
+const HORARIO_VAGA = {
+  'Equipe 1': '08:00-11:00 / 14:00-19:30', 'Equipe 2': '08:00-14:00 / 17:00-20:00',
+  'Apoio': '08:00-13:00 / 16:30-19:30', 'Caixa 1': '08:00-11:00 / 14:00-19:30',
+  'Caixa 2': '08:00-14:00 / 17:00-20:00', 'Online 1': '08:00-11:00 / 14:00-19:30',
+  'Online 2': '08:00-14:00 / 17:00-20:00', 'Online 3': '08:00-13:00 / 14:30-17:30',
+  'Estagio 1': '08:00-13:00', 'Estagio 2': '13:00-18:00', 'Estagio 3': '15:00-20:00',
+  'Entrega-1': '09:00-14:00 / 17:00-20:00', 'Entrega-2': '11:00-15:00 / 16:00-20:00',
+};
+// mapa colaborador_id → horário do domingo (do quadro). null se não semeado.
+function horariosDoDomingo(empresaId, cidade, isoDom) {
+  const r = rosterDomingo(empresaId, cidade, isoDom); if (!r) return null;
+  const m = {}; for (const v of r.vagas) { const h = HORARIO_VAGA[v.vaga]; if (h) m[String(v.colaborador_id)] = h; }
+  return m;
+}
 // último domingo ANTES (ou no dia) de uma data — base da regra do feriado.
 function ultimoDomingo(isoData) {
   const d = new Date(isoData + 'T00:00:00Z');
@@ -249,5 +265,5 @@ function semearPadraoSePreciso(empresaId, cidade) {
 module.exports = {
   semear, estado, getCfg, semanaDoCiclo, rosterDomingo, idsDoDomingo,
   ultimoDomingo, rosterUltimoDomingo, dataCelula, semanasEntre,
-  semearPadraoSePreciso, ROSTER_PADRAO,
+  semearPadraoSePreciso, ROSTER_PADRAO, horariosDoDomingo, HORARIO_VAGA,
 };
