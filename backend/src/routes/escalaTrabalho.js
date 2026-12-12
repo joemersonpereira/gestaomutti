@@ -103,16 +103,25 @@ router.get('/grade', (req, res) => ok(res, () => {
   for (const c of vols) {
     const minhaFunc = c.funcao, souMoto = minhaFunc === 'Entregador';
     for (const d of (c.dias || [])) {
-      if (!TRABV.has(d.t) || !d.loja) continue;
-      const fila = (folgaQ[d.iso] && folgaQ[d.iso][d.loja]) || [];
+      if (!TRABV.has(d.t)) continue;
       // (a) ESPECIALISTA (volante com função) cobre SÓ a mesma função — volante de Caixa cobre só caixa,
       //     nunca vira balconista (Joe 2026-12-12). (b) Motoboy (Entregador) sem entrega de folga pode,
       //     em último caso, cobrir qualquer um. (c) Volante GENÉRICO (sem função) pega a 1ª não-entrega.
-      let idx;
-      if (souMoto) { idx = fila.findIndex(f => f.funcao === 'Entregador'); if (idx < 0) idx = fila.length ? 0 : -1; }
-      else if (minhaFunc) idx = fila.findIndex(f => f.funcao === minhaFunc);         // especialista: estrito
-      else idx = fila.findIndex(f => f.funcao !== 'Entregador');                      // genérico
-      if (idx >= 0 && idx < fila.length) { const cobre = fila.splice(idx, 1)[0]; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || '';
+      // O volante FLUTUA pra onde a folga da função dele está (Joe 2026-12-12): tenta a loja onde o gerador
+      // o colocou e, se lá não há folga compatível, procura em QUALQUER loja aberta — senão a loja grande
+      // fica "sem substituto" só porque o volante da função caiu noutra loja (certo só na Ultra, errado nas Mutti).
+      const lojasDia = folgaQ[d.iso] || {};
+      const ordem = [d.loja, ...Object.keys(lojasDia).filter(l => l !== d.loja)].filter(Boolean);
+      const acharIdx = fila => souMoto
+        ? (() => { const i = fila.findIndex(f => f.funcao === 'Entregador'); return i; })()
+        : (minhaFunc ? fila.findIndex(f => f.funcao === minhaFunc) : fila.findIndex(f => f.funcao !== 'Entregador'));
+      let escolha = null;
+      for (const lj of ordem) {
+        const fila = lojasDia[lj] || []; let idx = acharIdx(fila);
+        if (idx < 0 && souMoto && lj === (d.loja || ordem[0])) idx = fila.length ? 0 : -1; // motoboy sem entrega: cobre qualquer um na própria loja
+        if (idx >= 0 && idx < fila.length) { escolha = { lj, idx, fila }; break; }
+      }
+      if (escolha) { const cobre = escolha.fila.splice(escolha.idx, 1)[0]; d.loja = escolha.lj; d.cobreNome = cobre.nome; d.cobreHorario = cobre.horario || ''; d.cobreFuncao = cobre.funcao || '';
         (cobertoPor[d.iso] = cobertoPor[d.iso] || {})[cobre.nome] = c.nome; // quem está de folga → quem cobre
         if (cobre.funcao === 'Entregador') motoCobriu.add(d.iso + '|' + cobre.nome); }
       else d.semCobertura = true;           // nada compatível → sem horário fixo (folga de entrega fica pro moto-táxi)
