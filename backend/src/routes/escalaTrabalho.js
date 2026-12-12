@@ -40,6 +40,11 @@ router.delete('/feriados/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () 
 router.get('/regras', (req, res) => ok(res, () => ({ regras: esc.getRegra(emp(req)) })));
 router.put('/regras', exigePerfil(...GESTAO), (req, res) => ok(res, () => ({ regras: esc.salvarRegra(emp(req), req.body) })));
 
+// lotação do grupo — loja por pessoa por dia-da-semana (0=Seg..6=Dom); vazio = loja-base
+router.get('/lotacao', (req, res) => ok(res, () => esc.listarLotacao(emp(req), req.query.cidade || undefined)));
+router.put('/lotacao', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarLotacao(emp(req), req.body)));
+router.put('/lotacao/semana', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarLotacaoSemana(emp(req), req.body)));
+
 // turmas (faixas por loja) + curva de movimento do ERP + sugestão híbrida do nº por turma
 router.get('/turmas', (req, res) => ok(res, () => ({ turmas: esc.listarTurmas(emp(req), req.query.loja || undefined) })));
 router.post('/turmas', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarTurma(emp(req), req.body)));

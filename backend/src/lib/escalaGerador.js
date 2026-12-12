@@ -19,6 +19,8 @@ const PESOS = {
   descanso11: 150,       // fecha à noite e volta cedo (<11h)
   foraBaseNormal: 4,     // pessoa fora da loja base (dia normal)
   foraBaseFechaNoite: 40,// idem, pra quem fecha à noite
+  foraLotacao: 50,       // sair da LOTAÇÃO explícita do grupo (Joe 2026-12-12): mais forte que a base incidental,
+  //   mas < faltaPessoa(100) — buraco real em outra loja ainda puxa a pessoa pra lá.
   folgaFaltante: 90,     // semana com menos folgas que o regime (tuning; CLT art.67 descanso semanal)
   folgasNaoSeguidas: 2,  // as 2 folgas da semana não seguidas (5x2)
   volanteSemCobertura: 30,// volante trabalhando numa loja/dia SEM folga de fixo pra cobrir (turno fantasma).
@@ -100,6 +102,16 @@ function carregar(empresaId, cidade, ano, mes) {
       }
     }
   } catch { /* lib/rodízio ausente: ignora */ }
+  // LOTAÇÃO DO GRUPO (Joe 2026-12-12): loja efetiva por pessoa por DIA — override por dia-da-semana se
+  // a loja da lotação abrir naquele dia; senão a loja-base. Vira a "base do dia" usada pelo otimizador
+  // (estado inicial, penalidade fora-da-base e a troca folga→trabalho). Sem lotação = idêntico ao de antes.
+  const lot = esc.lotacaoMap(empresaId);
+  for (const p of pessoas) {
+    const ov = lot[p.id] || null;
+    // lotDia[di] = loja da LOTAÇÃO explícita naquele dia (se a loja abre); null = sem lotação → usa base.
+    p.lotDia = dias.map(d => { const l = ov && ov[d.dow]; return (l && lojas[l] && demandaDia(lojas[l], d, feriados).abre) ? l : null; });
+    p.baseDia = dias.map((d, i) => p.lotDia[i] || p.lojaBase);
+  }
   return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, feriadoRoster };
 }
 
@@ -133,7 +145,7 @@ function estadoInicial(ctx) {
   // lojas ABERTAS em cada domingo — pra fixar o roster na loja certa (base se abrir; senão a de domingo).
   const abreDom = {};
   dias.forEach(d => { if (d.dow === 6) abreDom[d.iso] = Object.keys(lojas).filter(lid => demandaDia(lojas[lid], d, feriados).abre); });
-  const cel = pessoas.map(p => dias.map(d => {
+  const cel = pessoas.map(p => dias.map((d, di) => {
     if (ferias[p.id] && ferias[p.id].has(d.iso)) return { t: 'fe', loja: null, manual: false };
     // FERIADO (regra): quem trabalhou no último domingo trabalha o feriado na loja de PLANTÃO. Os demais
     // caem na regra normal abaixo (situação da própria loja + rodízio justo do otimizador).
@@ -153,7 +165,7 @@ function estadoInicial(ctx) {
       }
       return { t: 'folga', loja: null, manual: true, dom: true };
     }
-    const base = p.lojaBase || (p.volante ? Object.keys(lojas)[0] : null);
+    const base = (p.baseDia && p.baseDia[di]) || p.lojaBase || (p.volante ? Object.keys(lojas)[0] : null);
     const loja = base ? lojas[base] : null;
     if (!loja) return { t: 'folga', loja: null, manual: false };
     const dem = demandaDia(loja, d, feriados);
@@ -279,7 +291,8 @@ function custoPessoa(ctx, cel, pi) {
   // contrapeso pro volante).
   if (!p.volante) for (let di = 0; di < dias.length; di++) {
     const cl = row[di]; if (!TRAB.has(cl.t)) continue;
-    if (p.lojaBase && cl.loja !== p.lojaBase) c += p.fechaNoite ? PESOS.foraBaseFechaNoite : PESOS.foraBaseNormal;
+    const baseDi = (p.baseDia && p.baseDia[di]) || p.lojaBase; // loja do dia (lotação do grupo) ou base
+    if (baseDi && cl.loja !== baseDi) c += (p.lotDia && p.lotDia[di]) ? PESOS.foraLotacao : (p.fechaNoite ? PESOS.foraBaseFechaNoite : PESOS.foraBaseNormal);
   }
   // descanso 11h: quem fecha à noite e trabalha no dia seguinte cedo
   if (p.fechaNoite) {
@@ -346,7 +359,7 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
       if (TRAB.has(antes.t)) cel[pi][di] = { t: 'folga', loja: null, manual: false };
       else if (antes.t === 'folga') {
         const abertas = abertasPorDia[di]; if (!abertas.length) { T *= cool; continue; }
-        const base = pessoas[pi].lojaBase;
+        const base = (pessoas[pi].baseDia && pessoas[pi].baseDia[di]) || pessoas[pi].lojaBase;
         cel[pi][di] = { t: 'trab', loja: (base && abertas.includes(base)) ? base : abertas[rnd(abertas.length)], manual: false };
       } else { T *= cool; continue; } // fer sem plantão: não mexe
     }

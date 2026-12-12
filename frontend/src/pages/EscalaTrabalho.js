@@ -12,6 +12,72 @@ const SEM = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const LOJA_CORES = ['#0E7C5A', '#2563eb', '#b45309', '#7c3aed', '#be185d', '#0891b2', '#4d7c0f'];
 const diaNum = iso => Number(iso.slice(8, 10));
 
+// QUADRO OFICIAL (impressão/PDF) — HTML standalone aberto em nova aba, no modelo do EscalaFarma:
+// cabeçalho, por SEMANA blocos por loja com a janela de horário colorida, alertas com base legal e rodapé.
+function quadroHTML(grade, al, corLoja, alvo) {
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
+  const TRAB = c => c && (c.t === 'trab' || c.t === 'plantao');
+  const semanas = []; { let cur = null; (grade.dias || []).forEach((d, i) => { if (d.dow === 0 || !cur) { cur = []; semanas.push(cur); } cur.push({ ...d, _idx: i }); }); }
+  const janela = (p, c) => {
+    if (c.t === 'plantao') return p.horario || 'plantão';
+    if (p.volante) return c.cobreHorario || (c.semCobertura ? '—' : (lojaAp[c.loja] || ''));
+    return p.horario || (lojaAp[c.loja] || '');
+  };
+  const lojaDaSemana = (p, dias) => { const cnt = {}; let best = null, bn = 0; dias.forEach(d => { const c = (p.dias || [])[d._idx]; if (TRAB(c) && c.loja) { cnt[c.loja] = (cnt[c.loja] || 0) + 1; if (cnt[c.loja] > bn) { bn = cnt[c.loja]; best = c.loja; } } }); return best || p.lojaBase || ((grade.lojas[0] || {}).id); };
+  const semSecao = (dias, idx) => {
+    const im = dias.filter(d => d.noMes);
+    const faixa = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
+    const blocos = {}; (grade.cel || []).forEach(p => { const l = lojaDaSemana(p, dias); (blocos[l] = blocos[l] || []).push(p); });
+    const lojas = (grade.lojas || []).map(l => l.id).filter(id => blocos[id]);
+    const ths = dias.map(d => `<th class="${d.dow === 6 ? 'dom' : ''}"><div class="dw">${SEM[d.dow]}</div><div class="dn">${diaNum(d.iso)}</div></th>`).join('');
+    const sec = lojas.map(lid => {
+      const cor = corLoja[lid] || '#0E7C5A';
+      const gente = blocos[lid].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+      const linhas = gente.map(p => {
+        const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
+          if (c.t === 'fe') return '<td class="fe">Férias</td>';
+          if (c.t === 'fer') return '<td class="fer">Feriado</td>';
+          if (!TRAB(c)) return '<td class="folga">Folga</td>';
+          const cc = corLoja[c.loja] || cor; const outra = c.loja !== lid ? `<div class="outra">↪ ${esc(lojaAp[c.loja])}</div>` : '';
+          return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(janela(p, c))}</span>${outra}</td>`;
+        }).join('');
+        const nome = esc(String(p.nome).split(' ').slice(0, 2).join(' '));
+        const pap = esc(p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : '')));
+        return `<tr><td class="nome">${nome} <span class="pap">${pap}</span></td>${tds}</tr>`;
+      }).join('');
+      return `<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">${esc(lojaAp[lid])} · ${gente.length}</td></tr>${linhas}`;
+    }).join('');
+    return `<div class="sem"><h2>Semana ${idx + 1} · ${faixa}</h2><table class="grade"><thead><tr><th class="nomeh">Colaborador</th>${ths}</tr></thead><tbody>${sec}</tbody></table></div>`;
+  };
+  const corpo = semanas.map((w, i) => semSecao(w, i)).join('');
+  const alHtml = (al && al.alertas && al.alertas.length)
+    ? `<div class="alertas"><h2>Alertas e base legal</h2>${al.alertas.map(a => `<div class="al ${a.grave ? 'grave' : ''}"><div class="alm">${a.grave ? '🔴' : '🟡'} ${esc(a.msg)}</div>${a.base ? `<div class="alb">⚖️ ${esc(a.base)}</div>` : ''}</div>`).join('')}</div>`
+    : '<div class="alertas"><div class="ok">✅ Nenhum alerta — escala dentro das regras.</div></div>';
+  const titulo = `QUADRO OFICIAL DE ESCALA — ${esc(alvo.cidade || '')} · ${MESES[alvo.mes] || ''}/${alvo.ano || ''}`;
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${titulo}</title><style>
+    *{box-sizing:border-box} body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0f172a;margin:0;padding:18px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .top{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0E7C5A;padding-bottom:8px;margin-bottom:12px}
+    .top h1{font-size:17px;margin:0;color:#0E7C5A} .top .sub{font-size:11px;color:#475569}
+    .noprint{margin-bottom:12px} .noprint button{background:#0E7C5A;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
+    .sem{margin-bottom:16px;page-break-inside:avoid} .sem h2{font-size:13px;color:#0E7C5A;margin:0 0 6px}
+    table.grade{width:100%;border-collapse:collapse;font-size:10px} table.grade th,table.grade td{border:1px solid #e5e7eb;padding:3px 4px;text-align:center;vertical-align:middle}
+    table.grade th{background:#f1f5f9;color:#475569} th.dom{background:#fff7ed} th.nomeh,td.nome{text-align:left;min-width:120px}
+    .dw{font-size:8px;color:#94a3b8} .dn{font-weight:700} td.nome{font-weight:600} .pap{font-size:8px;color:#94a3b8;margin-left:3px}
+    tr.lojah td{font-weight:800;text-align:left;padding:4px 8px}
+    td.trab .jan{font-weight:700} td.folga{color:#94a3b8} td.fe{color:#1d4ed8;background:#eff6ff} td.fer{color:#b45309;background:#fffbeb} .outra{font-size:8px;opacity:.8}
+    .alertas{margin-top:14px;border-top:2px solid #e5e7eb;padding-top:10px} .alertas h2{font-size:13px;margin:0 0 6px}
+    .al{padding:5px 0;border-top:1px solid #f1f5f9;font-size:11px} .al .alm{font-weight:600} .al .alb{color:#64748b;font-size:10px} .al.grave .alm{color:#b91c1c}
+    .ok{color:#15803d;font-weight:700} .foot{margin-top:16px;font-size:9.5px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:8px}
+    @media print{.noprint{display:none}}
+  </style></head><body>
+    <div class="noprint"><button onclick="window.print()">🖨️ Imprimir / Salvar como PDF</button></div>
+    <div class="top"><div><h1>${titulo}</h1><div class="sub">Escala 5x2/6x1 · gerada pelo sistema · ajustes manuais mantidos</div></div></div>
+    ${corpo}${alHtml}
+    <div class="foot">Documento gerado pelo módulo de Escala do sistema Mutti como apoio à gestão. Os alertas apontam o artigo de lei / convenção aplicável. <b>Não substitui a orientação do contador nem a convenção coletiva da categoria.</b></div>
+  </body></html>`;
+}
+
 export default function EscalaTrabalho() {
   const { API } = useAuth();
   const hoje = new Date();
@@ -44,9 +110,10 @@ export default function EscalaTrabalho() {
           </label>
         </FiltroBar>
 
-        <Tabs itens={[['grade', '📅 Grade'], ['cadastros', '🗂️ Cadastros'], ['previsao', '🏖️ Previsão de férias']]} ativa={aba} onChange={setAba} />
+        <Tabs itens={[['grade', '📅 Grade'], ['lotacao', '🔀 Lotação do grupo'], ['cadastros', '🗂️ Cadastros'], ['previsao', '🏖️ Previsão de férias']]} ativa={aba} onChange={setAba} />
 
         {aba === 'grade' && <GradeView API={API} alvo={alvo} />}
+        {aba === 'lotacao' && <Lotacao API={API} cidade={cidade} />}
         {aba === 'cadastros' && <Cadastros API={API} cidade={cidade} ano={ano} opc={opc} />}
         {aba === 'previsao' && <Previsao API={API} cidade={cidade} ano={ano} />}
       </div>
@@ -76,6 +143,7 @@ function GradeView({ API, alvo }) {
   const salvarCober = (data, texto) => { setCober(c => ({ ...c, [data]: texto })); API.put('/escala-trabalho/coberturas', { cidade: alvo.cidade, data, texto }).catch(() => {}); };
 
   const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', alvo).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
+  const abrirQuadro = () => { try { const w = window.open('', '_blank'); if (!w) { alert('Permita pop-ups para abrir o Quadro Oficial.'); return; } w.document.write(quadroHTML(grade, al, corLoja, alvo)); w.document.close(); } catch (e) { alert('Erro ao gerar o quadro: ' + e.message); } };
   // Reconstrói a ESCALA-BASE (horários + necessidade por função) a partir da planilha padrão EMBUTIDA — sem upload.
   // Usa quando a escala vier com gente/funções que não batem com a planilha (ex.: Ultra com online/entrega).
   const [reseed, setReseed] = useState(false);
@@ -137,10 +205,11 @@ function GradeView({ API, alvo }) {
           </select>
         </label>}
         {grade && <div style={{ display: 'inline-flex', border: `1px solid ${CORES.bordaInp}`, borderRadius: 8, overflow: 'hidden' }}>
-          {[['mes', '📅 Mês'], ['dia', '📋 Por dia']].map(([v, lbl]) => (
+          {[['mes', '📅 Mês'], ['dia', '📋 Por dia'], ['grupo', '🗂️ Grupo']].map(([v, lbl]) => (
             <button key={v} onClick={() => setVista(v)} style={{ border: 'none', padding: '7px 11px', fontSize: 12, fontWeight: 700, cursor: 'pointer', background: vista === v ? CORES.marca : '#fff', color: vista === v ? '#fff' : CORES.suave }}>{lbl}</button>
           ))}
         </div>}
+        {grade && <button style={{ ...UI.btn }} onClick={abrirQuadro} title="Abre o Quadro Oficial em nova aba — por semana, com a grade por loja, os alertas e a base legal — pra imprimir ou salvar como PDF">🖨️ Quadro Oficial</button>}
         {grade && vista === 'dia' && <label style={UI.fld}>Dia
           <select style={UI.inp} value={diaSel || (grade.dias.find(d => d.noMes) || grade.dias[0] || {}).iso || ''} onChange={e => setDiaSel(e.target.value)}>
             {grade.dias.filter(d => d.noMes).map(d => <option key={d.iso} value={d.iso}>{SEM[d.dow]} {diaNum(d.iso)}{d.dow === 6 ? ' · domingo' : ''}{d.feriado ? ' · feriado' : ''}</option>)}
@@ -226,6 +295,7 @@ function GradeView({ API, alvo }) {
 
       {grade && vista === 'mes' && <GradeTabela grade={grade} corLoja={corLoja} fLoja={fLoja} onCelula={(pi, p, d) => setMenu({ pi, pessoa: p, dia: d })} coberturas={cober} onCobertura={salvarCober} />}
       {grade && vista === 'dia' && <DiaView grade={grade} corLoja={corLoja} diaSel={diaSel} />}
+      {grade && vista === 'grupo' && <GrupoView grade={grade} corLoja={corLoja} fLoja={fLoja} />}
       {grade && al && <Alertas al={al} />}
       {grade && al && al.abonos && al.abonos.lista.length > 0 && <Abonos abonos={al.abonos} />}
 
@@ -383,6 +453,92 @@ function GradeTabela({ grade, corLoja, fLoja = '', onCelula, coberturas = {}, on
         ))}
         <span style={{ color: CORES.fraco, marginLeft: 4 }}>contorno verde = ajuste manual · clique numa célula pra ajustar</span>
       </div>
+    </div>
+  );
+}
+
+// VISÃO "GRUPO" (Joe 2026-12-12): modelo do EscalaFarma. Semana Seg–Dom; cada pessoa aparece no bloco
+// da loja onde MAIS trabalha na semana, e cada célula mostra a JANELA de horário colorida pela loja do
+// DIA (loja diferente do bloco = "em outra loja", com etiqueta ↪). Navega por semana e filtra por loja.
+function GrupoView({ grade, corLoja, fLoja = '' }) {
+  const [sem, setSem] = useState(0);
+  const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
+  const semanas = useMemo(() => {
+    const out = []; let cur = null;
+    (grade.dias || []).forEach((d, i) => { if (d.dow === 0 || !cur) { cur = []; out.push(cur); } cur.push({ ...d, _idx: i }); });
+    return out;
+  }, [grade]);
+  const si = Math.min(sem, Math.max(0, semanas.length - 1));
+  const dias = semanas[si] || [];
+  const TRAB = c => c && (c.t === 'trab' || c.t === 'plantao');
+  // loja onde a pessoa mais trabalha NA SEMANA (empate → primeira); sem trabalho → loja-base
+  const lojaDaSemana = (p) => {
+    const cnt = {}; let best = null, bestN = 0;
+    dias.forEach(d => { const c = (p.dias || [])[d._idx]; if (TRAB(c) && c.loja) { cnt[c.loja] = (cnt[c.loja] || 0) + 1; if (cnt[c.loja] > bestN) { bestN = cnt[c.loja]; best = c.loja; } } });
+    return best || p.lojaBase || ((grade.lojas[0] || {}).id);
+  };
+  const blocos = {}; (grade.cel || []).forEach(p => { const l = lojaDaSemana(p); (blocos[l] = blocos[l] || []).push(p); });
+  const ordemLojas = (grade.lojas || []).map(l => l.id).filter(id => blocos[id] && (!fLoja || id === fLoja));
+  const papelTxt = (p) => p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : ''));
+  const janela = (p, c) => {
+    if (c.t === 'plantao') return p.horario || 'plantão';
+    if (p.volante) return c.cobreHorario || (c.semCobertura ? '—' : (lojaAp[c.loja] || ''));
+    return p.horario || (lojaAp[c.loja] || '');
+  };
+  return (
+    <div style={{ ...UI.card, overflowX: 'auto' }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10, alignItems: 'center' }}>
+        {semanas.map((wk, i) => { const im = wk.filter(d => d.noMes); const r = im.length ? `${diaNum(im[0].iso)}–${diaNum(im[im.length - 1].iso)}` : ''; return (
+          <button key={i} onClick={() => setSem(i)} style={{ border: `1px solid ${i === si ? CORES.marca : CORES.bordaInp}`, background: i === si ? CORES.marca : '#fff', color: i === si ? '#fff' : CORES.suave, borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Sem {i + 1}<span style={{ fontWeight: 500, opacity: .85 }}> · {r}</span></button>
+        ); })}
+        <span style={{ flex: 1 }} />
+        <span style={{ fontSize: 11, color: CORES.suave, maxWidth: 360, textAlign: 'right' }}>Cada pessoa aparece no bloco da loja onde mais trabalha na semana; a cor da célula é a loja do dia (↪ = cobrindo outra loja).</span>
+      </div>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
+        <thead>
+          <tr>
+            <th style={{ ...UI.th, textAlign: 'left', position: 'sticky', left: 0, background: CORES.fundoTh, zIndex: 2, minWidth: 150 }}>Colaborador</th>
+            {dias.map(d => (
+              <th key={d._idx} style={{ ...UI.th, textAlign: 'center', padding: '4px 6px', minWidth: 94, background: d.dow === 6 ? '#fff7ed' : (d.feriado ? '#fef2f2' : CORES.fundoTh), opacity: d.noMes ? 1 : .5 }}>
+                <div style={{ fontSize: 9.5, color: CORES.fraco }}>{SEM[d.dow]}</div>
+                <div style={{ fontWeight: 700 }}>{diaNum(d.iso)}</div>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {ordemLojas.length === 0 && <tr><td colSpan={dias.length + 1} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém aparece nesta semana.</td></tr>}
+          {ordemLojas.map(lid => { const cor = corLoja[lid] || CORES.marca;
+            const gente = blocos[lid].slice().sort((a, b) => String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+            return (
+              <React.Fragment key={lid}>
+                <tr><td colSpan={dias.length + 1} style={{ background: cor + '16', color: cor, fontWeight: 800, padding: '6px 10px', fontSize: 12.5, borderTop: `2px solid ${cor}` }}>{lojaAp[lid]} <span style={{ fontWeight: 600, color: CORES.suave }}>· {gente.length}</span></td></tr>
+                {gente.map(p => (
+                  <tr key={p.id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                    <td style={{ ...UI.td, position: 'sticky', left: 0, background: '#fff', zIndex: 1, fontWeight: 600, whiteSpace: 'nowrap', maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.nome}>
+                      {String(p.nome).split(' ').slice(0, 2).join(' ')}
+                      <span style={{ fontSize: 9.5, color: CORES.fraco, marginLeft: 5 }}>{papelTxt(p)}</span>
+                    </td>
+                    {dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
+                      let bg = '#f8fafc', fg = '#94a3b8', txt = 'Folga', outra = null;
+                      if (c.t === 'fe') { bg = '#eff6ff'; fg = '#1d4ed8'; txt = 'Férias'; }
+                      else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
+                      else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc; txt = (c.t === 'plantao' ? '$ ' : '') + janela(p, c); if (c.loja !== lid) outra = lojaAp[c.loja]; }
+                      return (
+                        <td key={d._idx} style={{ ...UI.td, textAlign: 'center', padding: 2, opacity: d.noMes ? 1 : .5 }}>
+                          <div style={{ background: bg, color: fg, fontWeight: 700, fontSize: 10.5, lineHeight: 1.25, padding: '5px 4px', borderRadius: 5, minHeight: 20 }}>
+                            {txt}
+                            {outra && <div style={{ fontSize: 8.5, fontWeight: 600, opacity: .8 }}>↪ {outra}</div>}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </React.Fragment>
+            ); })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -817,6 +973,55 @@ function CadPessoas({ API, cidade, opc }) {
   );
 }
 
+// TIMELINE visual do dia (Joe 2026-12-12): horário de funcionamento da loja + turnos como fatias
+// coloridas com o nº de pessoas, 1 barra por dia da semana. "Buraco" claro = faixa sem turno cobrindo.
+function TurnosTimeline({ loja, turmas }) {
+  if (!loja || !loja.config) return null;
+  const cfg = loja.config;
+  const toMin = s => { const m = /^(\d{1,2}):(\d{2})/.exec(s || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+  const fmt = min => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  const totalMin = t => Object.values(t.min_func || {}).reduce((s, v) => s + (Number(v) || 0), 0);
+  const abertos = [0, 1, 2, 3, 4, 5, 6].filter(d => cfg.abre && cfg.abre[d]);
+  const aberturas = abertos.map(d => toMin(cfg.abertura[d])).filter(x => x != null);
+  const fechamentos = abertos.map(d => toMin(cfg.fechamento[d])).filter(x => x != null);
+  const tMin = turmas.map(t => toMin(t.inicio)).filter(x => x != null);
+  const tMax = turmas.map(t => toMin(t.fim)).filter(x => x != null);
+  if (!aberturas.length && !tMin.length) return null;
+  let a = Math.min(...aberturas, ...tMin); let b = Math.max(...fechamentos, ...tMax);
+  if (!isFinite(a) || !isFinite(b) || b <= a) { a = 6 * 60; b = 22 * 60; }
+  a = Math.floor(a / 60) * 60; b = Math.ceil(b / 60) * 60; const span = b - a || 1;
+  const pct = m => Math.max(0, Math.min(100, ((m - a) / span) * 100));
+  const ticks = []; for (let h = a; h <= b; h += 120) ticks.push(h);
+  return (
+    <div style={{ ...UI.card, marginBottom: 12, background: '#fbfdfc' }}>
+      <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 2 }}>🕐 {loja.apelido || loja.nome} — horário de funcionamento e turnos</div>
+      <div style={{ fontSize: 11, color: CORES.suave, marginBottom: 10 }}>A barra azul-clara é o horário que a loja abre; os blocos coloridos são os turnos (o número é quantas pessoas no turno). <b>Buraco claro dentro do azul = faixa do dia sem turno cobrindo.</b></div>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+        {turmas.map((t, i) => <span key={t.id || i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}><span style={{ width: 11, height: 11, borderRadius: 3, background: LOJA_CORES[i % LOJA_CORES.length] }} />{t.nome || 'turno'} <span style={{ color: CORES.suave }}>{t.inicio}–{t.fim} · <b>{totalMin(t)}</b> pessoa(s)</span></span>)}
+        {!turmas.length && <span style={{ fontSize: 11, color: CORES.suave }}>Sem turnos ainda — crie abaixo e eles aparecem aqui.</span>}
+      </div>
+      <div style={{ position: 'relative', height: 13, marginLeft: 42 }}>
+        {ticks.map(h => <span key={h} style={{ position: 'absolute', left: pct(h) + '%', transform: 'translateX(-50%)', fontSize: 9, color: CORES.fraco }}>{fmt(h)}</span>)}
+      </div>
+      {[0, 1, 2, 3, 4, 5, 6].map(d => {
+        const abre = cfg.abre && cfg.abre[d]; const oa = toMin(cfg.abertura[d]); const of = toMin(cfg.fechamento[d]);
+        return (
+          <div key={d} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
+            <span style={{ width: 36, fontSize: 11, fontWeight: 700, color: abre ? CORES.texto : CORES.fraco }}>{SEM[d]}</span>
+            <div style={{ position: 'relative', flex: 1, height: 20, background: '#eef2f6', borderRadius: 4, overflow: 'hidden' }}>
+              {abre && oa != null && of != null && <div title={`Aberta ${fmt(oa)}–${fmt(of)}`} style={{ position: 'absolute', left: pct(oa) + '%', width: (pct(of) - pct(oa)) + '%', top: 0, bottom: 0, background: '#dbeafe' }} />}
+              {abre && turmas.map((t, i) => { if (!(t.dias && t.dias[d])) return null; const ti = toMin(t.inicio), tf = toMin(t.fim); if (ti == null || tf == null) return null; const cor = LOJA_CORES[i % LOJA_CORES.length]; return (
+                <div key={t.id || i} title={`${t.nome}: ${t.inicio}–${t.fim} · ${totalMin(t)} pessoa(s)`} style={{ position: 'absolute', left: pct(ti) + '%', width: Math.max(1.5, pct(tf) - pct(ti)) + '%', top: 2, bottom: 2, background: cor + 'dd', borderRadius: 3, color: '#fff', fontSize: 9.5, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>{totalMin(t) || ''}</div>
+              ); })}
+              {!abre && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9.5, color: CORES.fraco }}>fechada</div>}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function CadTurmas({ API, cidade, opc }) {
   const [lojas, setLojas] = useState([]);
   const [lojaSel, setLojaSel] = useState('');
@@ -1027,6 +1232,73 @@ function CadRegras({ API }) {
 }
 
 // ───────────────────────── PREVISÃO DE FÉRIAS ─────────────────────────
+// LOTAÇÃO DO GRUPO (Joe 2026-12-12): em que loja cada pessoa trabalha em cada dia-da-semana (Seg..Dom).
+// Vazio = loja-base. Salva por célula; o gerador usa como "loja do dia". Depois é só Gerar escala.
+function Lotacao({ API, cidade }) {
+  const [data, setData] = useState(null);
+  const [busca, setBusca] = useState('');
+  const [salvo, setSalvo] = useState(0);
+  const carregar = useCallback(() => { if (!cidade) return; API.get('/escala-trabalho/lotacao', { params: { cidade } }).then(r => setData(r.data)).catch(() => setData(null)); }, [API, cidade]);
+  useEffect(() => { carregar(); }, [carregar]);
+  if (!cidade) return <div style={UI.card}><div style={{ color: CORES.suave }}>Escolha uma cidade no topo.</div></div>;
+  if (!data) return <div style={UI.card}><div style={{ color: CORES.suave }}>Carregando…</div></div>;
+  const lojaNome = {}; (data.lojas || []).forEach(l => { lojaNome[l.id] = l.apelido || l.nome; });
+  const setDia = (cid, dow, loja) => {
+    API.put('/escala-trabalho/lotacao', { colaborador_id: cid, dow, loja_id: loja }).then(() => {
+      setSalvo(s => s + 1);
+      setData(d => ({ ...d, pessoas: d.pessoas.map(p => { if (p.colaborador_id !== cid) return p; const lo = { ...p.lotacao }; if (loja) lo[dow] = loja; else delete lo[dow]; return { ...p, lotacao: lo }; }) }));
+    }).catch(e => alert(e.response?.data?.erro || 'Erro ao salvar'));
+  };
+  const setSemana = (cid, loja) => {
+    API.put('/escala-trabalho/lotacao/semana', { colaborador_id: cid, loja_id: loja }).then(() => {
+      setSalvo(s => s + 1);
+      setData(d => ({ ...d, pessoas: d.pessoas.map(p => { if (p.colaborador_id !== cid) return p; const lo = {}; if (loja) for (let i = 0; i < 7; i++) lo[i] = loja; return { ...p, lotacao: lo }; }) }));
+    }).catch(e => alert(e.response?.data?.erro || 'Erro ao salvar'));
+  };
+  const pessoas = (data.pessoas || []).filter(p => !busca || p.nome.toLowerCase().includes(busca.toLowerCase()));
+  return (
+    <div>
+      <div style={{ ...UI.card, marginBottom: 12 }}>
+        <div style={{ fontSize: 13, color: CORES.suave }}>Diga em que loja cada pessoa trabalha em cada dia. <b>Sem marcação</b>, a pessoa fica na <b>loja-base</b> dela. Depois de mexer, clique em <b>Gerar escala</b> (aba Grade) pra aplicar.</div>
+        {salvo > 0 && <div style={{ fontSize: 11.5, color: '#15803d', fontWeight: 700, marginTop: 4 }}>✓ {salvo} alteração(ões) salva(s) — gere a escala pra aplicar.</div>}
+      </div>
+      <div style={{ ...UI.card, overflowX: 'auto' }}>
+        <input style={{ ...UI.inp, marginBottom: 10, maxWidth: 280 }} placeholder="🔎 Buscar pessoa" value={busca} onChange={e => setBusca(e.target.value)} />
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead><tr>
+            <th style={{ ...UI.th, textAlign: 'left', minWidth: 160 }}>Pessoa</th>
+            {SEM.map((s, i) => <th key={i} style={{ ...UI.th, textAlign: 'center', minWidth: 104 }}>{s}</th>)}
+            <th style={{ ...UI.th, textAlign: 'center', minWidth: 130 }}>A semana toda</th>
+          </tr></thead>
+          <tbody>
+            {pessoas.length === 0 && <tr><td colSpan={9} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém encontrado nesta cidade.</td></tr>}
+            {pessoas.map(p => (
+              <tr key={p.colaborador_id} style={{ borderTop: '1px solid #f1f3f5' }}>
+                <td style={{ ...UI.td, fontWeight: 600, whiteSpace: 'nowrap' }}>{p.nome}<span style={{ fontSize: 9.5, color: CORES.fraco, marginLeft: 5 }}>{p.funcao}</span><div style={{ fontSize: 9.5, color: CORES.suave }}>🏠 {lojaNome[p.loja_base_id] || '—'}</div></td>
+                {SEM.map((s, dow) => { const v = p.lotacao[dow] || ''; const fora = v && v !== p.loja_base_id; return (
+                  <td key={dow} style={{ ...UI.td, textAlign: 'center', padding: 3 }}>
+                    <select value={v} onChange={e => setDia(p.colaborador_id, dow, e.target.value)} style={{ ...UI.inp, padding: '4px 6px', fontSize: 11.5, width: '100%', background: fora ? '#ecfeff' : '#fff', fontWeight: fora ? 700 : 400 }}>
+                      <option value="">🏠 base</option>
+                      {(data.lojas || []).map(l => <option key={l.id} value={l.id}>{l.apelido || l.nome}</option>)}
+                    </select>
+                  </td>
+                ); })}
+                <td style={{ ...UI.td, textAlign: 'center', padding: 3 }}>
+                  <select value="" onChange={e => { const val = e.target.value; if (!val) return; setSemana(p.colaborador_id, val === '__base' ? '' : val); }} style={{ ...UI.inp, padding: '4px 6px', fontSize: 11.5, width: '100%' }}>
+                    <option value="">escolher…</option>
+                    <option value="__base">🏠 base (limpar)</option>
+                    {(data.lojas || []).map(l => <option key={l.id} value={l.id}>{l.apelido || l.nome}</option>)}
+                  </select>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function Previsao({ API, cidade, ano }) {
   const [p, setP] = useState(null);
   useEffect(() => { if (cidade) API.get('/escala-trabalho/previsao-ferias', { params: { cidade, ano } }).then(r => setP(r.data)).catch(() => setP(null)); }, [API, cidade, ano]);

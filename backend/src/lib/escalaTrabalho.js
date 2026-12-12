@@ -391,6 +391,40 @@ async function sugerirTurmas(empresaId, lojaId, janelaDias = 90) {
   return { disponivel: mov.disponivel, produtividade: prod, janelaDias, turmas: turmasOut };
 }
 
+// ── LOTAÇÃO DO GRUPO: loja por pessoa por DIA-DA-SEMANA (0=Seg..6=Dom). Sem linha = loja-base. ──────
+// O gerador usa isso como "loja do dia" (precomputa p.baseDia) — permite emprestar gente entre lojas.
+function lotacaoMap(empresaId) {
+  const map = {};
+  for (const r of db.prepare('SELECT colaborador_id, dow, loja_id FROM esc_lotacao WHERE empresa_id=?').all(empresaId)) {
+    (map[r.colaborador_id] = map[r.colaborador_id] || {})[r.dow] = r.loja_id;
+  }
+  return map;
+}
+function listarLotacao(empresaId, cidade) {
+  const pessoas = listarPessoas(empresaId, cidade).filter(p => p.ativo && !p.volante && p.loja_base_id);
+  const lojas = listarLojas(empresaId, cidade).map(l => ({ id: l.loja_id, nome: l.nome, apelido: l.apelido }));
+  const map = lotacaoMap(empresaId);
+  return { lojas, pessoas: pessoas.map(p => ({ colaborador_id: p.colaborador_id, nome: p.nome, funcao: p.funcao_escala || '', loja_base_id: p.loja_base_id, lotacao: map[p.colaborador_id] || {} })) };
+}
+function salvarLotacao(empresaId, b) {
+  b = b || {};
+  const cid = String(b.colaborador_id || ''); const dow = Number(b.dow);
+  if (!cid || !(dow >= 0 && dow <= 6)) throw new Error('colaborador e dia-da-semana (0..6) são obrigatórios');
+  const loja = b.loja_id ? String(b.loja_id) : '';
+  if (!loja) { db.prepare('DELETE FROM esc_lotacao WHERE empresa_id=? AND colaborador_id=? AND dow=?').run(empresaId, cid, dow); return { ok: true, limpo: true }; }
+  db.prepare(`INSERT INTO esc_lotacao (empresa_id, colaborador_id, dow, loja_id, atualizado_em)
+    VALUES (?,?,?,?,datetime('now'))
+    ON CONFLICT(empresa_id, colaborador_id, dow) DO UPDATE SET loja_id=excluded.loja_id, atualizado_em=datetime('now')`)
+    .run(empresaId, cid, dow, loja);
+  return { ok: true };
+}
+function salvarLotacaoSemana(empresaId, b) {
+  b = b || {}; const cid = String(b.colaborador_id || '');
+  if (!cid) throw new Error('colaborador é obrigatório');
+  const tx = db.transaction(() => { for (let d = 0; d <= 6; d++) salvarLotacao(empresaId, { colaborador_id: cid, dow: d, loja_id: b.loja_id }); });
+  tx(); return { ok: true };
+}
+
 module.exports = {
   DIAS, FUNCOES_ESCALA, coberturas, setCobertura,
   listarTurmas, salvarTurma, excluirTurma, curvaMovimentoLoja, sugerirTurmas,
@@ -398,4 +432,5 @@ module.exports = {
   listarFerias, salvarFerias, excluirFerias,
   listarFeriados, salvarFeriado, excluirFeriado,
   getRegra, salvarRegra, cargaDia,
+  lotacaoMap, listarLotacao, salvarLotacao, salvarLotacaoSemana,
 };
