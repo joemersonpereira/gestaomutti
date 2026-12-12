@@ -1,0 +1,121 @@
+// escalaTurmasPadrao.js — Joe 2026-12-12 (Escala): turmas PADRÃO de Entre Rios vindas das planilhas
+// 'horario padrão.xlsx' (seg–sex + domingo) e 'SABADO.xlsx'. Dataset EMBUTIDO (produção não tem o arquivo).
+// Cada turma: faixas (1 ou 2), dias (dow 0=Seg..6=Dom), min por função (qtd da planilha). Estágio = mão-extra
+// (min vazio). O botão 'Aplicar turmas da planilha' apaga as turmas da loja e recria a partir daqui; o Joe
+// ajusta a quantidade e marca 🔒 Oficial nas cruciais. Entram como NORMAIS (geram alerta de turno descoberto).
+//
+// ── Caminho técnico v2.0 (Postgres) ──────────────────────────────────────────
+// Seed idempotente em esc_turma a partir deste array (mesmos campos: loja_id, nome, faixas_json jsonb,
+// dias_json jsonb, min_func_json jsonb, oficial/opcional boolean, ordem int). Reaplicável por cidade.
+const db = require('../db/connection');
+const esc = require('./escalaTrabalho');
+
+const TURMAS_PADRAO = [
+  {"loja_id":"loja-entrerioss1","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma 1","faixas":[{"inicio":"07:30","fim":"11:30"},{"inicio":"13:00","fim":"17:00"}],"funcao":"Balcão","qtd":3,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerioss1","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Entrada","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"15:00","fim":"19:00"}],"funcao":"Balcão","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerioss1","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Perfumista","faixas":[{"inicio":"08:00","fim":"13:00"},{"inicio":"15:00","fim":"18:00"}],"funcao":"Perfumaria","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerioss1","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Extra","faixas":[{"inicio":"08:30","fim":"13:00"},{"inicio":"15:00","fim":"18:30"}],"funcao":"Balcão","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerioss1","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma 2","faixas":[{"inicio":"07:30","fim":"13:00"},{"inicio":"17:00","fim":"19:30"}],"funcao":"Balcão","qtd":3,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma 1","faixas":[{"inicio":"07:30","fim":"11:30"},{"inicio":"13:00","fim":"17:00"}],"funcao":"Balcão","qtd":2,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Perfumista","faixas":[{"inicio":"07:30","fim":"13:00"},{"inicio":"15:30","fim":"18:00"}],"funcao":"Perfumaria","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Entrada","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"14:00","fim":"18:00"}],"funcao":"Balcão","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma 2","faixas":[{"inicio":"08:00","fim":"13:00"},{"inicio":"15:30","fim":"18:30"}],"funcao":"Balcão","qtd":2,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma 1","faixas":[{"inicio":"07:00","fim":"11:00"},{"inicio":"13:00","fim":"17:00"}],"funcao":"Balcão","qtd":4,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Bel","faixas":[{"inicio":"07:00","fim":"13:00"}],"funcao":"Perfumaria","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno extra","faixas":[{"inicio":"09:00","fim":"13:00"},{"inicio":"16:00","fim":"20:00"}],"funcao":"Balcão","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno extra #2","faixas":[{"inicio":"14:00","fim":"22:00"}],"funcao":"Balcão","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma 2","faixas":[{"inicio":"10:00","fim":"13:00"},{"inicio":"17:00","fim":"22:00"}],"funcao":"Balcão","qtd":4,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Entrada","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"15:00","fim":"19:00"}],"funcao":"Balcão","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Perfumista 1","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"14:00","fim":"18:00"}],"funcao":"Perfumaria","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Perfumista 2","faixas":[{"inicio":"09:00","fim":"13:00"},{"inicio":"16:00","fim":"20:00"}],"funcao":"Perfumaria","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma Online 1","faixas":[{"inicio":"07:00","fim":"11:00"},{"inicio":"13:00","fim":"17:00"}],"funcao":"Online","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Irys","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"15:00","fim":"19:00"}],"funcao":"Online","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turno Extra Online","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"15:00","fim":"19:00"}],"funcao":"Online","qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma Online 2","faixas":[{"inicio":"10:00","fim":"13:00"},{"inicio":"17:00","fim":"22:00"}],"funcao":"Online","qtd":2,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma E.1","faixas":[{"inicio":"07:00","fim":"11:00"},{"inicio":"13:00","fim":"17:00"}],"funcao":null,"qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma E.Extra","faixas":[{"inicio":"08:00","fim":"11:30"},{"inicio":"13:30","fim":"18:00"}],"funcao":null,"qtd":1,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"segsex","diaLabel":"Seg–Sex","nome":"Turma E.2","faixas":[{"inicio":"10:00","fim":"13:00"},{"inicio":"17:00","fim":"22:00"}],"funcao":null,"qtd":2,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. 1","faixas":[{"inicio":"08:00","fim":"11:00"},{"inicio":"14:00","fim":"19:30"}],"funcao":"Balcão","qtd":2,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. 2","faixas":[{"inicio":"08:00","fim":"14:00"},{"inicio":"17:00","fim":"20:00"}],"funcao":"Balcão","qtd":2,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO APOIO","faixas":[{"inicio":"08:00","fim":"13:00"},{"inicio":"16:30","fim":"19:30"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. 1 Online","faixas":[{"inicio":"08:00","fim":"11:00"},{"inicio":"14:00","fim":"19:30"}],"funcao":"Online","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. 2 Online","faixas":[{"inicio":"08:00","fim":"14:00"},{"inicio":"17:00","fim":"20:00"}],"funcao":"Online","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. Ex Online","faixas":[{"inicio":"08:00","fim":"13:30"},{"inicio":"17:00","fim":"20:00"}],"funcao":"Online","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO Estagio 1","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO Estagio 2","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO Estagio 3","faixas":[{"inicio":"13:00","fim":"18:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO Estagio 4","faixas":[{"inicio":"15:00","fim":"20:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. 1 Entrega 1","faixas":[{"inicio":"09:00","fim":"14:00"},{"inicio":"17:00","fim":"20:00"}],"funcao":"Entregador","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO T. 1 Entrega 2","faixas":[{"inicio":"11:00","fim":"15:00"},{"inicio":"16:00","fim":"20:00"}],"funcao":"Entregador","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerios2","dia":"domingo","diaLabel":"Domingo","nome":"DOMINGO Entrega Apoio","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"14:00","fim":"18:00"}],"funcao":"Entregador","qtd":1,"dias":[0,0,0,0,0,0,1]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 07:30-13:00","faixas":[{"inicio":"07:30","fim":"13:00"}],"funcao":"Balcão","qtd":3,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Perfumista 07:30-13:00","faixas":[{"inicio":"07:30","fim":"13:00"}],"funcao":"Perfumaria","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Caixa 07:30-13:00","faixas":[{"inicio":"07:30","fim":"13:00"}],"funcao":"Caixa","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Estágio 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Caixa 08:00-14:00","faixas":[{"inicio":"08:00","fim":"14:00"}],"funcao":"Caixa","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Entrada 09:00-14:00","faixas":[{"inicio":"09:00","fim":"14:00"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 13:00-19:00","faixas":[{"inicio":"13:00","fim":"19:00"}],"funcao":"Balcão","qtd":2,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerioss1","dia":"sabado","diaLabel":"Sábado","nome":"Caixa 14:00-19:00","faixas":[{"inicio":"14:00","fim":"19:00"}],"funcao":"Caixa","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 07:00-14:30","faixas":[{"inicio":"07:00","fim":"14:30"}],"funcao":"Balcão","qtd":4,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 14:30-22:00","faixas":[{"inicio":"14:30","fim":"22:00"}],"funcao":"Balcão","qtd":4,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Entrada 09:00-14:00","faixas":[{"inicio":"09:00","fim":"14:00"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Perfumaria 08:00-14:00","faixas":[{"inicio":"08:00","fim":"14:00"}],"funcao":"Perfumaria","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Perfumaria 15:00-21:00","faixas":[{"inicio":"15:00","fim":"21:00"}],"funcao":"Perfumaria","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Caixa 07:00-14:30","faixas":[{"inicio":"07:00","fim":"14:30"}],"funcao":"Caixa","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Caixa 14:30-22:00","faixas":[{"inicio":"14:30","fim":"22:00"}],"funcao":"Caixa","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Online 07:00-14:30","faixas":[{"inicio":"07:00","fim":"14:30"}],"funcao":"Online","qtd":3,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Online 14:30-22:00","faixas":[{"inicio":"14:30","fim":"22:00"}],"funcao":"Online","qtd":2,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Sup Entrega 17:00-22:00","faixas":[{"inicio":"17:00","fim":"22:00"}],"funcao":null,"qtd":2,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Sup Entrega 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Entregador 07:00-14:29","faixas":[{"inicio":"07:00","fim":"14:29"}],"funcao":"Entregador","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Entregador 07:00-14:30","faixas":[{"inicio":"07:00","fim":"14:30"}],"funcao":"Entregador","qtd":2,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Entregador 14:30-22:00","faixas":[{"inicio":"14:30","fim":"22:00"}],"funcao":"Entregador","qtd":2,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Entrega 07:00-13:00","faixas":[{"inicio":"07:00","fim":"13:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Entrega 13:00-18:00","faixas":[{"inicio":"13:00","fim":"18:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Entrega 17:00-22:00","faixas":[{"inicio":"17:00","fim":"22:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Geral 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Geral 13:00-17:00","faixas":[{"inicio":"13:00","fim":"17:00"}],"funcao":null,"qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-entrerios2","dia":"sabado","diaLabel":"Sábado","nome":"Estagio-Geral 17:00-22:00","faixas":[{"inicio":"17:00","fim":"22:00"}],"funcao":null,"qtd":2,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 07:30-14:00","faixas":[{"inicio":"07:30","fim":"14:00"}],"funcao":"Balcão","qtd":3,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 07:30-13:00","faixas":[{"inicio":"07:30","fim":"13:00"}],"funcao":"Balcão","qtd":3,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Entrada 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Perfumista 07:30-12:30","faixas":[{"inicio":"07:30","fim":"12:30"}],"funcao":"Perfumaria","qtd":1,"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Estagio 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":2,"dias":[0,0,0,0,0,1,0]}
+];
+
+function _plano(empresaId, cidade) {
+  const lojasCid = new Set(esc.listarLojas(empresaId, cidade).map(l => l.loja_id));
+  const alvo = TURMAS_PADRAO.filter(t => lojasCid.has(t.loja_id));
+  const ord = {};
+  return alvo.map(t => {
+    ord[t.loja_id] = ord[t.loja_id] || 0;
+    return {
+      loja_id: t.loja_id, nome: t.nome, faixas: t.faixas, dias: t.dias,
+      min_func: t.funcao ? { [t.funcao]: t.qtd } : {},
+      opcional: 0, oficial: 0, ordem: ord[t.loja_id]++, ativo: true,
+      _dia: t.diaLabel, _func: t.funcao || 'Estágio (extra)', _qtd: t.qtd,
+    };
+  });
+}
+function preview(empresaId, cidade) {
+  const plano = _plano(empresaId, cidade);
+  const ap = {}; esc.listarLojas(empresaId, cidade).forEach(l => { ap[l.loja_id] = l.apelido || l.nome; });
+  return {
+    total: plano.length,
+    lojas: [...new Set(plano.map(p => ap[p.loja_id] || p.loja_id))],
+    plano: plano.map(p => ({ loja: ap[p.loja_id] || p.loja_id, dia: p._dia, nome: p.nome, func: p._func, qtd: p._qtd, faixas: p.faixas.map(f => f.inicio + '-' + f.fim).join(' / ') })),
+  };
+}
+function aplicar(empresaId, cidade) {
+  const plano = _plano(empresaId, cidade);
+  if (!plano.length) throw new Error('Nenhuma loja desta cidade tem turma padrão na planilha.');
+  const lojas = [...new Set(plano.map(p => p.loja_id))];
+  const tx = db.transaction(() => {
+    for (const lid of lojas) db.prepare('DELETE FROM esc_turma WHERE empresa_id=? AND loja_id=?').run(empresaId, lid);
+    for (const p of plano) esc.salvarTurma(empresaId, p);
+  });
+  tx();
+  return { ok: true, criadas: plano.length, lojas: lojas.length };
+}
+module.exports = { TURMAS_PADRAO, preview, aplicar };

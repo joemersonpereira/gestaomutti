@@ -6,6 +6,7 @@ const { auth, exigePerfil } = require('../middleware/auth');
 const esc = require('../lib/escalaTrabalho');
 const gen = require('../lib/escalaGerador');
 const al = require('../lib/escalaAlertas');
+const turmasPadrao = require('../lib/escalaTurmasPadrao');
 
 router.use(auth);
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'RH', 'Supervisor', 'Gerente', 'Subgerente'];
@@ -53,6 +54,8 @@ router.get('/turmas', (req, res) => ok(res, () => ({ turmas: esc.listarTurmas(em
 router.post('/turmas', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.salvarTurma(emp(req), req.body)));
 router.delete('/turmas/:id', exigePerfil(...GESTAO), (req, res) => ok(res, () => esc.excluirTurma(emp(req), Number(req.params.id))));
 router.get('/turmas-sugestao', (req, res) => okA(res, () => esc.sugerirTurmas(emp(req), req.query.loja, Number(req.query.dias) || 90)));
+router.get('/turmas-padrao/preview', (req, res) => ok(res, () => turmasPadrao.preview(emp(req), (alvo(req).cidade))));
+router.post('/turmas-padrao/aplicar', exigePerfil(...GESTAO), (req, res) => ok(res, () => turmasPadrao.aplicar(emp(req), (alvo(req).cidade))));
 router.get('/movimento', (req, res) => okA(res, () => esc.curvaMovimentoLoja(emp(req), req.query.loja, Number(req.query.dias) || 90)));
 
 // ── grade: gerar / ler / alertas / ajuste manual / previsão de férias ─────────────────────

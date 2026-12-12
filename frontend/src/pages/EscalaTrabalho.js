@@ -1126,6 +1126,10 @@ function CadTurmas({ API, cidade, opc }) {
   const [turmas, setTurmas] = useState([]);
   const [sug, setSug] = useState({ disponivel: false, produtividade: 22, mapa: {} });
   const [buscandoSug, setBuscandoSug] = useState(false);
+  const [plan, setPlan] = useState(null); // prévia da planilha padrão { total, lojas, plano, busy }
+
+  const abrirPlan = () => { setPlan({ busy: true }); API.get('/escala-trabalho/turmas-padrao/preview', { params: { cidade } }).then(r => setPlan({ ...r.data, busy: false })).catch(e => { alert(e.response?.data?.erro || 'Erro'); setPlan(null); }); };
+  const aplicarPlan = () => { if (!window.confirm('Isto APAGA as turmas atuais das lojas da planilha e recria pelo padrão. Continuar?')) return; setPlan(p => ({ ...p, busy: true })); API.post('/escala-trabalho/turmas-padrao/aplicar', { cidade }).then(r => { alert('✅ ' + r.data.criadas + ' turma(s) aplicada(s) em ' + r.data.lojas + ' loja(s). Ajuste as quantidades e marque 🔒 Oficial nas cruciais.'); setPlan(null); carregarTurmas(lojaSel); }).catch(e => { alert(e.response?.data?.erro || 'Erro'); setPlan(p => ({ ...p, busy: false })); }); };
 
   const carregarLojas = useCallback(() => {
     API.get('/escala-trabalho/lojas', { params: { cidade } }).then(r => {
@@ -1172,11 +1176,42 @@ function CadTurmas({ API, cidade, opc }) {
           </select>
         </label>
         <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} onClick={nova}>+ Nova turma</button>
+        <button style={{ ...UI.btn }} onClick={abrirPlan} title="Cria as turmas padrão (seg–sex, sábado e domingo) das lojas desta cidade a partir da planilha embutida. Mostra a prévia antes de aplicar.">📥 Aplicar turmas da planilha</button>
         {turmas.some(t => t._dirty) && <button onClick={salvarTudo} style={{ ...UI.btn, background: '#15803d', color: '#fff', borderColor: 'transparent' }}>💾 Salvar tudo ({turmas.filter(t => t._dirty).length})</button>}
         <div style={{ fontSize: 11.5, color: CORES.suave, paddingBottom: 7 }}>
           {sug.disponivel ? `Produtividade: ${sug.produtividade} vendas/h por pessoa` : (buscandoSug ? 'Buscando movimento do ERP…' : 'Movimento do ERP indisponível — sugestão desligada')}
         </div>
       </div>
+
+      {plan && <div style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={() => !plan.busy && setPlan(null)}>
+        <div style={{ background: '#fff', borderRadius: 12, maxWidth: 820, width: '100%', maxHeight: '86vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
+          <div style={{ padding: '12px 16px', borderBottom: '1px solid #eef2f6', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ fontWeight: 800, flex: 1 }}>📥 Turmas padrão da planilha {plan.total != null && <span style={{ fontWeight: 600, color: CORES.suave }}>· {plan.total} turma(s) · {(plan.lojas || []).join(', ')}</span>}</div>
+            <button style={{ ...UI.btn, padding: '4px 9px' }} onClick={() => !plan.busy && setPlan(null)}>Fechar</button>
+          </div>
+          <div style={{ padding: 12, overflowY: 'auto' }}>
+            {plan.busy && !plan.plano ? <div style={{ padding: 20, color: CORES.suave }}>Carregando prévia…</div> : (
+              <table style={{ ...UI.tabela, fontSize: 11.5 }}>
+                <thead><tr><th style={UI.th}>Loja</th><th style={UI.th}>Dia</th><th style={UI.th}>Turma</th><th style={UI.th}>Função</th><th style={{ ...UI.th, textAlign: 'center' }}>Qtd</th><th style={UI.th}>Horário</th></tr></thead>
+                <tbody>{(plan.plano || []).map((p, i) => (
+                  <tr key={i} style={{ borderTop: '1px solid #f3f4f6' }}>
+                    <td style={UI.td}>{p.loja}</td>
+                    <td style={UI.td}><span style={{ fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: p.dia === 'Domingo' ? '#fee2e2' : p.dia === 'Sábado' ? '#fef9c3' : '#dcfce7', color: '#334155' }}>{p.dia}</span></td>
+                    <td style={{ ...UI.td, fontWeight: 600 }}>{p.nome}</td>
+                    <td style={UI.td}>{p.func}</td>
+                    <td style={{ ...UI.td, textAlign: 'center', fontWeight: 700 }}>{p.qtd}</td>
+                    <td style={{ ...UI.td, color: CORES.suave }}>{p.faixas}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+          </div>
+          <div style={{ padding: '12px 16px', borderTop: '1px solid #eef2f6', display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ fontSize: 11, color: CORES.suave, flex: 1 }}>Aplicar <b>apaga</b> as turmas atuais dessas lojas e recria pelo padrão. Entram como <b>normais</b> (min pré-preenchido) — ajuste a quantidade e marque 🔒 Oficial nas cruciais.</div>
+            <button style={{ ...UI.btn, background: CORES.marca, color: '#fff', borderColor: 'transparent' }} disabled={plan.busy || !plan.total} onClick={aplicarPlan}>{plan.busy ? '⏳ Aplicando…' : '✅ Aplicar turmas'}</button>
+          </div>
+        </div>
+      </div>}
 
       {turmas.length === 0 && <div style={{ fontSize: 13, color: CORES.suave }}>Nenhuma turma nesta loja. Clique em “+ Nova turma”.</div>}
 
