@@ -61,30 +61,49 @@ const FERIADO_PADRAO = {
   },
 };
 
+// DOMINGO de rodízio FIXO por data (lojas que mandam a escala mensal com datas certas, ex.: Rio Real).
+// Quem não está trabalha fica de FOLGA (não feriado). Rio Real abre domingo 08:00-12:00. 20/12 = CONFRA
+// (sem expediente), por isso não entra. v2.0: esc_feriado_vaga com tipo='domingo'.
+const H_DOM_RR = '08:00-12:00';
+const D = (...nomes) => nomes.map(n => ['Domingo', H_DOM_RR, n]);
+const DOMINGO_FIXO = {
+  'Rio Real-BA': {
+    '2026-12-06': { 'loja-rioreal': D('Davi', 'Jossiane', 'Caroline', 'Mileide', 'Rose Maria', 'Rui') },
+    '2026-12-13': { 'loja-rioreal': D('Izabelle', 'Dariana', 'Aline', 'Gustavo', 'Marilene', 'Alexandre Santos') },
+    '2026-12-27': { 'loja-rioreal': D('Kayky', 'Pricila', 'Luzinete', 'Jacieli', 'Daniele Costa', 'Adelson Rocha') },
+    // 20/12 = CONFRA (confraternização, sem expediente de domingo) — não entra.
+  },
+};
+
 function semearFeriado(empresaId, cidade, { aplicar } = {}) {
-  const mapa = FERIADO_PADRAO[cidade]; if (!mapa) return { pulou: 'sem-padrao' };
+  const fer = FERIADO_PADRAO[cidade], dom = DOMINGO_FIXO[cidade];
+  if (!fer && !dom) return { pulou: 'sem-padrao' };
   const colabs = esc.listarPessoas(empresaId, cidade).map(p => ({ id: p.colaborador_id, nome: p.nome }));
   const cache = {}, naoCasou = new Set();
-  const linhas = [];       // {data, loja_id, vaga, ordem, colaborador_id, horario}
-  for (const [data, lojas] of Object.entries(mapa)) {
-    for (const [lojaId, vagas] of Object.entries(lojas)) {
-      let ordem = 0;
-      for (const [vaga, horario, nome] of vagas) {
-        ordem++;
-        const n = String(nome || '').trim(); if (!n || n === '-' || n.length < 2) continue;
-        if (!(n in cache)) cache[n] = casar(n, colabs, { estrito: true });
-        const r = cache[n];
-        if (!r || r.ambiguo) { naoCasou.add(n + (r && r.ambiguo ? ' (ambíguo)' : '')); continue; }
-        linhas.push({ data, loja_id: lojaId, vaga, ordem, colaborador_id: String(r.id), horario });
+  const linhas = [];       // {data, tipo, loja_id, vaga, ordem, colaborador_id, horario}
+  const addMapa = (mapa, tipo) => {
+    for (const [data, lojas] of Object.entries(mapa || {})) {
+      for (const [lojaId, vagas] of Object.entries(lojas)) {
+        let ordem = 0;
+        for (const [vaga, horario, nome] of vagas) {
+          ordem++;
+          const n = String(nome || '').trim(); if (!n || n === '-' || n.length < 2) continue;
+          if (!(n in cache)) cache[n] = casar(n, colabs, { estrito: true });
+          const r = cache[n];
+          if (!r || r.ambiguo) { naoCasou.add(n + (r && r.ambiguo ? ' (ambíguo)' : '')); continue; }
+          linhas.push({ data, tipo, loja_id: lojaId, vaga, ordem, colaborador_id: String(r.id), horario });
+        }
       }
     }
-  }
+  };
+  addMapa(fer, 'feriado');
+  addMapa(dom, 'domingo');
   if (!aplicar) return { preview: true, linhas: linhas.length, naoCasou: [...naoCasou] };
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM esc_feriado_vaga WHERE empresa_id=? AND cidade=?').run(empresaId, cidade);
-    const ins = db.prepare(`INSERT INTO esc_feriado_vaga (empresa_id,cidade,data,loja_id,vaga,ordem,colaborador_id,horario)
-      VALUES (?,?,?,?,?,?,?,?)`);
-    for (const l of linhas) ins.run(empresaId, cidade, l.data, l.loja_id, l.vaga, l.ordem, l.colaborador_id, l.horario);
+    const ins = db.prepare(`INSERT INTO esc_feriado_vaga (empresa_id,cidade,data,tipo,loja_id,vaga,ordem,colaborador_id,horario)
+      VALUES (?,?,?,?,?,?,?,?,?)`);
+    for (const l of linhas) ins.run(empresaId, cidade, l.data, l.tipo, l.loja_id, l.vaga, l.ordem, l.colaborador_id, l.horario);
   });
   tx();
   return { ok: true, linhas: linhas.length, naoCasou: [...naoCasou] };
@@ -102,6 +121,8 @@ function horariosDoFeriado(e, c, iso) { const r = rosterFeriado(e, c, iso); if (
 function lojasDoFeriado(e, c, iso) { const r = rosterFeriado(e, c, iso); if (!r) return null; const m = {}; for (const v of r.linhas) m[String(v.colaborador_id)] = v.loja_id; return m; }
 // datas de feriado com escala própria nesta cidade (pra o gerador tratar o dia).
 function datasFeriado(e, c) { return db.prepare('SELECT DISTINCT data FROM esc_feriado_vaga WHERE empresa_id=? AND cidade=?').all(e, c).map(r => r.data); }
+// tipo da data ('domingo' → quem não trabalha fica de FOLGA; 'feriado' → descanso de feriado).
+function tipoDoFeriado(e, c, iso) { const r = db.prepare('SELECT tipo FROM esc_feriado_vaga WHERE empresa_id=? AND cidade=? AND data=? LIMIT 1').get(e, c, iso); return r ? r.tipo : null; }
 
 function semearPadraoSePreciso(empresaId, cidade) {
   try {
@@ -119,6 +140,6 @@ function semearPadraoSePreciso(empresaId, cidade) {
 }
 
 module.exports = {
-  semearFeriado, rosterFeriado, idsDoFeriado, horariosDoFeriado, lojasDoFeriado, datasFeriado,
-  semearPadraoSePreciso, FERIADO_PADRAO,
+  semearFeriado, rosterFeriado, idsDoFeriado, horariosDoFeriado, lojasDoFeriado, datasFeriado, tipoDoFeriado,
+  semearPadraoSePreciso, FERIADO_PADRAO, DOMINGO_FIXO,
 };

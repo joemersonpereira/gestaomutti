@@ -114,7 +114,7 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
   // (os demais seguem a situação da sua loja + o rodízio justo do otimizador).
   const domingos = {}, feriadoRoster = {}, domingosHor = {};
   const sabados = {}, sabadosHor = {}, sabadosLoja = {};
-  const feriadosFixos = {}, feriadosFixosHor = {}, feriadosFixosLoja = {};
+  const feriadosFixos = {}, feriadosFixosHor = {}, feriadosFixosLoja = {}, feriadosFixosTipo = {};
   try {
     const dom = require('./escalaDomingos');
     // SÁBADO: rodízio por loja (cada um na sua loja, com horário da vaga). Reaproveita a âncora do domingo.
@@ -133,6 +133,7 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
         const ids = fer.idsDoFeriado(empresaId, cidade, iso); if (ids && ids.size) feriadosFixos[iso] = ids;
         const hor = fer.horariosDoFeriado(empresaId, cidade, iso); if (hor) feriadosFixosHor[iso] = hor;
         const lj = fer.lojasDoFeriado(empresaId, cidade, iso); if (lj) feriadosFixosLoja[iso] = lj;
+        const tp = fer.tipoDoFeriado(empresaId, cidade, iso); if (tp) feriadosFixosTipo[iso] = tp;
       }
     } catch { /* sem feriado próprio */ }
     if (dom.getCfg(empresaId, cidade)) {
@@ -171,7 +172,7 @@ function carregar(empresaId, cidade, ano, mes, inicio) {
       (turmasLoja[t.loja_id] = turmasLoja[t.loja_id] || []).push(t);
     }
   } catch { /* sem turmas */ }
-  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, domingosHor, sabados, sabadosHor, sabadosLoja, feriadosFixos, feriadosFixosHor, feriadosFixosLoja, feriadoRoster, turmasLoja };
+  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, domingosHor, sabados, sabadosHor, sabadosLoja, feriadosFixos, feriadosFixosHor, feriadosFixosLoja, feriadosFixosTipo, feriadoRoster, turmasLoja };
 }
 
 // necessidade/horário efetivos de uma loja num dia (resolve feriado: normal/fechada/plantão).
@@ -200,7 +201,7 @@ function demandaDia(loja, dia, feriados) {
 
 // ---- estado: cel[pi][di] = {t, loja} ; t ∈ folga|trab|fe|fer|plantao ----------------------------
 function estadoInicial(ctx) {
-  const { pessoas, dias, lojas, ferias, feriados, domingos, sabados, sabadosLoja, feriadosFixos, feriadosFixosLoja, feriadoRoster } = ctx;
+  const { pessoas, dias, lojas, ferias, feriados, domingos, sabados, sabadosLoja, feriadosFixos, feriadosFixosLoja, feriadosFixosTipo, feriadoRoster } = ctx;
   // lojas ABERTAS em cada domingo — pra fixar o roster na loja certa (base se abrir; senão a de domingo).
   const abreDom = {};
   dias.forEach(d => { if (d.dow === 6) abreDom[d.iso] = Object.keys(lojas).filter(lid => demandaDia(lojas[lid], d, feriados).abre); });
@@ -214,7 +215,9 @@ function estadoInicial(ctx) {
         const loja = (feriadosFixosLoja[d.iso] && feriadosFixosLoja[d.iso][String(p.id)]) || p.lojaBase || null;
         return { t: 'trab', loja, manual: true, ferFixo: true };
       }
-      return { t: 'fer', loja: null, manual: true, ferFixo: true };
+      // quem não está no roster: no DOMINGO fica de folga (descanso de domingo); no FERIADO, descanso de feriado.
+      const ehDomFixo = feriadosFixosTipo && feriadosFixosTipo[d.iso] === 'domingo';
+      return { t: ehDomFixo ? 'folga' : 'fer', loja: null, manual: true, ferFixo: true };
     }
     // FERIADO (regra): quem trabalhou no último domingo trabalha o feriado na loja de PLANTÃO. Os demais
     // caem na regra normal abaixo (situação da própria loja + rodízio justo do otimizador).

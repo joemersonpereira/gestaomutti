@@ -141,4 +141,40 @@ function semearFolgasSePreciso(empresaId, cidade) {
   } catch (e) { console.error('escala: seed de folgas falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { parse, casar, nomesQueFolgam, ALIAS, semearFolgasSePreciso, FLAG_FOLGAS };
+// ---- FOLGAS de Rio Real (Joe 2026-12-12, lista colada: 1 folga/pessoa em dez/2026) -------------------
+// Loja nova; folgas inline (nome → data). "Alexandre/Daniele/Adelson" em 2 tokens pra fugir do alias de
+// Entre Rios e do token único. Ana Clara = "FR" (férias) → fora. Michelly → Michelle. v2.0: mesma ideia.
+const FOLGAS_RIOREAL = {
+  'Marilene': '2026-12-15', 'Adelson Rocha': '2026-12-14', 'Alexandre Santos': '2026-12-21',
+  'Aline': '2026-12-09', 'Caroline': '2026-12-15', 'Daniele Costa': '2026-12-11',
+  'Dariana': '2026-12-08', 'Davi': '2026-12-11', 'Edcarlos': '2026-12-14',
+  'Izabelle': '2026-12-10', 'Jacieli': '2026-12-19', 'Jossiane': '2026-12-09',
+  'Kayky': '2026-12-02', 'Luzinete': '2026-12-14', 'Mileide': '2026-12-17',
+  'Pricila': '2026-12-10', 'Rose Maria': '2026-12-10', 'Rui': '2026-12-07',
+  'Gustavo': '2026-12-15', 'Michelle': '2026-12-18',
+};
+const CID_RR = 'Rio Real-BA';
+const FLAG_FOLGAS_RR = 'escala_folgas_riorreal_dez2026_v1';
+function semearFolgasRioRealSePreciso(empresaId) {
+  try {
+    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_FOLGAS_RR)) return { pulou: 'ja-feito' };
+    const esc = require('./escalaTrabalho');
+    const colabs = esc.listarPessoas(empresaId, CID_RR).map(p => ({ id: p.colaborador_id, nome: p.nome }));
+    if (!colabs.length) return { pulou: 'sem-colaboradores' };
+    const porId = {}, naoCasou = [];
+    for (const [nome, iso] of Object.entries(FOLGAS_RIOREAL)) {
+      const r = casar(nome, colabs, { estrito: true });
+      if (!r || r.ambiguo) { naoCasou.push(nome + (r && r.ambiguo ? ' (ambíguo)' : '')); continue; }
+      (porId[String(r.id)] = porId[String(r.id)] || new Set()).add(iso);
+    }
+    const gen = require('./escalaGerador');
+    const r2 = gen.importarFolgas(empresaId, CID_RR, 2026, 12, porId);
+    db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?)
+      ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_FOLGAS_RR, new Date().toISOString().slice(0, 10));
+    console.log(`✅ escala: folgas de Rio Real semeadas — ${r2.aplicadas} folga(s).`);
+    if (naoCasou.length) console.log('   ⚠️ folga Rio Real não casou (novatas):', naoCasou.join(', '));
+    return { ok: true, aplicadas: r2.aplicadas, naoCasou };
+  } catch (e) { console.error('escala: seed folgas Rio Real falhou —', e.message); return { erro: e.message }; }
+}
+
+module.exports = { parse, casar, nomesQueFolgam, ALIAS, semearFolgasSePreciso, semearFolgasRioRealSePreciso, FLAG_FOLGAS };
