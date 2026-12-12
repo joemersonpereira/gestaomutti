@@ -294,10 +294,12 @@ setTimeout(() => {
             WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
           // semeia rodízio de domingo + sábado + folgas (do quadro oficial) antes de regenerar — só se ainda não tem.
           const sab = require('./lib/escalaSabados');
+          const fer = require('./lib/escalaFeriados');
           const folgasImp = require('./lib/escalaFolgasImport');
           cidades.forEach(cid => {
             try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
             try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
+            try { fer.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-feriado-seed]', cid, e.message); }
             try { folgasImp.semearFolgasSePreciso(eid, cid); } catch (e) { console.error('[escala-folgas-seed]', cid, e.message); }
           });
           cidades.forEach(cid => {
