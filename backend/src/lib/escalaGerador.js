@@ -25,8 +25,25 @@ const PESOS = {
   folgasNaoSeguidas: 2,  // as 2 folgas da semana não seguidas (5x2)
   volanteSemCobertura: 30,// volante trabalhando numa loja/dia SEM folga de fixo pra cobrir (turno fantasma).
   //   < faltaPessoa(100): buraco real ainda puxa o volante. > excesso(2): sem buraco, ele folga. (Joe 2026-12-10)
+  faltaTurmaOficial: 95,  // turma OFICIAL (crucial) sem o mínimo na faixa — quase máximo (Joe 2026-12-12):
+  //   abaixo das travas legais (diasSeguidos 120, domingosSeguidos 200, descanso 150), mas forte o
+  //   bastante pra o gerador GARANTIR o horário crucial.
+  bonusTurmaOpcional: 3,  // BÔNUS (custo negativo) por preencher turma OPCIONAL (extra) — pequeno: só
+  //   atrai quem já está trabalhando/sobrando, nunca força trabalho extra (folgaFaltante=90 vence).
   // divisão justa de domingos/feriados: 3*(n-1)^2 por pessoa
 };
+// Pessoa presente na faixa [ini,fim) se algum trecho do horário cadastrado sobrepõe (igual aos
+// alertas). Sem horário = presente o dia todo (fixo sem janela).
+function hNumG(s) { const m = String(s || '').match(/(\d{1,2})/); return m ? Math.min(23, Math.max(0, Number(m[1]))) : 0; }
+function presenteNaFaixaG(str, ini, fim) {
+  if (!str) return true;
+  let ok = false;
+  String(str).split(/[/;,]+/).forEach(f => {
+    const m = f.match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    if (m) { const a = Number(m[1]) + Number(m[2]) / 60; let b = Number(m[3]) + Number(m[4]) / 60; if (b < a) b += 24; if (a < fim && b > ini) ok = true; }
+  });
+  return ok;
+}
 
 // ---- utilidades de data/hora --------------------------------------------------------------------
 const pad = n => String(n).padStart(2, '0');
@@ -112,7 +129,17 @@ function carregar(empresaId, cidade, ano, mes) {
     p.lotDia = dias.map(d => { const l = ov && ov[d.dow]; return (l && lojas[l] && demandaDia(lojas[l], d, feriados).abre) ? l : null; });
     p.baseDia = dias.map((d, i) => p.lotDia[i] || p.lojaBase);
   }
-  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, feriadoRoster };
+  // TURMAS que o gerador respeita (Joe 2026-12-12): OFICIAL (garante a faixa crucial) e OPCIONAL
+  // (bônus leve por preencher se sobra gente). Turma NORMAL não entra aqui (só gera alerta).
+  const turmasLoja = {};
+  try {
+    for (const t of esc.listarTurmas(empresaId)) {
+      if (!t.ativo || !lojas[t.loja_id] || !(t.oficial || t.opcional)) continue;
+      const min = t.min_func || {}; if (!Object.keys(min).some(f => min[f] > 0)) continue;
+      (turmasLoja[t.loja_id] = turmasLoja[t.loja_id] || []).push(t);
+    }
+  } catch { /* sem turmas */ }
+  return { regra, lojas, lojasArr, pessoas, dias, ferias, feriados, domingos, feriadoRoster, turmasLoja };
 }
 
 // necessidade/horário efetivos de uma loja num dia (resolve feriado: normal/fechada/plantão).
@@ -227,6 +254,29 @@ function custoDia(ctx, cel, di) {
     if (entreg < dem.minEntreg) c += (dem.minEntreg - entreg) * PESOS.faltaEntregMoto; // entregador PODE folgar: moto-táxi supre (peso baixo, Joe 2026-12-09)
     if (online < dem.minOnline) c += (dem.minOnline - online) * PESOS.faltaFuncao;
     if (fecha < dem.fechamNoite) c += (dem.fechamNoite - fecha) * PESOS.faltaFechaNoite;
+    // TURMAS respeitadas pelo gerador: OFICIAL garante o mínimo na faixa; OPCIONAL dá bônus se há gente.
+    const tl = ctx.turmasLoja && ctx.turmasLoja[lid];
+    if (tl) for (const t of tl) {
+      if (!t.dias[dias[di].dow]) continue;
+      const min = t.min_func || {};
+      for (const fx of t.faixas) {
+        const tIni = hNumG(fx.inicio); const tFim = hNumG(fx.fim) > tIni ? hNumG(fx.fim) : tIni + 1;
+        const cont = {};
+        for (let pi = 0; pi < pessoas.length; pi++) {
+          const cl2 = cel[pi][di]; if (!TRAB.has(cl2.t) || cl2.loja !== lid) continue;
+          const p2 = pessoas[pi]; if (p2.estagiario && !p2.cobreEfetivo) continue;
+          if (!presenteNaFaixaG(p2.horarioSemana, tIni, tFim)) continue;
+          if (p2.funcao) cont[p2.funcao] = (cont[p2.funcao] || 0) + 1;
+          if (p2.tambemCaixa && p2.funcao !== 'Caixa') cont.Caixa = (cont.Caixa || 0) + 1;
+          if (p2.tambemOnline && p2.funcao !== 'Online') cont.Online = (cont.Online || 0) + 1;
+        }
+        for (const f of Object.keys(min)) {
+          const need = min[f] || 0, have = cont[f] || 0;
+          if (t.oficial) { if (have < need) c += (need - have) * PESOS.faltaTurmaOficial; }
+          else c -= Math.min(have, need) * PESOS.bonusTurmaOpcional; // opcional: bônus limitado ao mínimo
+        }
+      }
+    }
   }
   return c;
 }

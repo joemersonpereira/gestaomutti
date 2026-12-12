@@ -332,6 +332,7 @@ function listarTurmas(empresaId, lojaId) {
       id: r.id, loja_id: r.loja_id, nome: r.nome, inicio: r.inicio, fim: r.fim,
       faixas: parseFaixas(r.faixas_json, r.inicio, r.fim),
       opcional: r.opcional == null ? false : !!r.opcional,
+      oficial: r.oficial == null ? false : !!r.oficial,
       dias: parseDias(r.dias_json), min_func: parseMinFunc(r.min_func_json),
       ordem: r.ordem || 0, ativo: r.ativo == null ? true : !!r.ativo,
     }));
@@ -347,17 +348,18 @@ function salvarTurma(empresaId, b) {
   if (!faixas.length) throw new Error('Informe ao menos uma faixa de horário (início e fim).');
   const inicio = faixas[0].inicio, fim = faixas[faixas.length - 1].fim; // span do dia (compat com código antigo)
   const faixasJson = JSON.stringify(faixas);
-  const opcional = b.opcional === true || b.opcional === 1 ? 1 : 0;
+  const oficial = b.oficial === true || b.oficial === 1 ? 1 : 0;
+  const opcional = (!oficial && (b.opcional === true || b.opcional === 1)) ? 1 : 0; // exclusivos: oficial vence
   const dias = JSON.stringify((Array.isArray(b.dias) ? b.dias : [1, 1, 1, 1, 1, 1, 0]).slice(0, 7).map(x => x ? 1 : 0));
   const minFunc = {}; const mf = b.min_func || {};
   Object.keys(mf).forEach(k => { const n = Number(mf[k]); if (n > 0) minFunc[k] = Math.round(n); });
   if (b.id) {
-    db.prepare(`UPDATE esc_turma SET loja_id=?, nome=?, inicio=?, fim=?, faixas_json=?, opcional=?, dias_json=?, min_func_json=?, ordem=?, ativo=?, atualizado_em=datetime('now') WHERE id=? AND empresa_id=?`)
-      .run(b.loja_id, String(b.nome).trim(), inicio, fim, faixasJson, opcional, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1, b.id, empresaId);
+    db.prepare(`UPDATE esc_turma SET loja_id=?, nome=?, inicio=?, fim=?, faixas_json=?, opcional=?, oficial=?, dias_json=?, min_func_json=?, ordem=?, ativo=?, atualizado_em=datetime('now') WHERE id=? AND empresa_id=?`)
+      .run(b.loja_id, String(b.nome).trim(), inicio, fim, faixasJson, opcional, oficial, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1, b.id, empresaId);
     return { ok: true, id: b.id };
   }
-  const r = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, faixas_json, opcional, dias_json, min_func_json, ordem, ativo) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(empresaId, b.loja_id, String(b.nome).trim(), inicio, fim, faixasJson, opcional, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1);
+  const r = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, faixas_json, opcional, oficial, dias_json, min_func_json, ordem, ativo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(empresaId, b.loja_id, String(b.nome).trim(), inicio, fim, faixasJson, opcional, oficial, dias, JSON.stringify(minFunc), Number(b.ordem) || 0, b.ativo === false ? 0 : 1);
   return { ok: true, id: r.lastInsertRowid };
 }
 function excluirTurma(empresaId, id) {

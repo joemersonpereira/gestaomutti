@@ -42,7 +42,8 @@ function quadroHTML(grade, al, corLoja, alvo) {
           if (c.t === 'fer') return '<td class="fer">Feriado</td>';
           if (!TRAB(c)) return '<td class="folga">Folga</td>';
           const cc = corLoja[c.loja] || cor;
-          return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span></td>`;
+          const sub = (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>` : (p.volante && c.semCobertura ? '<div class="outra">sem cobertura</div>' : '');
+          return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span>${sub}</td>`;
         }).join('');
         const nome = esc(String(p.nome).split(' ').slice(0, 2).join(' '));
         const pap = esc(p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : '')));
@@ -550,7 +551,9 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
                       if (c.t === 'fe') { bg = '#eff6ff'; fg = '#1d4ed8'; txt = 'Férias'; }
                       else if (c.t === 'fer') { bg = '#fffbeb'; fg = '#b45309'; txt = 'Feriado'; }
                       else if (TRAB(c)) { const cc = corLoja[c.loja] || CORES.marca; bg = cc + '12'; fg = cc;
-                        if (porFaixa) { txt = (c.t === 'plantao' ? '$ ' : '') + (lojaAp[c.loja] || '—'); }
+                        if (porFaixa) { txt = (c.t === 'plantao' ? '$ ' : '') + (lojaAp[c.loja] || '—');
+                          if (p.volante && c.cobreNome) outra = 'cobre ' + String(c.cobreNome).split(' ').slice(0, 2).join(' ') + (c.cobreHorario ? ' · ' + c.cobreHorario : '');
+                          else if (p.volante && c.semCobertura) outra = 'sem cobertura'; }
                         else { txt = (c.t === 'plantao' ? '$ ' : '') + janela(p, c); if (c.loja !== k) outra = lojaAp[c.loja]; } }
                       return (
                         <td key={d._idx} style={{ ...UI.td, textAlign: 'center', padding: 2, opacity: d.noMes ? 1 : .5 }}>
@@ -1027,7 +1030,7 @@ function TurnosTimeline({ loja, turmas }) {
       <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 2 }}>🕐 {loja.apelido || loja.nome} — horário de funcionamento e turnos</div>
       <div style={{ fontSize: 11, color: CORES.suave, marginBottom: 10 }}>A barra azul-clara é o horário que a loja abre; os blocos coloridos são os turnos (o número é quantas pessoas no turno). <b>Buraco claro dentro do azul = faixa do dia sem turno cobrindo.</b></div>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
-        {turmas.map((t, i) => <span key={t.id || i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}><span style={{ width: 11, height: 11, borderRadius: 3, background: LOJA_CORES[i % LOJA_CORES.length], opacity: t.opcional ? .5 : 1 }} />{t.nome || 'turno'} <span style={{ color: CORES.suave }}>{faixasDe(t).map(f => `${f.inicio}–${f.fim}`).join(' + ')} · <b>{totalMin(t)}</b>{t.opcional ? ' · opc.' : ''}</span></span>)}
+        {turmas.map((t, i) => <span key={t.id || i} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11 }}><span style={{ width: 11, height: 11, borderRadius: 3, background: LOJA_CORES[i % LOJA_CORES.length], opacity: t.opcional ? .5 : 1 }} />{t.nome || 'turno'} <span style={{ color: CORES.suave }}>{faixasDe(t).map(f => `${f.inicio}–${f.fim}`).join(' + ')} · <b>{totalMin(t)}</b>{t.oficial ? ' · 🔒 oficial' : (t.opcional ? ' · opc.' : '')}</span></span>)}
         {!turmas.length && <span style={{ fontSize: 11, color: CORES.suave }}>Sem turnos ainda — crie abaixo e eles aparecem aqui.</span>}
       </div>
       <div style={{ position: 'relative', height: 13, marginLeft: 42 }}>
@@ -1084,8 +1087,8 @@ function CadTurmas({ API, cidade, opc }) {
   const updFaixa = (idx, fi, k, v) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, faixas: (t.faixas || []).map((f, j) => j === fi ? { ...f, [k]: v } : f), _dirty: true } : t));
   const addFaixa = (idx) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const fx = (t.faixas || []).slice(); if (fx.length >= 4) return t; const last = fx[fx.length - 1] || { inicio: '13:00', fim: '17:00' }; fx.push({ inicio: last.fim, fim: last.fim }); return { ...t, faixas: fx, _dirty: true }; }));
   const delFaixa = (idx, fi) => setTurmas(ts => ts.map((t, i) => { if (i !== idx) return t; const fx = (t.faixas || []).filter((_, j) => j !== fi); return { ...t, faixas: fx.length ? fx : [{ inicio: '07:00', fim: '13:00' }], _dirty: true }; }));
-  const toggleOpcional = (idx) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, opcional: !t.opcional, _dirty: true } : t));
-  const nova = () => setTurmas(ts => [...ts, { nome: '', faixas: [{ inicio: '07:00', fim: '13:00' }], opcional: false, dias: [1, 1, 1, 1, 1, 1, 0], min_func: {}, _novo: true, _dirty: true }]);
+  const setNivel = (idx, nivel) => setTurmas(ts => ts.map((t, i) => i === idx ? { ...t, oficial: nivel === 'oficial', opcional: nivel === 'opcional', _dirty: true } : t));
+  const nova = () => setTurmas(ts => [...ts, { nome: '', faixas: [{ inicio: '07:00', fim: '13:00' }], oficial: false, opcional: false, dias: [1, 1, 1, 1, 1, 1, 0], min_func: {}, _novo: true, _dirty: true }]);
   const salvar = (t) => { const { _dirty, _novo, ...rest } = t; API.post('/escala-trabalho/turmas', { ...rest, loja_id: lojaSel }).then(() => carregarTurmas(lojaSel)).catch(e => alert(e.response?.data?.erro || 'Erro')); };
   const excluir = (t) => { if (t._novo) { setTurmas(ts => ts.filter(x => x !== t)); return; } if (!window.confirm('Excluir a turma "' + t.nome + '"?')) return; API.delete('/escala-trabalho/turmas/' + t.id).then(() => carregarTurmas(lojaSel)).catch(() => {}); };
 
@@ -1130,10 +1133,14 @@ function CadTurmas({ API, cidade, opc }) {
                 </div>
               ))}
               {(t.faixas || []).length < 4 && <button onClick={() => addFaixa(idx)} style={{ ...UI.btn, padding: '3px 9px', fontSize: 11, marginBottom: 8 }}>+ faixa de horário</button>}
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: CORES.suave, margin: '2px 0 8px', cursor: 'pointer' }}>
-                <input type="checkbox" checked={!!t.opcional} onChange={() => toggleOpcional(idx)} />
-                <span>Turma <b>opcional</b> (extra) — não entra no mínimo; só preenche se sobrar gente.</span>
-              </label>
+              <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, margin: '2px 0 4px' }}>Tipo da turma</div>
+              <div style={{ display: 'flex', gap: 4, marginBottom: 3 }}>
+                {[['oficial', '🔒 Oficial'], ['normal', 'Normal'], ['opcional', '➕ Opcional']].map(([kk, lbl]) => {
+                  const atual = t.oficial ? 'oficial' : (t.opcional ? 'opcional' : 'normal');
+                  return <button key={kk} onClick={() => setNivel(idx, kk)} style={{ flex: 1, border: `1px solid ${atual === kk ? CORES.marca : CORES.bordaInp}`, background: atual === kk ? CORES.marca : '#fff', color: atual === kk ? '#fff' : CORES.suave, borderRadius: 7, padding: '4px 6px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>{lbl}</button>;
+                })}
+              </div>
+              <div style={{ fontSize: 10, color: CORES.fraco, marginBottom: 8 }}>{t.oficial ? 'Crucial — o sistema GARANTE o mínimo nessa faixa.' : (t.opcional ? 'Extra — não obriga; só preenche se sobrar gente.' : 'Normal — conta no alerta de turno descoberto.')}</div>
               <div style={{ fontSize: 10.5, color: CORES.suave, fontWeight: 700, marginBottom: 3 }}>Dias</div>
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 10 }}>
                 {SEM.map((d, di) => <Pill key={d} on={!!t.dias[di]} onClick={() => toggleDia(idx, di)}>{d}</Pill>)}
