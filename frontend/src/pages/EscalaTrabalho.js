@@ -14,7 +14,7 @@ const diaNum = iso => Number(iso.slice(8, 10));
 
 // QUADRO OFICIAL (impressão/PDF) — HTML standalone aberto em nova aba, no modelo do EscalaFarma:
 // cabeçalho, por SEMANA blocos por loja com a janela de horário colorida, alertas com base legal e rodapé.
-function quadroHTML(grade, al, corLoja, alvo) {
+function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa') {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
   const TRAB = c => c && (c.t === 'trab' || c.t === 'plantao');
@@ -27,17 +27,23 @@ function quadroHTML(grade, al, corLoja, alvo) {
     return 'Sem horário fixo';
   };
   const firstMin = s => { const m = /(\d{1,2}):(\d{2})/.exec(s || ''); return m ? (+m[1]) * 60 + (+m[2]) : 99999; };
+  // loja onde a pessoa MAIS trabalha na semana (chave de agrupamento do modo "por loja").
+  const lojaDe = (p, dias) => { const cnt = {}; dias.forEach(d => { const c = (p.dias || [])[d._idx]; if (TRAB(c) && c.loja) cnt[c.loja] = (cnt[c.loja] || 0) + 1; }); let best = '', bn = 0; Object.entries(cnt).forEach(([l, n]) => { if (n > bn) { bn = n; best = l; } }); return best || p.lojaBase || '—'; };
   const semSecao = (dias, idx) => {
+    const porLoja = modo === 'loja';
     const im = dias.filter(d => d.noMes);
     const faixaTit = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
-    const blocos = {}; (grade.cel || []).forEach(p => { const k = faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
+    const blocos = {}; (grade.cel || []).forEach(p => { const k = porLoja ? lojaDe(p, dias) : faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
     const ehEstagBloco = k => (blocos[k] || []).length > 0 && blocos[k].every(p => p.estagiario);
-    const chaves = Object.keys(blocos).sort((a, b) => (Number(ehEstagBloco(a)) - Number(ehEstagBloco(b))) || firstMin(a) - firstMin(b) || a.localeCompare(b));
-    const primeiroEstag = chaves.find(ehEstagBloco);
+    const ordLoja = {}; (grade.lojas || []).forEach((l, i) => { ordLoja[l.id] = i; });
+    const chaves = porLoja
+      ? Object.keys(blocos).sort((a, b) => ((ordLoja[a] == null ? 99 : ordLoja[a]) - (ordLoja[b] == null ? 99 : ordLoja[b])) || a.localeCompare(b))
+      : Object.keys(blocos).sort((a, b) => (Number(ehEstagBloco(a)) - Number(ehEstagBloco(b))) || firstMin(a) - firstMin(b) || a.localeCompare(b));
+    const primeiroEstag = porLoja ? null : chaves.find(ehEstagBloco);
     const ths = dias.map(d => `<th class="${d.dow === 6 ? 'dom' : ''}"><div class="dw">${SEM[d.dow]}</div><div class="dn">${diaNum(d.iso)}</div></th>`).join('');
     const sec = chaves.map((k, ki) => {
-      const cor = LOJA_CORES[ki % LOJA_CORES.length];
-      const divEstag = k === primeiroEstag ? `<tr class="estagh"><td colspan="${dias.length + 1}">🎓 Estagiários — mão extra, fora do mínimo</td></tr>` : '';
+      const cor = porLoja ? (corLoja[k] || LOJA_CORES[ki % LOJA_CORES.length]) : LOJA_CORES[ki % LOJA_CORES.length];
+      const divEstag = (!porLoja && k === primeiroEstag) ? `<tr class="estagh"><td colspan="${dias.length + 1}">🎓 Estagiários — mão extra, fora do mínimo</td></tr>` : '';
       const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
       const linhas = gente.map(p => {
         const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
@@ -50,16 +56,31 @@ function quadroHTML(grade, al, corLoja, alvo) {
             return '<td class="folga">Folga</td>';
           }
           const cc = corLoja[c.loja] || cor;
-          const sub = (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>` : (p.volante && c.semCobertura ? '<div class="outra">sem cobertura</div>' : (p.estagiario && (p.horario || p.disponibilidade) ? `<div class="outra">🕐 ${esc(p.horario || p.disponibilidade)}</div>` : ''));
+          // horário REAL do dia; se diferir da faixa do grupo (domingo/feriado/turno trocado), mostra na célula.
+          const nz = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+          const horDia = nz(c.hor) || (p.estagiario ? nz(p.disponibilidade) : '');
+          if (porLoja) {
+            // por LOJA: a célula mostra o HORÁRIO; se nesse dia trabalha em OUTRA loja, etiqueta ↪ loja.
+            const jan = (p.volante && c.cobreHorario) ? c.cobreHorario : (horDia || nz(p.horario) || (lojaAp[c.loja] || '—'));
+            const extra = (c.loja && c.loja !== k) ? `<div class="outra">↪ ${esc(lojaAp[c.loja] || '')}</div>`
+              : (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}</div>` : '';
+            return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(jan)}</span>${extra}</td>`;
+          }
+          const sub = (p.volante && c.cobreNome)
+            ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}${c.cobreHorario ? ' · ' + esc(c.cobreHorario) : ''}</div>`
+            : (p.volante && c.semCobertura) ? '<div class="outra">sem cobertura</div>'
+              : (horDia && horDia !== nz(k)) ? `<div class="outra">🕐 ${esc(horDia)}</div>` : '';
           return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(lojaAp[c.loja] || '—')}</span>${sub}</td>`;
         }).join('');
         const nome = esc(String(p.nome).split(' ').slice(0, 2).join(' '));
         const pap = esc(p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : '')));
         return `<tr><td class="nome">${nome} <span class="pap">${pap}</span></td>${tds}</tr>`;
       }).join('');
-      return `${divEstag}<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">🕐 ${esc(k)} · ${gente.length}</td></tr>${linhas}`;
+      const titGrupo = porLoja ? `🏬 ${esc(lojaAp[k] || k)} · ${gente.length}` : `🕐 ${esc(k)} · ${gente.length}`;
+      return `${divEstag}<tr class="lojah" style="color:${cor};border-top:2px solid ${cor};background:${cor}14"><td colspan="${dias.length + 1}">${titGrupo}</td></tr>${linhas}`;
     }).join('');
-    return `<div class="sem"><h2>Semana ${idx + 1} · ${faixaTit}</h2><div class="legenda">Agrupado por faixa de horário · cada célula = a loja em que a pessoa trabalha naquele dia (cor = loja).</div><table class="grade"><thead><tr><th class="nomeh">Colaborador</th>${ths}</tr></thead><tbody>${sec}</tbody></table></div>`;
+    const legenda = porLoja ? 'Agrupado pela loja onde a pessoa mais trabalha na semana · a célula mostra o horário · ↪ = nesse dia trabalha na loja indicada.' : 'Agrupado por faixa de horário · cada célula = a loja em que a pessoa trabalha naquele dia (cor = loja).';
+    return `<div class="sem"><h2>Semana ${idx + 1} · ${faixaTit}</h2><div class="legenda">${legenda}</div><table class="grade"><thead><tr><th class="nomeh">Colaborador</th>${ths}</tr></thead><tbody>${sec}</tbody></table></div>`;
   };
   const corpo = semanas.map((w, i) => semSecao(w, i)).join('');
   const alHtml = (al && al.alertas && al.alertas.length)
@@ -85,7 +106,7 @@ function quadroHTML(grade, al, corLoja, alvo) {
     @media print{.noprint{display:none}}
   </style></head><body>
     <div class="noprint"><button onclick="window.print()">🖨️ Imprimir / Salvar como PDF</button></div>
-    <div class="top"><div><h1>${titulo}</h1><div class="sub">Escala 5x2/6x1 · gerada pelo sistema · ajustes manuais mantidos</div></div></div>
+    <div class="top"><div><h1>${titulo}</h1><div class="sub">Escala 5x2/6x1 · gerada pelo sistema · ajustes manuais mantidos · <b>${modo === 'loja' ? 'agrupado por loja' : 'agrupado por faixa de horário'}</b></div></div></div>
     ${corpo}${alHtml}
     <div class="foot">Documento gerado pelo módulo de Escala do sistema Mutti como apoio à gestão. Os alertas apontam o artigo de lei / convenção aplicável. <b>Não substitui a orientação do contador nem a convenção coletiva da categoria.</b></div>
   </body></html>`;
@@ -157,7 +178,7 @@ function GradeView({ API, alvo }) {
   const salvarCober = (data, texto) => { setCober(c => ({ ...c, [data]: texto })); API.put('/escala-trabalho/coberturas', { cidade: alvo.cidade, data, texto }).catch(() => {}); };
 
   const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', { ...alvo, inicio: inicio || undefined }).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
-  const abrirQuadro = () => { try { const w = window.open('', '_blank'); if (!w) { alert('Permita pop-ups para abrir o Quadro Oficial.'); return; } w.document.write(quadroHTML(grade, al, corLoja, alvo)); w.document.close(); } catch (e) { alert('Erro ao gerar o quadro: ' + e.message); } };
+  const abrirQuadro = (modo = 'faixa') => { try { const w = window.open('', '_blank'); if (!w) { alert('Permita pop-ups para abrir o Quadro Oficial.'); return; } w.document.write(quadroHTML(grade, al, corLoja, alvo, modo)); w.document.close(); } catch (e) { alert('Erro ao gerar o quadro: ' + e.message); } };
   // Reconstrói a ESCALA-BASE (horários + necessidade por função) a partir da planilha padrão EMBUTIDA — sem upload.
   // Usa quando a escala vier com gente/funções que não batem com a planilha (ex.: Ultra com online/entrega).
   const [reseed, setReseed] = useState(false);
@@ -226,7 +247,8 @@ function GradeView({ API, alvo }) {
             <button key={v} onClick={() => setVista(v)} style={{ border: 'none', padding: '7px 11px', fontSize: 12, fontWeight: 700, cursor: 'pointer', background: vista === v ? CORES.marca : '#fff', color: vista === v ? '#fff' : CORES.suave }}>{lbl}</button>
           ))}
         </div>}
-        {grade && <button style={{ ...UI.btn }} onClick={abrirQuadro} title="Abre o Quadro Oficial em nova aba — por semana, com a grade por loja, os alertas e a base legal — pra imprimir ou salvar como PDF">🖨️ Quadro Oficial</button>}
+        {grade && <button style={{ ...UI.btn }} onClick={() => abrirQuadro('faixa')} title="Quadro Oficial agrupado por FAIXA DE HORÁRIO — a célula mostra a loja do dia; horário próprio (domingo/feriado) aparece na célula. Pra imprimir ou salvar em PDF.">🖨️ Quadro (horário)</button>}
+        {grade && <button style={{ ...UI.btn }} onClick={() => abrirQuadro('loja')} title="Quadro Oficial agrupado por LOJA — a célula mostra o horário; ↪ = nesse dia trabalha em outra loja. Pra imprimir ou salvar em PDF.">🏬 Quadro (loja)</button>}
         {grade && vista === 'dia' && <label style={UI.fld}>Dia
           <select style={UI.inp} value={diaSel || (grade.dias.find(d => d.noMes) || grade.dias[0] || {}).iso || ''} onChange={e => setDiaSel(e.target.value)}>
             {grade.dias.filter(d => d.noMes).map(d => <option key={d.iso} value={d.iso}>{SEM[d.dow]} {diaNum(d.iso)}{d.dow === 6 ? ' · domingo' : ''}{d.feriado ? ' · feriado' : ''}</option>)}
