@@ -345,9 +345,9 @@ function DiaView({ grade, corLoja, diaSel }) {
   const papel = (p) => {
     // volante cobrindo alguém: mostra o POSTO que ele assume + "cobre Fulano" (não "Volante" genérico).
     if (p.volante && p._c && p._c.cobreNome) return (p._c.cobreFuncao || 'Cobertura') + ' · cobre ' + String(p._c.cobreNome).split(' ').slice(0, 2).join(' ');
-    return p.estagiario
-      ? (p.tambemCaixa ? 'Estag. caixa entrega' : (p.tambemOnline ? 'Estag. suporte online' : 'Estagiário'))
-      : (p.funcao || (p.volante ? 'Volante' : ''));
+    if (p.estagiario) return p.tambemCaixa ? 'Estag. caixa entrega' : (p.tambemOnline ? 'Estag. suporte online' : 'Estagiário');
+    const base = p.funcao || (p.volante ? 'Volante' : '');
+    return base + (p.tambemOnline ? ' · Online' : (p.tambemCaixa ? ' · Caixa entrega' : ''));
   };
   // grupo por horário — volante NÃO tem horário fixo: assume o de quem cobre; sem folga pra cobrir = "Sem cobertura".
   const grupoKey = (p) => {
@@ -556,7 +556,12 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
     ? Object.keys(blocos).sort((a, b) => (Number(ehEstagBloco(a)) - Number(ehEstagBloco(b))) || firstMin(a) - firstMin(b) || a.localeCompare(b))
     : (grade.lojas || []).map(l => l.id).filter(id => blocos[id]);
   const primeiroEstag = porFaixa ? ordem.find(ehEstagBloco) : null;
-  const papelTxt = (p) => p.estagiario ? 'Estag.' : (p.funcao || (p.volante ? 'Volante' : ''));
+  const papelTxt = (p) => {
+    if (p.estagiario) return p.tambemCaixa ? 'Estag. caixa entrega' : (p.tambemOnline ? 'Estag. suporte online' : 'Estag.');
+    const base = p.funcao || (p.volante ? 'Volante' : '');
+    const extra = p.tambemOnline ? ' · Online' : (p.tambemCaixa ? ' · Caixa entrega' : '');
+    return base + extra;
+  };
   const janela = (p, c) => {
     if (c.t === 'plantao') return c.hor || p.horario || 'plantão';
     if (p.volante) return c.cobreHorario || (c.semCobertura ? '—' : (lojaAp[c.loja] || ''));
