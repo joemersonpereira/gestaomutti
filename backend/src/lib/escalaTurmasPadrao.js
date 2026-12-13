@@ -81,7 +81,18 @@ const TURMAS_PADRAO = [
   {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Balcao 07:30-13:00","faixas":[{"inicio":"07:30","fim":"13:00"}],"funcao":"Balcão","qtd":3,"dias":[0,0,0,0,0,1,0]},
   {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Entrada 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":"Balcão","qtd":1,"dias":[0,0,0,0,0,1,0]},
   {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Perfumista 07:30-12:30","faixas":[{"inicio":"07:30","fim":"12:30"}],"funcao":"Perfumaria","qtd":1,"dias":[0,0,0,0,0,1,0]},
-  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Estagio 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":2,"dias":[0,0,0,0,0,1,0]}
+  {"loja_id":"loja-ultraentrerios","dia":"sabado","diaLabel":"Sábado","nome":"Estagio 08:00-13:00","faixas":[{"inicio":"08:00","fim":"13:00"}],"funcao":null,"qtd":2,"dias":[0,0,0,0,0,1,0]},
+
+  // ── RIO REAL (loja nova) — 7 turnos: 3 semana + estágio + 2 sábado + domingo. Joe 2026-12-12.
+  // Horários reais da tela do Pulsy (seg a sex, com intervalo). Sábado = 2 turnos (rodízio pelo sistema).
+  // Domingo = 08:00–12:00 (era o bug: sem turno de domingo, a grade puxava o horário de semana).
+  {"loja_id":"loja-rioreal","dia":"segsex","diaLabel":"Seg–Sex","nome":"Abertura","faixas":[{"inicio":"07:00","fim":"11:00"},{"inicio":"13:00","fim":"17:00"}],"minFunc":{"Balcão":3,"Caixa":1,"Perfumaria":2,"Entregador":1},"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-rioreal","dia":"segsex","diaLabel":"Seg–Sex","nome":"Intermediário","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"14:00","fim":"18:00"}],"minFunc":{"Balcão":1,"Operador Loja":1},"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-rioreal","dia":"segsex","diaLabel":"Seg–Sex","nome":"Fechamento","faixas":[{"inicio":"09:00","fim":"13:00"},{"inicio":"17:00","fim":"21:00"}],"minFunc":{"Balcão":4,"Caixa":2,"Perfumaria":1,"Entregador":1},"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-rioreal","dia":"segsex","diaLabel":"Seg–Sex","nome":"Estágio","faixas":[{"inicio":"15:00","fim":"20:00"}],"minFunc":{"Estágio":1},"oficial":0,"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-rioreal","dia":"sabado","diaLabel":"Sábado","nome":"Sábado manhã","faixas":[{"inicio":"07:00","fim":"13:00"}],"minFunc":{"Balcão":3,"Caixa":1,"Perfumaria":1},"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-rioreal","dia":"sabado","diaLabel":"Sábado","nome":"Sábado tarde","faixas":[{"inicio":"13:00","fim":"20:00"}],"minFunc":{"Balcão":3,"Caixa":1,"Perfumaria":1},"dias":[0,0,0,0,0,1,0]},
+  {"loja_id":"loja-rioreal","dia":"domingo","diaLabel":"Domingo","nome":"Domingo","faixas":[{"inicio":"08:00","fim":"12:00"}],"minFunc":{"Balcão":2,"Caixa":1},"dias":[0,0,0,0,0,0,1]}
 ];
 
 function _plano(empresaId, cidade) {
@@ -90,12 +101,19 @@ function _plano(empresaId, cidade) {
   const ord = {};
   return alvo.map(t => {
     ord[t.loja_id] = ord[t.loja_id] || 0;
+    // Duas formas de definir o mínimo da turma:
+    //  • funcao + qtd        → mínimo de UMA função (ex.: Balcão 3). Entra OFICIAL (operacional).
+    //  • minFunc {f:n,…}     → mínimo de VÁRIAS funções no mesmo turno (ex.: Abertura = Balcão 3, Caixa 1…).
+    // oficial pode vir explícito no item (ex.: estágio = Normal). Default: operacional=Oficial, estágio=Normal.
+    const min_func = t.minFunc ? t.minFunc : (t.funcao ? { [t.funcao]: t.qtd } : { 'Estágio': t.qtd });
+    const oficial = t.oficial != null ? t.oficial : ((t.funcao || t.minFunc) ? 1 : 0);
+    const totalQtd = t.minFunc ? Object.values(t.minFunc).reduce((a, b) => a + b, 0) : t.qtd;
+    const funcLabel = t.minFunc ? Object.entries(t.minFunc).map(([k, v]) => `${k} ${v}`).join(' · ') : (t.funcao || 'Estágio (extra)');
     return {
       loja_id: t.loja_id, nome: t.nome, faixas: t.faixas, dias: t.dias,
-      min_func: t.funcao ? { [t.funcao]: t.qtd } : { 'Estágio': t.qtd }, // estágio = mão-extra (alerta leve)
-      // turma manda: operacional entra OFICIAL (gerador garante a quantidade); estágio fica Normal (só avisa).
-      opcional: 0, oficial: t.funcao ? 1 : 0, ordem: ord[t.loja_id]++, ativo: true,
-      _dia: t.diaLabel, _func: t.funcao || 'Estágio (extra)', _qtd: t.qtd,
+      min_func,
+      opcional: 0, oficial, ordem: ord[t.loja_id]++, ativo: true,
+      _dia: t.diaLabel, _func: funcLabel, _qtd: totalQtd,
     };
   });
 }
