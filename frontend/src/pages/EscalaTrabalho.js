@@ -44,7 +44,9 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa') {
     const sec = chaves.map((k, ki) => {
       const cor = porLoja ? (corLoja[k] || LOJA_CORES[ki % LOJA_CORES.length]) : LOJA_CORES[ki % LOJA_CORES.length];
       const divEstag = (!porLoja && k === primeiroEstag) ? `<tr class="estagh"><td colspan="${dias.length + 1}">🎓 Estagiários — mão extra, fora do mínimo</td></tr>` : '';
-      const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+      // Dentro da loja, AGRUPA por horário (Joe 2026-12-12: "os mesmos horário sempre agrupados" — todas
+      // as cidades): estagiário por último, depois faixa de horário, depois função e nome.
+      const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || (porLoja ? (firstMin(faixaDaPessoa(a)) - firstMin(faixaDaPessoa(b))) : 0) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
       const linhas = gente.map(p => {
         const tds = dias.map(d => { const c = (p.dias || [])[d._idx] || { t: 'folga' };
           if (c.t === 'fe') return '<td class="fe">Férias</td>';

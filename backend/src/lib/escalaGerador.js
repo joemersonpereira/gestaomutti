@@ -293,6 +293,10 @@ function spanTurma(faixas) {
 }
 function podeFuncG(p, func) {
   if (func === 'Estágio') return false; // estágio é mão-extra: não entra na GARANTIA (só alerta)
+  // Estagiário NUNCA cobre posto especializado/regulado (Joe 2026-12-12: "Guilherme cobrindo perfumista,
+  // não dá pra ele substituir"): perfumaria e farmacêutico exigem profissional treinado/habilitado — nem
+  // o estagiário-volante (cobre_efetivo) satisfaz esses postos.
+  if (p.estagiario && (func === 'Perfumaria' || func === 'Farmacêutico')) return false;
   return p.funcao === func || (func === 'Caixa' && p.tambemCaixa) || (func === 'Online' && p.tambemOnline);
 }
 // TURMA MANDA (Joe 2026-12-12): aloca cada pessoa que trabalha na loja/dia a UMA turma, preenchendo o
