@@ -303,6 +303,10 @@ setTimeout(() => {
           try { rr.semearHorariosSePreciso(eid); } catch (e) { console.error('[escala-riorreal-horarios]', e.message); }
           try { rr.semearTurmasRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-turmas]', e.message); }
           try { rr.semearSabadoRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-sabado]', e.message); }
+          // Farma Rocha (Inhambupe): re-marca os 37 (equipe espalhada) pra loja-farmarocha + funções + turmas oficiais.
+          const fr = require('./lib/escalaFarmaRocha');
+          try { fr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-funcoes]', e.message); }
+          try { fr.semearTurmasSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-turmas]', e.message); }
           cidades.forEach(cid => {
             try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
             try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
@@ -311,7 +315,11 @@ setTimeout(() => {
           });
           // folgas de Rio Real (lista inline, 1 folga/pessoa em dez/2026).
           try { folgasImp.semearFolgasRioRealSePreciso(eid); } catch (e) { console.error('[escala-folgas-riorreal]', e.message); }
-          cidades.forEach(cid => {
+          // recalcula as cidades DEPOIS dos seeds: pega lojas novas (Rio Real/Inhambupe) cujas turmas
+          // acabaram de ser criadas neste boot — senão não entrariam na regeneração da grade.
+          const cidadesRegen = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
+            WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
+          cidadesRegen.forEach(cid => {
             try {
               gen.gerar(eid, cid, ano, mes, {}); // manterManuais=true: preserva células travadas pela gestão
               console.log(`[escala] grade ${cid} ${mes}/${ano} regerada no boot (lógica nova do gerador)`);
