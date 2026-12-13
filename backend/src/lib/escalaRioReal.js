@@ -159,4 +159,71 @@ function semearTurmasRioRealSePreciso(empresaId) {
   } catch (e) { console.error('escala: seed de turmas Rio Real falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { semearFuncoes, semearPadraoSePreciso, semearHorariosSePreciso, semearTurmasRioRealSePreciso, FUNCOES, HORARIOS, CIDADE };
+// ---- SÁBADO: rodízio pelo SISTEMA (2 turnos alternando) — Joe 2026-12-12 --------------------------
+// "não vamos deixar o gerente informar, vamos botar o sistema pra fazer o rodízio entre turnos."
+// Sábado abre em 2 turnos: Manhã 07:00-13:00 e Tarde 13:00-20:00. A equipe alterna de turno a cada sábado
+// (Grupo A e Grupo B trocam). Modelado como as outras cidades (esc_sabado_vaga + âncora de ciclo de 4 sem),
+// gerado do split A/B (12/12: A=manhã, B=tarde). v2.0 (Postgres): esc_domingo_cfg (âncora) + esc_sabado_vaga.
+const FLAG_SABADO = 'escala_sabado_riorreal_v1';
+const SAB_MANHA = '07:00-13:00', SAB_TARDE = '13:00-20:00';
+const SAB_GRUPO_A = ['Alexandre Santos', 'Daniele da Costa', 'Dariana', 'Jacieli', 'Jossiane', 'Kayky', 'Izabelle', 'Michelle', 'Mileide', 'Rui'];
+const SAB_GRUPO_B = ['Adelson Rocha', 'Aline', 'Caroline', 'Davi', 'Gustavo', 'Luzinete', 'Marilene', 'Pricila', 'Rose Maria'];
+const SEM_A_MANHA = new Set([1, 3]); // Grupo A: manhã nas semanas 1 e 3 (12/12=sem3=manhã); Grupo B o oposto.
+function funcDe(nome) { const f = FUNCOES.find(x => x[0] === nome); return f ? (f[1] || 'Estágio') : 'Atendente'; }
+
+function semearSabadoRioReal(empresaId, { aplicar } = {}) {
+  const colabs = esc.listarPessoas(empresaId, CIDADE).map(p => ({ id: p.colaborador_id, nome: p.nome }));
+  const todos = colabsTodos(empresaId);
+  const naoCasou = [], linhas = [];
+  let ordem = 0;
+  const add = (nome, horManha, horTarde, gA) => {
+    const r = matchRR(nome, colabs, todos);
+    if (!r || r.ambiguo) { naoCasou.push(nome + (r && r.ambiguo ? ' (ambíguo)' : '')); return; }
+    ordem++;
+    const vaga = funcDe(nome);
+    for (const s of [1, 2, 3, 4]) {
+      const manha = gA == null ? true : (gA ? SEM_A_MANHA.has(s) : !SEM_A_MANHA.has(s));
+      linhas.push({ vaga, ordem, ciclo_semana: s, colaborador_id: String(r.id), horario: manha ? horManha : horTarde });
+    }
+  };
+  for (const n of SAB_GRUPO_A) add(n, SAB_MANHA, SAB_TARDE, true);
+  for (const n of SAB_GRUPO_B) add(n, SAB_MANHA, SAB_TARDE, false);
+  add('Maria Eduarda', '08:00-13:00', '08:00-13:00', null); // estagiária: sempre manhã
+  if (!aplicar) return { preview: true, linhas: linhas.length, naoCasou };
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM esc_sabado_vaga WHERE empresa_id=? AND cidade=?').run(empresaId, CIDADE);
+    const ins = db.prepare(`INSERT INTO esc_sabado_vaga (empresa_id,cidade,loja_id,vaga,ordem,ciclo_semana,colaborador_id,horario)
+      VALUES (?,?,?,?,?,?,?,?)`);
+    for (const l of linhas) ins.run(empresaId, CIDADE, LOJA_RR, l.vaga, l.ordem, l.ciclo_semana, l.colaborador_id, l.horario);
+  });
+  tx();
+  return { ok: true, linhas: linhas.length, naoCasou };
+}
+
+// garante a âncora do ciclo de 4 semanas p/ Rio Real (o sábado precisa dela). 05/12/2026 = semana 2.
+function garantirAncoraRR(empresaId) {
+  const dom = require('./escalaDomingos');
+  if (dom.getCfg(empresaId, CIDADE)) return;
+  db.prepare(`INSERT INTO esc_domingo_cfg (empresa_id,cidade,data_ancora,semana_ancora,ciclo_len,atualizado_em)
+    VALUES (?,?,?,?,?,datetime('now'))`).run(empresaId, CIDADE, '2026-12-05', 2, 4);
+}
+
+function semearSabadoRioRealSePreciso(empresaId) {
+  try {
+    if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='esc_sabado_vaga'").get()) return { pulou: 'sem-schema' };
+    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_SABADO)) return { pulou: 'ja-feito' };
+    if (!esc.listarPessoas(empresaId, CIDADE).length) return { pulou: 'sem-colaboradores' };
+    garantirAncoraRR(empresaId);
+    const r = semearSabadoRioReal(empresaId, { aplicar: true });
+    db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
+      .run(empresaId, FLAG_SABADO, new Date().toISOString().slice(0, 10));
+    console.log(`✅ escala: rodízio de sábado de Rio Real semeado — ${r.linhas} linha(s) (2 turnos alternando, sistema faz).`);
+    if ((r.naoCasou || []).length) console.log('   ⚠️ sábado não casou:', r.naoCasou.join(', '));
+    return r;
+  } catch (e) { console.error('escala: seed de sábado Rio Real falhou —', e.message); return { erro: e.message }; }
+}
+
+module.exports = {
+  semearFuncoes, semearPadraoSePreciso, semearHorariosSePreciso, semearTurmasRioRealSePreciso,
+  semearSabadoRioRealSePreciso, FUNCOES, HORARIOS, CIDADE,
+};

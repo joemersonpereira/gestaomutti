@@ -280,7 +280,7 @@ setTimeout(() => {
     // apagar a grade — só reotimiza as células não-travadas com o custo novo.
     // v3 (Joe 2026-12-12): roster de domingo semeado do quadro oficial + não-volante preso à base +
     // horário estável + "sem substituto" pela turma mínima. Flag nova força regenerar no boot.
-    const GENFLAG = 'escala_grade_regen_v5'; // v5: Rio Real horários c/ intervalo + turmas OFICIAIS (mín. travado) → regerar
+    const GENFLAG = 'escala_grade_regen_v6'; // v6: Rio Real horários + turmas oficiais + rodízio de sábado (sistema) → regerar
     const dom = require('./lib/escalaDomingos');
     empresas.forEach(eid => {
       try {
@@ -302,6 +302,7 @@ setTimeout(() => {
           try { rr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-riorreal-funcoes]', e.message); }
           try { rr.semearHorariosSePreciso(eid); } catch (e) { console.error('[escala-riorreal-horarios]', e.message); }
           try { rr.semearTurmasRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-turmas]', e.message); }
+          try { rr.semearSabadoRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-sabado]', e.message); }
           cidades.forEach(cid => {
             try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
             try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
