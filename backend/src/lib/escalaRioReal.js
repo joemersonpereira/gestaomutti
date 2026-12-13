@@ -10,34 +10,99 @@ const CIDADE = 'Rio Real-BA';
 const LOJA_RR = 'loja-rioreal';
 const FLAG = 'escala_riorreal_funcoes_v2'; // v2: UPSERT (v1 marcou a flag sem gravar — UPDATE 0 linhas)
 
-// nome (como o Joe falou) → [funcao_escala, volante]
+// nome (como o Joe falou) → [funcao_escala, volante, estagiario]
 const FUNCOES = [
-  ['Davi', 'Balcão', 0], ['Jossiane', 'Balcão', 0], ['Caroline', 'Balcão', 0], ['Mileide', 'Balcão', 0],
-  ['Izabelle', 'Balcão', 0], ['Aline', 'Balcão', 0], ['Kayky', 'Balcão', 0], ['Pricila', 'Balcão', 0],
-  ['Marilene', 'Caixa', 0], ['Rose Maria', 'Caixa', 0], ['Daniele Costa', 'Caixa', 0],
-  ['Jacieli', 'Balcão', 1], ['Gustavo', 'Balcão', 1],      // volantes (flexíveis)
-  ['Alexandre Santos', 'Operador Loja', 0],                 // aux. loja (Alexandre p/ fugir do alias de Entre Rios)
-  ['Adelson Rocha', 'Entregador', 0], ['Rui', 'Entregador', 0],
-  ['Luzinete', 'Perfumaria', 0], ['Michelle', 'Perfumaria', 0],
+  ['Davi', 'Balcão', 0, 0], ['Jossiane', 'Balcão', 0, 0], ['Caroline', 'Balcão', 0, 0], ['Mileide', 'Balcão', 0, 0],
+  ['Izabelle', 'Balcão', 0, 0], ['Aline', 'Balcão', 0, 0], ['Kayky', 'Balcão', 0, 0], ['Pricila', 'Balcão', 0, 0],
+  ['Marilene', 'Caixa', 0, 0], ['Rose Maria', 'Caixa', 0, 0], ['Daniele da Costa', 'Caixa', 0, 0],
+  ['Jacieli', 'Balcão', 1, 0], ['Gustavo', 'Balcão', 1, 0],      // volantes (flexíveis)
+  ['Dariana', 'Perfumaria', 0, 0],                               // faltava no cadastro (Perfumista)
+  ['Alexandre Santos', 'Operador Loja', 0, 0],                   // aux. loja (Alexandre p/ fugir do alias de Entre Rios)
+  ['Adelson Rocha', 'Entregador', 0, 0], ['Rui', 'Entregador', 0, 0],
+  ['Luzinete', 'Perfumaria', 0, 0], ['Michelle', 'Perfumaria', 0, 0],
+  ['Maria Eduarda', '', 0, 1],                                   // estagiária (faltava no cadastro) — mão-extra
 ];
+
+// HORÁRIO de semana por pessoa (Joe 2026-12-12, prints do Pulsy). São 3 turnos fixos + estágio.
+// A loja opera 07:00–21:00. Domingo = rodízio 08:00-12:00 (esc_feriado_vaga); sábado = gerente lança.
+const H_ABERTURA = '07:00-11:00 / 13:00-17:00';
+const H_INTERMED = '08:00-12:00 / 14:00-18:00';
+const H_FECHAMENTO = '09:00-13:00 / 17:00-21:00';
+const HORARIOS = [
+  ['Davi', H_FECHAMENTO], ['Jossiane', H_ABERTURA], ['Caroline', H_FECHAMENTO], ['Mileide', H_FECHAMENTO],
+  ['Izabelle', H_ABERTURA], ['Aline', H_FECHAMENTO], ['Kayky', H_ABERTURA], ['Pricila', H_INTERMED],
+  ['Marilene', H_FECHAMENTO], ['Rose Maria', H_FECHAMENTO], ['Daniele da Costa', H_ABERTURA],
+  ['Jacieli', H_ABERTURA], ['Gustavo', H_ABERTURA], ['Dariana', H_ABERTURA],
+  ['Alexandre Santos', H_INTERMED], ['Adelson Rocha', H_FECHAMENTO], ['Rui', H_ABERTURA],
+  ['Luzinete', H_FECHAMENTO], ['Michelle', H_ABERTURA], ['Maria Eduarda', '15:00-20:00'], // Maria Eduarda = estagiária
+];
+
+// casa em 2 passadas: 1º no quadro de Rio Real (nomes curtos, seguro); 2º no quadro GERAL só se ÚNICO
+// (pega quem o ERP marcou noutra loja — ex.: Adelson/Daniele no escritório — e o UPSERT re-marca pra Rio Real).
+function colabsTodos(empresaId) {
+  try { return db.prepare('SELECT id, nome FROM colaboradores WHERE empresa_id=?').all(empresaId).map(c => ({ id: c.id, nome: c.nome })); }
+  catch { return db.prepare('SELECT id, nome FROM colaboradores').all().map(c => ({ id: c.id, nome: c.nome })); }
+}
+function matchRR(nome, colabsCidade, colabsAll) {
+  let r = casar(nome, colabsCidade, { estrito: true });
+  if (r && !r.ambiguo) return r;
+  const r2 = casar(nome, colabsAll, { estrito: true });
+  if (r2 && !r2.ambiguo) return r2;
+  return r; // devolve o 1º resultado (null/ambíguo) p/ o log de naoCasou
+}
 
 function semearFuncoes(empresaId, { aplicar } = {}) {
   const colabs = esc.listarPessoas(empresaId, CIDADE).map(p => ({ id: p.colaborador_id, nome: p.nome }));
+  const todos = colabsTodos(empresaId);
   const naoCasou = [], muda = [];
-  for (const [nome, func, vol] of FUNCOES) {
-    const r = casar(nome, colabs, { estrito: true });
+  for (const [nome, func, vol, estag] of FUNCOES) {
+    const r = matchRR(nome, colabs, todos);
     if (!r || r.ambiguo) { naoCasou.push(nome + (r && r.ambiguo ? ' (ambíguo)' : '')); continue; }
-    muda.push({ id: String(r.id), nome, func, vol });
+    muda.push({ id: String(r.id), nome, func, vol, estag: estag || 0 });
   }
   if (!aplicar) return { preview: true, muda: muda.length, naoCasou };
   // UPSERT (não UPDATE): Rio Real é loja nova → as pessoas ainda NÃO têm linha em esc_pessoa, então um
   // UPDATE puro não afetava nada (funcao_escala/volante ficavam nulos e turmas/gerador não achavam função).
-  const upd = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, funcao_escala, volante, atualizado_em)
-    VALUES (?,?,?,?,?,datetime('now'))
-    ON CONFLICT(colaborador_id) DO UPDATE SET funcao_escala=excluded.funcao_escala, volante=excluded.volante, atualizado_em=datetime('now')`);
-  const tx = db.transaction(() => { for (const m of muda) upd.run(m.id, empresaId, LOJA_RR, m.func, m.vol); });
+  const upd = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, funcao_escala, volante, estagiario, atualizado_em)
+    VALUES (?,?,?,?,?,?,datetime('now'))
+    ON CONFLICT(colaborador_id) DO UPDATE SET funcao_escala=excluded.funcao_escala, volante=excluded.volante, estagiario=excluded.estagiario, atualizado_em=datetime('now')`);
+  const tx = db.transaction(() => { for (const m of muda) upd.run(m.id, empresaId, LOJA_RR, m.func, m.vol, m.estag); });
   tx();
   return { ok: true, muda: muda.length, naoCasou };
+}
+
+// HORÁRIOS por pessoa (semana) — UPSERT em esc_pessoa.horario_semana, casando por nome (Rio Real).
+// Cria a linha se ainda não existir (ex.: Maria Eduarda, que só entrou pelos horários). v2.0: idem no seed.
+const FLAG_HORARIOS = 'escala_horarios_riorreal_v1';
+function semearHorarios(empresaId, { aplicar } = {}) {
+  const colabs = esc.listarPessoas(empresaId, CIDADE).map(p => ({ id: p.colaborador_id, nome: p.nome }));
+  const todos = colabsTodos(empresaId);
+  const naoCasou = [], muda = [];
+  for (const [nome, hor] of HORARIOS) {
+    const r = matchRR(nome, colabs, todos);
+    if (!r || r.ambiguo) { naoCasou.push(nome + (r && r.ambiguo ? ' (ambíguo)' : '')); continue; }
+    muda.push({ id: String(r.id), hor });
+  }
+  if (!aplicar) return { preview: true, muda: muda.length, naoCasou };
+  const upd = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, horario_semana, atualizado_em)
+    VALUES (?,?,?,?,datetime('now'))
+    ON CONFLICT(colaborador_id) DO UPDATE SET horario_semana=excluded.horario_semana, atualizado_em=datetime('now')`);
+  const tx = db.transaction(() => { for (const m of muda) upd.run(m.id, empresaId, LOJA_RR, m.hor); });
+  tx();
+  return { ok: true, muda: muda.length, naoCasou };
+}
+
+function semearHorariosSePreciso(empresaId) {
+  try {
+    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_HORARIOS)) return { pulou: 'ja-feito' };
+    if (!esc.listarPessoas(empresaId, CIDADE).length) return { pulou: 'sem-colaboradores' };
+    const r = semearHorarios(empresaId, { aplicar: true });
+    db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
+      .run(empresaId, FLAG_HORARIOS, new Date().toISOString().slice(0, 10));
+    console.log(`✅ escala: horários (c/ intervalo) de Rio Real semeados — ${r.muda} pessoa(s).`);
+    if ((r.naoCasou || []).length) console.log('   ⚠️ horário não casou:', r.naoCasou.join(', '));
+    return r;
+  } catch (e) { console.error('escala: seed de horários Rio Real falhou —', e.message); return { erro: e.message }; }
 }
 
 function semearPadraoSePreciso(empresaId) {
@@ -59,21 +124,23 @@ function semearPadraoSePreciso(empresaId) {
 // semearTurmas): monta Abertura/Fechamento por loja pelo envelope manhã/tarde, mínimo OPERACIONAL por
 // função = floor(pool×5/7). Padrão — Joe ajusta na aba Turmas. Horário só existe em PROD (dev é stale),
 // então em dev isto fica em 'sem-horarios' até subir. v2.0: derivar turma do horario_semana no seed.
-const FLAG_TURMAS = 'escala_turmas_riorreal_v1';
-const ENVELOPE_RR =[['Abertura', '07:00', '13:00'], ['Fechamento', '13:00', '22:00']]; // das imagens (07:00–22:00)
+const FLAG_TURMAS = 'escala_turmas_riorreal_v2'; // v2: envelope real 07–21 (era 22), oficial=1, mínimo travado
+// Envelope real das imagens: 3 turnos fixos (Abertura 07-11/13-17, Intermediário 08-12/14-18, Fechamento
+// 09-13/17-21) → 2 turmas que cobrem manhã (07–13) e tarde (13–21). Seg–sex (sáb = rodízio; dom = rodízio).
+const ENVELOPE_RR = [['Abertura', '07:00', '13:00'], ['Fechamento', '13:00', '21:00']];
 
-// cria 2 turmas (Abertura/Fechamento) direto das FUNÇÕES semeadas, quando não há horario_semana em esc_pessoa.
+// cria 2 turmas OFICIAIS (Abertura/Fechamento) das FUNÇÕES semeadas, com mínimo por função TRAVADO (oficial=1).
 function criarTurmasPadraoRR(empresaId, pessoas) {
-  if (db.prepare('SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id=? LIMIT 1').get(empresaId, LOJA_RR)) return { criadas: 0, resumo: ['loja já tem turma'] };
   const cont = {};
   for (const p of pessoas) { if (p.estagiario || p.volante) continue; const f = p.funcao_escala; if (f) cont[f] = (cont[f] || 0) + 1; }
-  const min = {}; for (const f of Object.keys(cont)) min[f] = Math.max(1, Math.floor(cont[f] * 5 / 7)); // mínimo OPERACIONAL
+  const min = {}; for (const f of Object.keys(cont)) min[f] = Math.max(1, Math.floor(cont[f] * 5 / 7)); // mínimo OPERACIONAL (desconta folga)
   if (!Object.keys(min).length) return { criadas: 0, resumo: [] };
-  const minJ = JSON.stringify(min), dias = '[1,1,1,1,1,1,0]'; // seg–sáb (domingo tem rodízio próprio)
-  const ins = db.prepare('INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, ordem, ativo) VALUES (?,?,?,?,?,?,?,?,1)');
+  const minJ = JSON.stringify(min), dias = '[1,1,1,1,1,0,0]'; // seg–sex (sábado e domingo têm rodízio próprio)
+  // oficial=1 → o gerador GARANTE o mínimo por função na faixa (trava), peso faltaTurmaOficial=95.
+  const ins = db.prepare('INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, oficial, ordem, ativo) VALUES (?,?,?,?,?,?,?,1,?,1)');
   const tx = db.transaction(() => { ENVELOPE_RR.forEach(([nome, ini, fim], i) => ins.run(empresaId, LOJA_RR, nome, ini, fim, dias, minJ, i)); });
   tx();
-  return { criadas: 2, resumo: ENVELOPE_RR.map(([n, i, f]) => `${n} ${i}-${f} ${minJ}`) };
+  return { criadas: 2, resumo: ENVELOPE_RR.map(([n, i, f]) => `${n} ${i}-${f} 🔒 ${minJ}`) };
 }
 
 function semearTurmasRioRealSePreciso(empresaId) {
@@ -81,20 +148,15 @@ function semearTurmasRioRealSePreciso(empresaId) {
     if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_TURMAS)) return { pulou: 'ja-feito' };
     const pessoas = esc.listarPessoas(empresaId, CIDADE).filter(p => p.ativo !== false && !p.volante);
     if (!pessoas.length) return { pulou: 'sem-colaboradores' };
-    // 1º: se houver horário por pessoa (esc_pessoa.horario_semana), deriva as turmas dele (mais fiel).
-    const casados = pessoas.filter(p => p.horario_semana).map(p => ({
-      id: p.colaborador_id, nome: p.nome, horario: p.horario_semana,
-      funcao: p.funcao_escala, estagiario: !!p.estagiario, loja: p.loja_base_id || LOJA_RR,
-    }));
-    let r = casados.length ? require('./escalaSeedHorario').semearTurmas(empresaId, casados) : null;
-    // 2º FALLBACK: sem horário em esc_pessoa → cria das FUNÇÕES semeadas + envelope padrão de Rio Real.
-    if (!r || !r.criadas) r = criarTurmasPadraoRR(empresaId, pessoas);
+    // re-semeia: apaga as turmas antigas de Rio Real (v1 subiu com envelope 22h e sem oficial) e recria certas.
+    db.prepare('DELETE FROM esc_turma WHERE empresa_id=? AND loja_id=?').run(empresaId, LOJA_RR);
+    const r = criarTurmasPadraoRR(empresaId, pessoas);
     db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
       .run(empresaId, FLAG_TURMAS, new Date().toISOString().slice(0, 10));
-    console.log(`✅ escala: turmas de Rio Real semeadas — ${r.criadas} turma(s).`);
+    console.log(`✅ escala: turmas OFICIAIS de Rio Real semeadas — ${r.criadas} turma(s), mínimo por função travado.`);
     if ((r.resumo || []).length) console.log('   ', r.resumo.join(' | '));
     return { ok: true, criadas: r.criadas, resumo: r.resumo };
   } catch (e) { console.error('escala: seed de turmas Rio Real falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { semearFuncoes, semearPadraoSePreciso, semearTurmasRioRealSePreciso, FUNCOES, CIDADE };
+module.exports = { semearFuncoes, semearPadraoSePreciso, semearHorariosSePreciso, semearTurmasRioRealSePreciso, FUNCOES, HORARIOS, CIDADE };
