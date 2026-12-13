@@ -587,7 +587,7 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
   const janela = (p, c) => {
     if (c.t === 'plantao') return c.hor || p.horario || 'plantão';
     if (p.volante) return c.cobreHorario || c.hor || p.disponibilidade || (c.semCobertura ? '🔁 disponível' : (lojaAp[c.loja] || ''));
-    if (p.estagiario) return c.hor || p.disponibilidade || '🎓 estágio'; // estágio: horário próprio, nunca turma operacional / nome de loja
+    if (p.estagiario) return c.hor || p.disponibilidade || ''; // estagiário SEMPRE faixa concreta (Joe 2026-12-12): nunca o selo genérico, nem turma operacional / nome de loja
     return c.hor || p.horario || (lojaAp[c.loja] || ''); // horário da turma (quem não tem horário próprio) antes do nome da loja
   };
   return (

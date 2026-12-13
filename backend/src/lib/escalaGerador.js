@@ -583,6 +583,17 @@ function montarPayload(ctx, cel) {
       for (const id of Object.keys(mapa)) { const pi = idIdx[id]; if (pi != null && TRAB.has((cel[pi][di] || {}).t)) horG[pi][di] = mapa[id]; }
     }
   }
+  // ESTAGIÁRIO SEMPRE COM FAIXA CONCRETA (Joe 2026-12-12, todas as cidades): nunca o selo genérico
+  // "🎓 estágio". Preenche o dia de trabalho sem horário com a disponibilidade; se não houver, usa a faixa
+  // mais comum da própria pessoa no mês.
+  for (let pi = 0; pi < ctx.pessoas.length; pi++) {
+    const p = ctx.pessoas[pi]; if (!p.estagiario) continue;
+    const disp = (p.disponibilidade && String(p.disponibilidade).trim()) || '';
+    const cnt = {}; for (let di = 0; di < ctx.dias.length; di++) { const h = horG[pi][di]; if (h) cnt[h] = (cnt[h] || 0) + 1; }
+    const faixa = disp || (Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a])[0] || '');
+    if (!faixa) continue;
+    for (let di = 0; di < ctx.dias.length; di++) if (TRAB.has((cel[pi][di] || {}).t) && !horG[pi][di]) horG[pi][di] = faixa;
+  }
   return {
     cidade: ctx.lojasArr[0] ? ctx.lojasArr[0].cidade : '',
     dias: ctx.dias.map(d => ({ iso: d.iso, dow: d.dow, noMes: d.noMes, semana: d.semana, feriado: ctx.feriados[d.iso] ? ctx.feriados[d.iso].tipo : null })),
