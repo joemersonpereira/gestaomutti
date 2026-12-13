@@ -51,6 +51,18 @@ function matchRR(nome, colabsCidade, colabsAll) {
   return r; // devolve o 1º resultado (null/ambíguo) p/ o log de naoCasou
 }
 
+// garante a coluna esc_turma.oficial (migração 468) — proteção caso o INSERT com `oficial` fosse falhar no prod.
+function garantirColunaOficial() {
+  try {
+    const cols = db.prepare('PRAGMA table_info(esc_turma)').all().map(c => c.name);
+    if (!cols.includes('oficial')) db.exec('ALTER TABLE esc_turma ADD COLUMN oficial INTEGER DEFAULT 0');
+  } catch { /* tabela ainda não existe: migração cria */ }
+}
+function marcarFlag(empresaId, chave) {
+  db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
+    .run(empresaId, chave, new Date().toISOString().slice(0, 10));
+}
+
 function semearFuncoes(empresaId, { aplicar } = {}) {
   const colabs = esc.listarPessoas(empresaId, CIDADE).map(p => ({ id: p.colaborador_id, nome: p.nome }));
   const todos = colabsTodos(empresaId);
@@ -145,14 +157,17 @@ function criarTurmasPadraoRR(empresaId, pessoas) {
 
 function semearTurmasRioRealSePreciso(empresaId) {
   try {
-    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_TURMAS)) return { pulou: 'ja-feito' };
+    garantirColunaOficial();
+    // AUTO-CURA (não depende de flag): só pula se o estado JÁ está certo — Fechamento 13:00-21:00 e oficial=1.
+    // Assim conserta o estado antigo (22:00/Normal) mesmo que a flag tenha sido marcada por um run anterior.
+    const certo = db.prepare("SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id=? AND nome='Fechamento' AND fim='21:00' AND oficial=1").get(empresaId, LOJA_RR);
+    if (certo) { marcarFlag(empresaId, FLAG_TURMAS); return { pulou: 'ja-correto' }; }
     const pessoas = esc.listarPessoas(empresaId, CIDADE).filter(p => p.ativo !== false && !p.volante);
     if (!pessoas.length) return { pulou: 'sem-colaboradores' };
     // re-semeia: apaga as turmas antigas de Rio Real (v1 subiu com envelope 22h e sem oficial) e recria certas.
     db.prepare('DELETE FROM esc_turma WHERE empresa_id=? AND loja_id=?').run(empresaId, LOJA_RR);
     const r = criarTurmasPadraoRR(empresaId, pessoas);
-    db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
-      .run(empresaId, FLAG_TURMAS, new Date().toISOString().slice(0, 10));
+    marcarFlag(empresaId, FLAG_TURMAS);
     console.log(`✅ escala: turmas OFICIAIS de Rio Real semeadas — ${r.criadas} turma(s), mínimo por função travado.`);
     if ((r.resumo || []).length) console.log('   ', r.resumo.join(' | '));
     return { ok: true, criadas: r.criadas, resumo: r.resumo };

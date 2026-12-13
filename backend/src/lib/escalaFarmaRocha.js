@@ -92,9 +92,22 @@ function semearPadraoSePreciso(empresaId) {
 }
 
 // TURMAS a partir das funções (mesmo fallback do Rio Real): 2 turmas, mínimo operacional=floor(pool×5/7).
+function garantirColunaOficial() {
+  try {
+    const cols = db.prepare('PRAGMA table_info(esc_turma)').all().map(c => c.name);
+    if (!cols.includes('oficial')) db.exec('ALTER TABLE esc_turma ADD COLUMN oficial INTEGER DEFAULT 0');
+  } catch { /* tabela ainda não existe */ }
+}
+
 function semearTurmasSePreciso(empresaId) {
   try {
-    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_TURMAS)) return { pulou: 'ja-feito' };
+    garantirColunaOficial();
+    // AUTO-CURA (não depende de flag): só pula se já tem turma OFICIAL em Farma Rocha. Senão, re-semeia.
+    const certo = db.prepare("SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id=? AND oficial=1 LIMIT 1").get(empresaId, LOJA);
+    if (certo) {
+      db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor').run(empresaId, FLAG_TURMAS, new Date().toISOString().slice(0, 10));
+      return { pulou: 'ja-correto' };
+    }
     const esc = require('./escalaTrabalho');
     const pessoas = esc.listarPessoas(empresaId, CIDADE).filter(p => p.ativo !== false && !p.volante && !p.estagiario);
     const cont = {}; for (const p of pessoas) { const f = p.funcao_escala; if (f && f !== 'Farmacêutico' && f !== 'Limpeza') cont[f] = (cont[f] || 0) + 1; }

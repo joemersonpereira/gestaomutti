@@ -280,46 +280,41 @@ setTimeout(() => {
     // apagar a grade — só reotimiza as células não-travadas com o custo novo.
     // v3 (Joe 2026-12-12): roster de domingo semeado do quadro oficial + não-volante preso à base +
     // horário estável + "sem substituto" pela turma mínima. Flag nova força regenerar no boot.
-    const GENFLAG = 'escala_grade_regen_v6'; // v6: Rio Real horários + turmas oficiais + rodízio de sábado (sistema) → regerar
+    const GENFLAG = 'escala_grade_regen_v7'; // v7: seeds Rio Real/Inhambupe rodam TODO boot (auto-cura) → regerar
     const dom = require('./lib/escalaDomingos');
     empresas.forEach(eid => {
       try {
         const seedNovo = !db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, seed.FLAG);
         seed.semearSePreciso(eid);
+        // Rio Real + Farma Rocha (lojas novas, equipe espalhada): seeds idempotentes e AUTO-CURÁVEIS — rodam em
+        // TODO boot (o guard interno checa o ESTADO real, barato quando já está certo). Assim NÃO dependem do
+        // GENFLAG: se a turma estiver errada (ex.: 22:00/Normal de um run antigo), conserta no próximo boot.
+        const rr = require('./lib/escalaRioReal');
+        const fr = require('./lib/escalaFarmaRocha');
+        const folgasImp = require('./lib/escalaFolgasImport');
+        try { rr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-riorreal-funcoes]', e.message); }
+        try { rr.semearHorariosSePreciso(eid); } catch (e) { console.error('[escala-riorreal-horarios]', e.message); }
+        try { rr.semearTurmasRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-turmas]', e.message); }
+        try { rr.semearSabadoRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-sabado]', e.message); }
+        try { folgasImp.semearFolgasRioRealSePreciso(eid); } catch (e) { console.error('[escala-folgas-riorreal]', e.message); }
+        try { fr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-funcoes]', e.message); }
+        try { fr.semearTurmasSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-turmas]', e.message); }
         const regenFeito = !!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, GENFLAG);
-        // Regenera quando o seed é novo (turmas novas) OU quando a lógica do gerador mudou (flag nova).
+        // Regenera a grade quando o seed é novo OU a lógica do gerador mudou (GENFLAG novo).
         if (seedNovo || !regenFeito) {
           const now = new Date(); const ano = now.getFullYear(); const mes = now.getMonth() + 1;
-          const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
-            WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
-          // semeia rodízio de domingo + sábado + folgas (do quadro oficial) antes de regenerar — só se ainda não tem.
           const sab = require('./lib/escalaSabados');
           const fer = require('./lib/escalaFeriados');
-          const folgasImp = require('./lib/escalaFolgasImport');
-          const rr = require('./lib/escalaRioReal');
-          // Rio Real (loja nova): cadastra função/volante dos colaboradores ANTES de semear/regerar,
-          // e deriva as turmas (Abertura/Fechamento) dos horários já cadastrados em prod.
-          try { rr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-riorreal-funcoes]', e.message); }
-          try { rr.semearHorariosSePreciso(eid); } catch (e) { console.error('[escala-riorreal-horarios]', e.message); }
-          try { rr.semearTurmasRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-turmas]', e.message); }
-          try { rr.semearSabadoRioRealSePreciso(eid); } catch (e) { console.error('[escala-riorreal-sabado]', e.message); }
-          // Farma Rocha (Inhambupe): re-marca os 37 (equipe espalhada) pra loja-farmarocha + funções + turmas oficiais.
-          const fr = require('./lib/escalaFarmaRocha');
-          try { fr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-funcoes]', e.message); }
-          try { fr.semearTurmasSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-turmas]', e.message); }
+          // cidades calculadas DEPOIS dos seeds acima: já inclui Rio Real/Inhambupe (turmas recém-criadas).
+          const cidades = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
+            WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
           cidades.forEach(cid => {
             try { dom.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-domingo-seed]', cid, e.message); }
             try { sab.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-sabado-seed]', cid, e.message); }
             try { fer.semearPadraoSePreciso(eid, cid); } catch (e) { console.error('[escala-feriado-seed]', cid, e.message); }
             try { folgasImp.semearFolgasSePreciso(eid, cid); } catch (e) { console.error('[escala-folgas-seed]', cid, e.message); }
           });
-          // folgas de Rio Real (lista inline, 1 folga/pessoa em dez/2026).
-          try { folgasImp.semearFolgasRioRealSePreciso(eid); } catch (e) { console.error('[escala-folgas-riorreal]', e.message); }
-          // recalcula as cidades DEPOIS dos seeds: pega lojas novas (Rio Real/Inhambupe) cujas turmas
-          // acabaram de ser criadas neste boot — senão não entrariam na regeneração da grade.
-          const cidadesRegen = db.prepare(`SELECT DISTINCT l.cidade FROM esc_turma t JOIN lojas l ON l.id=t.loja_id
-            WHERE t.empresa_id=? AND l.cidade IS NOT NULL`).all(eid).map(x => x.cidade);
-          cidadesRegen.forEach(cid => {
+          cidades.forEach(cid => {
             try {
               gen.gerar(eid, cid, ano, mes, {}); // manterManuais=true: preserva células travadas pela gestão
               console.log(`[escala] grade ${cid} ${mes}/${ano} regerada no boot (lógica nova do gerador)`);
