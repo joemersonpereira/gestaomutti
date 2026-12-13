@@ -69,6 +69,10 @@ const HORARIO_VAGA = {
   'Online 2': '08:00-14:00 / 17:00-20:00', 'Online 3': '08:00-13:00 / 14:30-17:30',
   'Estagio 1': '08:00-13:00', 'Estagio 2': '13:00-18:00', 'Estagio 3': '15:00-20:00',
   'Entrega-1': '09:00-14:00 / 17:00-20:00', 'Entrega-2': '11:00-15:00 / 16:00-20:00',
+  // Farma Rocha (Inhambupe) — quadro de domingo próprio (Joe 2026-12-12, do PDF oficial).
+  'Turno 1': '08:00-11:00 / 14:00-21:00', 'Turno 2': '08:00-14:00 / 17:00-21:00',
+  'Turno 3': '08:00-13:00 / 16:00-21:00', 'Entrega': '08:00-12:00 / 17:00-21:00',
+  'Caixa': '08:00-10:00 / 14:00-21:00', 'Estágio 1': '10:00-15:00', 'Estágio 2': '16:00-21:00',
 };
 // mapa colaborador_id → horário do domingo (do quadro). null se não semeado.
 function horariosDoDomingo(empresaId, cidade, isoDom) {
