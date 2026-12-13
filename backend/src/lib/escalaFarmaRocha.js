@@ -79,12 +79,19 @@ function semearFuncoes(empresaId, { aplicar } = {}) {
   return { ok: true, muda: muda.length, naoCasou };
 }
 
+function marcarFlag(empresaId, chave) {
+  db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
+    .run(empresaId, chave, new Date().toISOString().slice(0, 10));
+}
+
 function semearPadraoSePreciso(empresaId) {
   try {
-    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG)) return { pulou: 'ja-feito' };
+    // AUTO-CURA por ESTADO (não por flag): re-marca/semeia a menos que a equipe já esteja na loja-farmarocha
+    // com função (≥18). Conserta o caso "flag marcada mas dados não gravados" que travava Rio Real/Inhambupe.
+    const comFunc = db.prepare("SELECT COUNT(*) n FROM esc_pessoa WHERE empresa_id=? AND loja_base_id=? AND funcao_escala IS NOT NULL AND funcao_escala<>''").get(empresaId, LOJA).n;
+    if (comFunc >= 18) { marcarFlag(empresaId, FLAG); return { pulou: 'ja-correto', comFunc }; }
     const r = semearFuncoes(empresaId, { aplicar: true });
-    db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
-      .run(empresaId, FLAG, new Date().toISOString().slice(0, 10));
+    marcarFlag(empresaId, FLAG);
     console.log(`✅ escala: funções de Farma Rocha semeadas — ${r.muda} colaborador(es) marcados na loja-farmarocha.`);
     if ((r.naoCasou || []).length) console.log('   ⚠️ função não casou (ajustar na tela):', r.naoCasou.join(', '));
     return r;

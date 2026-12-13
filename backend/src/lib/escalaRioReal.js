@@ -106,25 +106,40 @@ function semearHorarios(empresaId, { aplicar } = {}) {
 
 function semearHorariosSePreciso(empresaId) {
   try {
-    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_HORARIOS)) return { pulou: 'ja-feito' };
     if (!esc.listarPessoas(empresaId, CIDADE).length) return { pulou: 'sem-colaboradores' };
+    // AUTO-CURA: re-semeia a menos que a sentinela (Maria Eduarda já com horário em Rio Real) confirme.
+    const pronto = db.prepare(`SELECT 1 FROM esc_pessoa ep JOIN colaboradores c ON c.id=ep.colaborador_id
+      WHERE ep.loja_base_id=? AND c.nome LIKE '%MARIA EDUARDA SANTANA%' AND ep.horario_semana IS NOT NULL AND ep.horario_semana<>'' LIMIT 1`).get(LOJA_RR);
+    if (pronto) { marcarFlag(empresaId, FLAG_HORARIOS); return { pulou: 'ja-correto' }; }
     const r = semearHorarios(empresaId, { aplicar: true });
-    db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
-      .run(empresaId, FLAG_HORARIOS, new Date().toISOString().slice(0, 10));
+    marcarFlag(empresaId, FLAG_HORARIOS);
     console.log(`✅ escala: horários (c/ intervalo) de Rio Real semeados — ${r.muda} pessoa(s).`);
     if ((r.naoCasou || []).length) console.log('   ⚠️ horário não casou:', r.naoCasou.join(', '));
     return r;
   } catch (e) { console.error('escala: seed de horários Rio Real falhou —', e.message); return { erro: e.message }; }
 }
 
+// sentinela por ESTADO REAL: exige que as funções estejam de fato gravadas (≥18 pessoas de Rio Real com
+// função) E que seja a VERSÃO NOVA (Dariana=Perfumaria). Só checar presença de pessoa dava falso-positivo
+// quando a flag estava marcada mas as funções estavam zeradas (era o bug). Se não bater, re-semeia.
+function versaoNovaJaRodou() {
+  const comFunc = db.prepare(`SELECT COUNT(*) n FROM esc_pessoa
+    WHERE loja_base_id=? AND funcao_escala IS NOT NULL AND funcao_escala<>''`).get(LOJA_RR).n;
+  if (comFunc < 18) return false;
+  return !!db.prepare(`SELECT 1 FROM esc_pessoa ep JOIN colaboradores c ON c.id=ep.colaborador_id
+    WHERE ep.loja_base_id=? AND c.nome LIKE '%DARIANA%' AND ep.funcao_escala='Perfumaria' LIMIT 1`).get(LOJA_RR);
+}
+
 function semearPadraoSePreciso(empresaId) {
   try {
-    if (db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG)) return { pulou: 'ja-feito' };
     const temGente = esc.listarPessoas(empresaId, CIDADE).length;
     if (!temGente) return { pulou: 'sem-colaboradores' };
+    // AUTO-CURA por ESTADO (não por flag): o seed de funções era travado por flag — no prod a flag estava
+    // marcada de um run antigo que NÃO gravou, então pulava sempre e as turmas ficavam sem base. Agora
+    // re-semeia a menos que a sentinela confirme que a versão nova já gravou.
+    if (versaoNovaJaRodou()) { marcarFlag(empresaId, FLAG); return { pulou: 'ja-correto' }; }
     const r = semearFuncoes(empresaId, { aplicar: true });
-    db.prepare('INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor')
-      .run(empresaId, FLAG, new Date().toISOString().slice(0, 10));
+    marcarFlag(empresaId, FLAG);
     console.log(`✅ escala: funções de Rio Real semeadas — ${r.muda} colaborador(es).`);
     if ((r.naoCasou || []).length) console.log('   ⚠️ função não casou (ajustar na tela):', r.naoCasou.join(', '));
     return r;
