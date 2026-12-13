@@ -97,9 +97,9 @@ const TURMAS_PADRAO = [
   // ── FARMA ROCHA (Inhambupe) — loja 07:00–22:00. Joe 2026-12-12. Janelas reais da tela do Pulsy.
   // Semana: Abertura 07-11/13-17, Intermediário 08-12/14-18, Fechamento 10-13/17-22, estágios 13-18 e 17-22.
   // Domingo = 7 turnos (do detalhe do domingo da loja). Qtd por função é um ponto de partida — ajuste na tela.
-  {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Abertura","faixas":[{"inicio":"07:00","fim":"11:00"},{"inicio":"13:00","fim":"17:00"}],"minFunc":{"Balcão":3,"Caixa":1,"Entregador":1},"dias":[1,1,1,1,1,0,0]},
-  {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Intermediário","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"14:00","fim":"18:00"}],"minFunc":{"Balcão":1,"Operador Loja":1,"Farmacêutico":1},"dias":[1,1,1,1,1,0,0]},
-  {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Fechamento","faixas":[{"inicio":"10:00","fim":"13:00"},{"inicio":"17:00","fim":"22:00"}],"minFunc":{"Balcão":3,"Caixa":1,"Perfumaria":1},"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Abertura","faixas":[{"inicio":"07:00","fim":"11:00"},{"inicio":"13:00","fim":"17:00"}],"minFunc":{"Balcão":5,"Caixa":1,"Entregador":1},"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Intermediário","faixas":[{"inicio":"08:00","fim":"12:00"},{"inicio":"14:00","fim":"18:00"}],"minFunc":{"Balcão":2,"Operador Loja":1},"dias":[1,1,1,1,1,0,0]},
+  {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Fechamento","faixas":[{"inicio":"10:00","fim":"13:00"},{"inicio":"17:00","fim":"22:00"}],"minFunc":{"Balcão":5,"Caixa":1,"Entregador":1},"dias":[1,1,1,1,1,0,0]},
   {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Estágio tarde","faixas":[{"inicio":"13:00","fim":"18:00"}],"minFunc":{"Estágio":2},"oficial":0,"dias":[1,1,1,1,1,0,0]},
   {"loja_id":"loja-farmarocha","dia":"segsex","diaLabel":"Seg–Sex","nome":"Estágio noite","faixas":[{"inicio":"17:00","fim":"22:00"}],"minFunc":{"Estágio":1},"oficial":0,"dias":[1,1,1,1,1,0,0]},
   {"loja_id":"loja-farmarocha","dia":"sabado","diaLabel":"Sábado","nome":"Sábado manhã","faixas":[{"inicio":"07:00","fim":"14:00"}],"minFunc":{"Balcão":3,"Caixa":1},"dias":[0,0,0,0,0,1,0]},
