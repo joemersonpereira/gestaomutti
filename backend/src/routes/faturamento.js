@@ -13,10 +13,26 @@ const idf = require('../lib/identificacaoErp');
 const fatCache = _ccMw('fat');
 const fatInval = _ccInv('fat:');
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Financeiro'];
+const GESTAO_SET = new Set(GESTAO);
 
 router.use(auth);
 
-router.get('/lojas', (req, res) => res.json({ lojas: lojasEmpresa(req.usuario.empresa_id) }));
+// TRAVA DE LOJA (Joe 2026-12-14): quem NÃO é gestão (ex.: Gerente/Subgerente) só enxerga a PRÓPRIA loja.
+// Força req.query.loja = loja do usuário ANTES de qualquer handler/cache — assim TODO route do Faturamento
+// (visão geral, histórico, comparativo, vendedores, metas…) fica escopado, e o cache não vaza entre gerentes
+// de lojas diferentes (a chave do cache inclui a loja). Gestão passa livre (escolhe rede/loja no seletor).
+router.use((req, res, next) => {
+  const u = req.usuario || {};
+  if (!GESTAO_SET.has(u.funcao_nome) && u.loja_id) req.query.loja = u.loja_id;
+  next();
+});
+
+// lista de lojas do seletor: gestão vê todas; gerente/loja vê SÓ a própria (o front não oferece "Rede").
+router.get('/lojas', (req, res) => {
+  const u = req.usuario; const todas = lojasEmpresa(u.empresa_id);
+  const lojas = (!GESTAO_SET.has(u.funcao_nome) && u.loja_id) ? todas.filter(l => l.id === u.loja_id) : todas;
+  res.json({ lojas });
+});
 
 // Rank dos DIAS com mais venda no ano (top 15) — venda fechada. Usado em Faturamento/Online.
 router.get('/top-dias', fatCache, async (req, res) => {

@@ -93,7 +93,7 @@ const MODULOS = [
   { id: 'tarefas', label: '✅ Tarefas', C: Kanban, perfis: '*' },
   { id: 'comunidade', label: '💬 Comunidade', C: Mural, perfis: '*' },
   { id: 'loja-pontos', label: '🏅 Loja de pontos', C: LojaPontos, perfis: '*' },
-  { id: 'metas', label: '🏆 Campanhas', C: Premiacao, perfis: ['Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'] },
+  { id: 'metas', label: '🏆 Campanhas', C: Premiacao, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral'] }, // Gerente NÃO (Joe 2026-12-14)
   { id: 'minhasmetas', label: '🎯 Meus Alvos', C: MinhasMetas, perfis: '*' },
   { id: 'meu-setor', label: '🎯 Meu Setor', C: MeuSetor, perfis: ['Gerente', 'Subgerente', 'Supervisor', 'Comercial', 'Comprador Beleza', 'Comprador Bem-estar', 'Marketing', 'RH', 'Controladoria', 'Financeiro', 'Tesouraria', 'Suporte', 'Devolução', 'Ouvidoria', 'Gestor Geral', 'Diretor Geral'] },
   { id: 'indicadores-colab', label: '🎯 Indicadores individuais', C: IndicadoresColaborador, perfis: ['RH', 'Controladoria', 'Gestor Geral', 'Diretor Geral'] },
@@ -127,7 +127,7 @@ const MODULOS = [
   { id: 'marketing', label: '📣 Marketing', C: Marketing, perfis: ['Marketing', 'Gestor Geral', 'Diretor Geral', 'Gerente', 'Vendedor', 'Caixa'] },
   { id: 'crm', label: '💙 CRM', C: CRM, perfis: ['Marketing', 'Gestor Geral', 'Diretor Geral', 'Supervisor', 'Controladoria'] },
   { id: 'faltas', label: '📝 Lista de faltas', C: Faltas, perfis: ['Vendedor', 'Gerente', 'Subgerente', 'Supervisor', 'Comprador Beleza', 'Comprador Bem-estar', 'Suporte', 'Gestor Geral', 'Diretor Geral', 'Operador de Loja'] },
-  { id: 'painel-compras', label: '🧮 Compras', C: PainelCompras, perfis: ['Comprador Beleza', 'Comprador Bem-estar', 'Supervisor', 'Gestor Geral', 'Diretor Geral', 'Controladoria', 'Gerente', 'Subgerente'] },
+  { id: 'painel-compras', label: '🧮 Compras', C: PainelCompras, perfis: ['Comprador Beleza', 'Comprador Bem-estar', 'Supervisor', 'Gestor Geral', 'Diretor Geral', 'Controladoria'] }, // Gerente NÃO (Joe 2026-12-14)
   { id: 'faturamento', label: '📊 Faturamento', C: Faturamento, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral', 'Controladoria', 'Financeiro', 'Gerente', 'Subgerente'] },
   { id: 'online', label: '🛒 Online', C: FaturamentoOnline, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral', 'Controladoria', 'Financeiro', 'Gerente', 'Subgerente', 'Marketing'] },
   { id: 'precificacao', label: '🏷️ Precificação', C: Precificacao, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral', 'Controladoria', 'Comprador Beleza', 'Comprador Bem-estar'] },
@@ -151,15 +151,15 @@ const MODULOS = [
   { id: 'servicos-farmaceuticos', label: '🩺 Cuidado Farmacêutico', C: ServicosFarmaceuticos, perfis: ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Gerente', 'Subgerente', 'Balconista', 'Farmacêutico', 'Vendedor'] },
   { id: 'patrimonio', label: '🗄️ Patrimônio', C: Patrimonio, perfis: '*' },
   { id: 'ponto', label: '🕐 Ponto', C: Ponto, perfis: ['RH', 'Gestor Geral', 'Diretor Geral', 'Supervisor', 'Controladoria'] },
-  { id: 'ponto-repp', label: '🕐 Ponto', C: PontoRepp, perfis: ['RH', 'Gestor Geral', 'Diretor Geral', 'Supervisor', 'Controladoria', 'Gerente', 'Subgerente'] },
+  { id: 'ponto-repp', label: '🕐 Ponto', C: PontoRepp, perfis: ['RH', 'Gestor Geral', 'Diretor Geral', 'Supervisor', 'Controladoria'] }, // Gerente NÃO (Joe 2026-12-14)
   { id: 'rhia', label: '🤖 Rhia (IA do grupo)', C: Rhia, perfis: '*' },
   { id: 'pedemeia', label: '🐷 Pé de Meia', C: PeDeMeia, perfis: '*' },
   { id: 'etiquetas', label: '🏷️ Etiquetas de Preço', C: Etiquetas, perfis: ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Marketing', 'Gerente', 'Subgerente', 'Balconista', 'Farmacêutico'] },
   { id: 'mkt-calendario', label: '📣 Marketing', C: MarketingCalendario, perfis: ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Marketing'] },
   { id: 'supervisor', label: '🌐 Supervisão', C: PainelSupervisor, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral'] },
   { id: 'diretoria', label: '🎯 Painel da Gestão', C: PainelDiretoria, perfis: ['Diretor Geral', 'Gestor Geral'] },
-  { id: 'premiacao-equipe', label: '💵 Premiação da equipe', C: PremiacaoEquipe, perfis: ['Gerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'] },
-  { id: 'premiacao-fechamento', label: '💵 Premiação', C: PremiacaoFechamento, perfis: ['Gerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral', 'Financeiro', 'RH'] },
+  { id: 'premiacao-equipe', label: '💵 Premiação da equipe', C: PremiacaoEquipe, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral'] }, // Gerente NÃO (Joe 2026-12-14)
+  { id: 'premiacao-fechamento', label: '💵 Premiação', C: PremiacaoFechamento, perfis: ['Supervisor', 'Gestor Geral', 'Diretor Geral', 'Financeiro', 'RH'] }, // Gerente NÃO (Joe 2026-12-14)
   { id: 'ranking', label: '🏆 Ranking trimestral', C: Ranking, perfis: ['Diretor Geral'] },
   { id: 'relatorios', label: '📑 Relatórios', C: Relatorios, perfis: [...GESTAO, 'RH', 'Marketing', 'Financeiro', 'Controladoria'] },
   { id: 'controladoria', label: '🔍 Controladoria', C: Controladoria, perfis: ['Diretor Geral', 'Gestor Geral', 'Controladoria'] },

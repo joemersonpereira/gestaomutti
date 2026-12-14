@@ -69,8 +69,9 @@ export default function Faturamento({ canal = 'todos', embutido = false } = {}) 
   const online = canal === 'entrega';
   const gestao = GESTAO.includes(usuario?.funcao);
   const gerencia = ['Gerente', 'Subgerente'].includes(usuario?.funcao) || !!usuario?.lideranca;
+  const travadoNaLoja = !gestao && !!usuario?.loja_id; // gerente/loja: preso na própria loja (sem "Rede")
   const [lojas, setLojas] = useState([]);
-  const [loja, setLoja] = useState('');
+  const [loja, setLoja] = useState(() => (travadoNaLoja ? (usuario?.loja_id || '') : ''));
   const [periodo, setPeriodo] = useState('30'); // 'hoje' | 7|15|30|60|90 | 'custom'
   const [ini, setIni] = useState(''); const [fim, setFim] = useState('');
   const [d, setD] = useState(null);
@@ -103,8 +104,8 @@ export default function Faturamento({ canal = 'todos', embutido = false } = {}) 
     <div style={{ padding: embutido ? 0 : '18px 20px' }}>
       {!embutido && <Banner emoji={online ? '🛒' : '📊'} titulo={online ? 'Online' : 'Faturamento'} cor="verde" sub={online ? 'As mesmas informações do Faturamento, mas apenas do que foi faturado por ENTREGA (vendas online) — por loja, vendedor e grupo/classificação, com metas próprias.' : 'Venda, CMV, unidades, clientes e ticket por loja, vendedor e grupo/classificação — do espelho do ERP. Inclui a projeção do mês (mesma base do orçamento de Compras).'} />}
       <div style={{ ...c.card, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-        <label style={c.fld}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} style={{ ...c.inp, minWidth: 190 }}>
-          <option value="">Rede (todas)</option>
+        <label style={c.fld}>Loja<select value={loja} onChange={e => setLoja(e.target.value)} disabled={travadoNaLoja} style={{ ...c.inp, minWidth: 190, ...(travadoNaLoja ? { background: '#f1f5f9', cursor: 'not-allowed' } : {}) }}>
+          {!travadoNaLoja && <option value="">Rede (todas)</option>}
           {lojas.map(l => <option key={l.id} value={l.id}>{l.nome}</option>)}
         </select></label>
         {/* Período livre é só p/ as abas de ANÁLISE. No Acompanhamento de meta e nas Campanhas a base é
