@@ -9,6 +9,7 @@ const { lojasEmpresa, unisEmpresa } = require('../lib/escopoCompras');
 const { erpQuery, habilitado } = require('../db/erp');
 const db = require('../db/connection');
 const { cacheMiddleware: _ccMw, invalidarMiddleware: _ccInv, ler: cacheLer, gravar: cacheGravar, lerStale: cacheLerStale, comMeta: cacheComMeta } = require('../lib/erpCache');
+const idf = require('../lib/identificacaoErp');
 const fatCache = _ccMw('fat');
 const fatInval = _ccInv('fat:');
 const GESTAO = ['Diretor Geral', 'Gestor Geral', 'Supervisor', 'Controladoria', 'Financeiro'];
@@ -416,6 +417,33 @@ router.get('/metas-equipe', async (req, res) => {
     // sem snapshot ainda: estado CALMO (200) em vez de erro duro — as metas já lançadas continuam salvas,
     // só falta a venda do ERP. A tela avisa "sem conexão" sem derrubar nada. (Joe 2026-12-10)
     return res.json({ erp: false, vendedores: [], metasLancadas: nMetasRef, erro: e.message });
+  }
+});
+
+// ── 📍 Identificação (gerente): % identificado por vendedor + ALERTA de CPF repetido ──
+// Cada GERENTE vê SÓ a própria loja (trava); gestão escolhe loja/rede. Alerta padrão: o MESMO CPF usado
+// por um vendedor ≥ N vezes no mês (default 10) = "identificação furada" / vendedor usando o próprio CPF.
+// Resiliente ao ERP fora (snapshot por loja/competência), igual ao Acompanhamento. (Joe 2026-12-14)
+router.get('/identificacao', async (req, res) => {
+  const u = req.usuario, emp = u.empresa_id;
+  const ehGestao = GESTAO.includes(u.funcao_nome);
+  const ehGerencia = GERENCIA.includes(u.funcao_nome) || !!u.lideranca;
+  if (!ehGestao && !ehGerencia) return res.status(403).json({ erro: 'Sem permissão para esta ação.' });
+  const lojaEff = ehGestao ? (req.query.loja || '') : (u.loja_id || '');
+  const minVezes = Math.max(2, Number(req.query.min) || 10);
+  const comp = (req.query.fim && /^\d{4}-\d{2}/.test(req.query.fim)) ? String(req.query.fim).slice(0, 7) : new Date().toISOString().slice(0, 7);
+  const q = { loja: lojaEff, comp, min: String(minVezes), forcar: req.query.forcar };
+  const servirSalvo = (erro) => { try { const st = cacheLerStale('identif', emp, q); if (st) { res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: erro || 'ERP indisponível' })); return true; } } catch (_) { /* sem snapshot */ } return false; };
+  try {
+    const pan = await idf.panoramaIdentificacao(emp, { ini: req.query.ini || '', fim: req.query.fim || '', lojaId: lojaEff, minVezes });
+    if (pan.erp === false) { if (servirSalvo()) return; return res.json({ erp: false, vendedores: [], repetidos: [], travadoNaLoja: !ehGestao }); }
+    const payload = { ...pan, lojaEff, travadoNaLoja: !ehGestao, loja_nome: lojaEff && u.loja_id === lojaEff ? u.loja_nome : null };
+    const at = cacheGravar('identif', emp, q, payload);
+    return res.json(cacheComMeta(payload, { atualizado_em: at, deCache: false }));
+  } catch (e) {
+    console.error('[faturamento/identificacao]', e.message);
+    if (servirSalvo(e.message)) return;
+    return res.json({ erp: false, vendedores: [], repetidos: [], travadoNaLoja: !ehGestao, erro: e.message });
   }
 });
 

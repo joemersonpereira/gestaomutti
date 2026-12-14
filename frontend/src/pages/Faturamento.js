@@ -109,7 +109,7 @@ export default function Faturamento({ canal = 'todos', embutido = false } = {}) 
         </select></label>
         {/* Período livre é só p/ as abas de ANÁLISE. No Acompanhamento de meta e nas Campanhas a base é
             o mês/dia da competência (não período livre) — por isso some aqui. (Joe 2026-12-10) */}
-        {aba !== 'equipe' && aba !== 'campanhas' && <>
+        {aba !== 'equipe' && aba !== 'campanhas' && aba !== 'identif' && <>
           <label style={c.fld}>Período<select value={periodo} onChange={e => setPeriodo(e.target.value)} style={c.inp}>
             <option value="hoje">Hoje</option>
             <option value="ontem">Ontem</option>
@@ -131,6 +131,7 @@ export default function Faturamento({ canal = 'todos', embutido = false } = {}) 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
         {[...ABAS,
           ...(gestao ? [['equipe', '🎯 Acompanhamento'], ['campanhas', '🏆 Campanhas']] : gerencia ? [['equipe', '🎯 Acompanhamento']] : []),
+          ...((gestao || gerencia) ? [['identif', '📍 Identificação']] : []),
           ...(online ? [['meu-setor', '🎯 Meu Setor']] : []),
         ].map(([k, l]) => <button key={k} onClick={() => setAba(k)} style={{ ...c.tab, ...(aba === k ? c.tabOn : {}) }}>{l}</button>)}
       </div>
@@ -138,14 +139,15 @@ export default function Faturamento({ canal = 'todos', embutido = false } = {}) 
       {aba === 'meu-setor' && <MeuSetorArea area="online" embutido />}
       {aba === 'equipe' && <AcompanhaEquipe API={API} usuario={usuario} loja={loja} canal={canal} ini={periodoParams?.ini || ''} fim={periodoParams?.fim || ''} escopo={escopo} gestao={gestao} />}
       {aba === 'campanhas' && <CampanhasSupervisor API={API} loja={loja} />}
+      {aba === 'identif' && <IdentificacaoView API={API} usuario={usuario} loja={loja} gestao={gestao} escopo={escopo} />}
 
-      {carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
-      {d && d.erp === false && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
-      {d && d.erro && aba !== 'equipe' && aba !== 'campanhas' && <div style={c.card}>⚠️ {d.erro}</div>}
-      {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> Ainda não há dados salvos deste filtro para mostrar aqui. Assim que o ERP conectar uma vez, os números ficam guardados e passam a aparecer nesta tela mesmo quando a conexão cair — bastando o aviso de <i>“dados até o horário X”</i>. Tente <b>🔄 Atualizar</b> em instantes.
+      {carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && aba !== 'identif' && <div style={c.card}>⏳ Carregando o espelho do ERP…</div>}
+      {d && d.erp === false && aba !== 'equipe' && aba !== 'campanhas' && aba !== 'identif' && <div style={c.card}>⚠️ ERP indisponível no momento.</div>}
+      {d && d.erro && aba !== 'equipe' && aba !== 'campanhas' && aba !== 'identif' && <div style={c.card}>⚠️ {d.erro}</div>}
+      {!carreg && !d && aba !== 'equipe' && aba !== 'campanhas' && aba !== 'identif' && <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> Ainda não há dados salvos deste filtro para mostrar aqui. Assim que o ERP conectar uma vez, os números ficam guardados e passam a aparecer nesta tela mesmo quando a conexão cair — bastando o aviso de <i>“dados até o horário X”</i>. Tente <b>🔄 Atualizar</b> em instantes.
         {gestao && erroErp && <div style={{ marginTop: 8, fontSize: 12, color: '#7c2d12', background: '#fffbeb', border: '1px solid #fed7aa', borderRadius: 6, padding: '6px 9px', fontFamily: 'ui-monospace, monospace', wordBreak: 'break-word' }}>🔧 Detalhe técnico (só gestão): {erroErp}</div>}</div>}
 
-      {d && d.cache && d.cache.stale && aba !== 'equipe' && aba !== 'campanhas' && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — a tela mostra os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (até ${qdoBR(d.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
+      {d && d.cache && d.cache.stale && aba !== 'equipe' && aba !== 'campanhas' && aba !== 'identif' && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — a tela mostra os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (até ${qdoBR(d.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
 
       {/* Card fixo dos pilares do gerente (análise dos indicadores) — só no Faturamento (não Online), p/ gerência. (Joe 2026-12-11) */}
       {aba === 'geral' && !online && (gerencia || gestao) && <PilaresGerenteCard API={API} loja={loja} />}
@@ -1048,6 +1050,96 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
         </table></div>
         <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>💡 Mesma regra do fechamento (Pagamento): kits do mês × faixa. As faixas/valores são cadastráveis no fechamento; o valor aqui é estimativa ao vivo do ERP.</div>
       </div>}
+    </div>
+  );
+}
+
+// ── 📍 Identificação (gerente): % identificado por vendedor + alerta de CPF repetido (ERP) ──
+// Cada gerente vê SÓ a própria loja (o backend trava); gestão escolhe loja/rede no seletor de cima.
+// Alerta padrão: mesmo CPF usado por um vendedor ≥ N vezes no mês (default 10). (Joe 2026-12-14)
+function IdentificacaoView({ API, usuario, loja, gestao, escopo }) {
+  const curMonth = new Date().toISOString().slice(0, 7);
+  const [comp, setComp] = useState(curMonth);
+  const [min, setMin] = useState('10');
+  const [d, setD] = useState(null);
+  const [carreg, setCarreg] = useState(false);
+  const ehMesAtual = comp === curMonth;
+  const [cy, cm] = comp.split('-').map(Number);
+  const ultDia = String(new Date(cy, cm, 0).getDate()).padStart(2, '0');
+  const ini = `${comp}-01`, fim = ehMesAtual ? new Date().toISOString().slice(0, 10) : `${comp}-${ultDia}`;
+  const lojaParam = gestao ? (loja || undefined) : undefined; // gerente: o backend trava na loja dele
+  const carregar = useCallback((forcar) => {
+    setCarreg(true);
+    API.get('/faturamento/identificacao', { params: { loja: lojaParam, ini, fim, min, forcar: forcar ? 1 : undefined } })
+      .then(r => setD(r.data)).catch(() => setD(null)).finally(() => setCarreg(false));
+  }, [API, lojaParam, ini, fim, min]);
+  useEffect(() => { carregar(false); }, [carregar]);
+  const vends = (d && d.vendedores) || [];
+  const vOrd = vends.slice().sort((a, b) => a.pct - b.pct || b.total - a.total); // pior % primeiro (os que o gerente cobra)
+  const nAbaixo = vends.filter(v => v.abaixo).length;
+  const rep = (d && d.repetidos) || [];
+  const proprio = (d && d.resumo && d.resumo.proprioCpf) || 0;
+  const corPct = p => p >= 95 ? '#7c3aed' : p >= (d?.media || 0) ? '#15803d' : '#B7791F'; // ≥95% forçada; abaixo da média = atenção
+  return (
+    <div>
+      {d && d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (última conexão: ${qdoBR(d.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
+      <div style={c.card}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>📍 Identificação <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— % de vendas com cliente identificado por vendedor + alerta de CPF repetido</span></div>
+          <span style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b' }}>{d && d.travadoNaLoja ? '🏪 ' + (d.loja_nome || 'sua loja') : escopo}</span>
+        </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap', marginTop: 8 }}>
+          <label style={c.fld}>Competência<input type="month" value={comp} onChange={e => setComp(e.target.value || curMonth)} style={{ ...c.inp, padding: '5px 7px' }} /></label>
+          <label style={c.fld} title="Acima disso, um mesmo CPF usado pelo vendedor no mês já vira alerta.">Alerta: CPF usado +de<input type="number" min="2" value={min} onChange={e => setMin(e.target.value)} style={{ ...c.inp, width: 70 }} />× no mês</label>
+          <button onClick={() => carregar(true)} disabled={carreg} style={{ ...c.inp, cursor: carreg ? 'wait' : 'pointer', fontWeight: 700 }}>{carreg ? '⏳ Atualizando…' : '🔄 Atualizar'}</button>
+        </div>
+      </div>
+      {carreg && !d && <div style={c.card}>⏳ Apurando no ERP…</div>}
+      {!carreg && (!d || d.erp === false) && <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP e sem dados salvos ainda.</b> Assim que o ERP conectar uma vez, a identificação fica guardada e aparece aqui mesmo offline. Tente <b>🔄 Atualizar</b> em instantes.</div>}
+      {d && d.erp !== false && <>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+          <Stat label="Vendas no período" valor={num(d.total)} />
+          <Stat label="Identificadas" valor={`${num(d.ident)} · ${d.pct || 0}%`} cor="#15803d" />
+          <Stat label="Não identificadas" valor={`${num(d.naoIdent)} · ${Math.max(0, 100 - (d.pct || 0)).toFixed(0)}%`} cor="#B7791F" />
+          <Stat label="⚠️ Usam o próprio CPF" valor={num(proprio)} cor="#C0392B" sub="vendedor se auto-identificando" />
+          <Stat label="▲ Abaixo da média" valor={num(nAbaixo)} sub="vendedores a cobrar" />
+        </div>
+        {rep.length > 0 && <div style={{ ...c.card, border: '1px solid #fecaca', background: '#fff5f5' }}>
+          <div style={{ fontWeight: 800, fontSize: 13.5, color: '#b91c1c', marginBottom: 4 }}>🚨 Alerta — mesmo CPF usado +de {d.minVezes}× no mês</div>
+          <p style={{ fontSize: 11.5, color: '#7f1d1d', margin: '0 0 10px' }}>Vendedor × cliente que mais se repetem — sinal de identificação "furada". <b style={{ color: '#b91c1c' }}>Linha vermelha</b> = o vendedor usou o <b>próprio CPF</b>.</p>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+              <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #fecaca' }}>{['Vendedor', 'Cliente (CPF)', 'Vezes', '% das vendas dele'].map((h, i) => <th key={h} style={{ padding: '7px 9px', textAlign: i >= 2 ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
+              <tbody>
+                {rep.map((r, i) => <tr key={i} style={{ borderBottom: '1px solid #fee2e2', background: r.proprio ? '#fee2e2' : 'transparent' }}>
+                  <td style={{ padding: '7px 9px', fontWeight: 700, color: r.proprio ? '#b91c1c' : '#334' }}>{r.vendedor}{r.proprio ? ' · 🪪 próprio CPF' : ''}</td>
+                  <td style={{ padding: '7px 9px', color: '#64748b' }}>{r.cliente}{r.cpf ? ` · ${r.cpf}` : ''}</td>
+                  <td style={{ padding: '7px 9px', textAlign: 'right', fontWeight: 800, color: '#b91c1c' }}>{num(r.vezes)}×</td>
+                  <td style={{ padding: '7px 9px', textAlign: 'right', color: '#64748b' }}>{r.pct}%</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+        </div>}
+        <div style={c.card}>
+          <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 4 }}>👤 Por vendedor — % identificado <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— pior primeiro (os que estão abaixo da média {d.media || 0}%)</span></div>
+          <p style={{ fontSize: 11.5, color: '#94a3b8', margin: '0 0 10px' }}>Abaixo da média = oportunidade de cobrar. ≥95% (roxo) pode ser identificação forçada.</p>
+          {vOrd.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Sem vendas no período.</div> : <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+              <thead><tr style={{ textAlign: 'left', color: '#64748b', borderBottom: '2px solid #eef1f4' }}>{['Vendedor', 'Vendas', 'Identif.', '% identificado', ''].map((h, i) => <th key={i} style={{ padding: '7px 9px', textAlign: i >= 1 && i <= 3 ? 'right' : 'left' }}>{h}</th>)}</tr></thead>
+              <tbody>
+                {vOrd.map((v, i) => { const w = Math.max(2, Math.min(100, v.pct)); return <tr key={v.cod || i} style={{ borderBottom: '1px solid #f4f6f8' }}>
+                  <td style={{ padding: '7px 9px', fontWeight: 600 }}>{v.vendedor}{v.abaixo ? <span style={{ marginLeft: 6, fontSize: 10.5, color: '#B7791F', fontWeight: 700 }}>▲ abaixo</span> : ''}</td>
+                  <td style={{ padding: '7px 9px', textAlign: 'right', color: '#64748b' }}>{num(v.total)}</td>
+                  <td style={{ padding: '7px 9px', textAlign: 'right', color: '#64748b' }}>{num(v.ident)}</td>
+                  <td style={{ padding: '7px 9px', textAlign: 'right', fontWeight: 800, color: corPct(v.pct) }}>{v.pct}%</td>
+                  <td style={{ padding: '7px 9px', width: 120 }}><div style={{ background: '#f1f5f9', borderRadius: 6, height: 10 }}><div style={{ width: w + '%', height: '100%', background: corPct(v.pct), borderRadius: 6 }} /></div></td>
+                </tr>; })}
+              </tbody>
+            </table>
+          </div>}
+        </div>
+      </>}
     </div>
   );
 }
