@@ -223,6 +223,15 @@ function semearDomingo(empresaId, { aplicar } = {}) {
   return { ok: true, linhas: linhas.length, naoCasou: [...naoCasou] };
 }
 
+// ── MOTO-TÁXI da cidade (Joe 2026-12-14: Genivaldo). Cobre folga de entregador não coberta. ──
+function semearMotoTaxi(empresaId) {
+  const existe = db.prepare('SELECT 1 FROM esc_moto_taxi WHERE empresa_id=? AND cidade=? AND UPPER(nome) LIKE ? LIMIT 1').get(empresaId, CIDADE, '%GENIVALDO%');
+  if (existe) return { pulou: 'ja-existe' };
+  db.prepare(`INSERT INTO esc_moto_taxi (id, empresa_id, cidade, nome, loja_id, telefone, ativo, criado_em)
+    VALUES (?,?,?,?,?,?,1,datetime('now'))`).run(require('crypto').randomUUID(), empresaId, CIDADE, 'Genivaldo', null, '');
+  return { criado: 'Genivaldo' };
+}
+
 // ── guards de boot (auto-cura por ESTADO, não por flag cega) ──
 const dom = require('./escalaDomingos');
 function temGente(empresaId) { return esc.listarPessoas(empresaId, CIDADE).length > 0; }
@@ -240,6 +249,8 @@ function semearSePreciso(empresaId) {
     if (!temTurma) { out.turmas = semearTurmasEsplanada(empresaId); }
     // Domingo: semeia se a cidade ainda não tem rodízio.
     if (!dom.getCfg(empresaId, CIDADE)) { out.domingo = semearDomingo(empresaId, { aplicar: true }); }
+    // Moto-táxi (idempotente): cadastra o Genivaldo se ainda não houver.
+    try { out.motoTaxi = semearMotoTaxi(empresaId); } catch (e) { console.error('   ⚠️ moto-táxi Esplanada:', e.message); }
     if (out.pessoas) {
       console.log(`✅ escala Esplanada: ${out.pessoas.muda} pessoa(s) (horário+função).`);
       if (out.pessoas.naoCasou.length) console.log('   ⚠️ não casou:', out.pessoas.naoCasou.join(', '));

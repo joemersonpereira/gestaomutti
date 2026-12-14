@@ -29,6 +29,7 @@ const temLetra = s => /[a-zA-ZÀ-ÿ]/.test(String(s || ''));
 function normFuncao(ctx) {
   const s = String(ctx || '').toLowerCase();
   if (/folguista|volante/.test(s)) return '';               // volante: cobre qualquer um, sem função fixa
+  if (/farmac/.test(s)) return 'Farmacêutico';              // farmacêutico (posto regulado: tem que ter sempre 1)
   if (/perfum/.test(s)) return 'Perfumaria';
   if (/cx\.?\s*entrega|caixa\s*entrega|\bcaixa\b|\bcx\b/.test(s)) return 'Caixa';
   if (/entreg/.test(s)) return 'Entregador';
