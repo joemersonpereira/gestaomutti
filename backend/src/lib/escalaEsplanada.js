@@ -10,8 +10,8 @@
 // Apelidos → nome real (confirmados pelo Joe): Kalyane=Isabelly Kaliany · Yasmin Rib=Yasmim Ribeiro (caixa) ·
 // Yasmin V=Yasmin Vieira (estágio) · Jucy=Lucilene Rodrigues (perfumista) · Rafaela=Rafaela Noronha ·
 // Vania=Edivania Bispo · Aline=Aline Ferreira (veio do escritório p/ a Ultra) · Luiz(Ultra)=Luiz Eduardo
-// Dantas · Helenildes=Elenildes Rodrigues (limpeza, cobre caixa no domingo 27/12). Gleise=perfumária (a
-// confirmar com o Joe; se não casar, cai no log de "não casou" pra cadastrar).
+// Dantas · Helenildes=Elenildes Rodrigues (limpeza, cobre caixa no domingo 27/12). Greici=perfumista
+// da Mutti (já cadastrada no sistema — casa em prod; substituiu a "Gleise" que o Joe mandou apagar).
 //
 // ── Caminho técnico v2.0 (Postgres) ──────────────────────────────────────────
 // UPSERT em esc_pessoa (horario_semana, funcao_escala, estagiario, tambem_caixa, loja_base_id) casando por
@@ -40,7 +40,7 @@ const MUTTI = [
   ['Ingrid', 'Ingrid Flavia', 'Balcão', '09:00-14:00', 0],
   ['Kalyane', 'Isabelly Kaliany', 'Balcão', '09:00-13:30 / 15:30-19:00', 0],
   ['Vanderlei', 'Vanderlei Alves de Lima', 'Balcão', '09:30-13:30 / 17:30-21:30', 0],
-  ['Gleise', 'Gleise', 'Perfumaria', '09:00-13:30 / 17:00-20:30', 0],            // PENDENTE confirmação do Joe
+  ['Greici', 'Greici', 'Perfumaria', '09:00-13:30 / 17:00-20:30', 0],            // Greici (Joe 2026-12-14): já cadastrada no sistema → casa em prod; antes era a "Gleise" (apagada)
   ['Jucy', 'Lucilene Rodrigues', 'Perfumaria', '07:00-11:30 / 13:30-17:30', 0],  // perfumista
   ['Gabriel', 'Gabriel de Almeida Veloso', 'Operador Loja', '09:00-13:00 / 15:00-19:00', 0], // conferente
   ['Caio', 'Caio Gabriel Santos de Oliveira', 'Balcão', '07:00-11:00 / 13:00-17:00', 0],     // único
