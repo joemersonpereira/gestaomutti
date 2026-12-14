@@ -78,7 +78,11 @@ function montarDias(ano, mes, inicio) {
 // ---- carga dos cadastros ------------------------------------------------------------------------
 function carregar(empresaId, cidade, ano, mes, inicio) {
   const regra = esc.getRegra(empresaId);
-  const lojasArr = esc.listarLojas(empresaId, cidade).filter(l => l.config && l.config.abre.some(x => x));
+  // Só escala loja que TEM rota (turma) definida. Uma loja pode "abrir" sem fazer parte do rodízio
+  // de balcão (o Escritório e o Posto, p.ex., ficam na cidade Esplanada-BA mas não têm turma) — sem
+  // esse corte, o escritório inteiro entrava na grade da Esplanada sem horário/cobertura. (Joe 2026-12-14)
+  const comTurma = new Set(db.prepare('SELECT DISTINCT loja_id FROM esc_turma WHERE empresa_id=?').all(empresaId).map(r => r.loja_id));
+  const lojasArr = esc.listarLojas(empresaId, cidade).filter(l => l.config && l.config.abre.some(x => x) && comTurma.has(l.loja_id));
   const lojas = {}; lojasArr.forEach(l => { lojas[l.loja_id] = { id: l.loja_id, nome: l.nome, ...l.config }; });
   const pessoasAll = esc.listarPessoas(empresaId, cidade).filter(p => p.ativo && !p.moto_taxi); // moto-táxi fica fora do rodízio (cobre entrega via pool)
   // só quem tem loja base (ou é volante) numa loja da cidade

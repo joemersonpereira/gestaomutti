@@ -280,7 +280,7 @@ setTimeout(() => {
     // apagar a grade — só reotimiza as células não-travadas com o custo novo.
     // v3 (Joe 2026-12-12): roster de domingo semeado do quadro oficial + não-volante preso à base +
     // horário estável + "sem substituto" pela turma mínima. Flag nova força regenerar no boot.
-    const GENFLAG = 'escala_grade_regen_v7'; // v7: seeds Rio Real/Inhambupe rodam TODO boot (auto-cura) → regerar
+    const GENFLAG = 'escala_grade_regen_v8'; // v8: Esplanada (Mutti+Ultra) semeada → regerar a grade da cidade
     const dom = require('./lib/escalaDomingos');
     empresas.forEach(eid => {
       try {
@@ -300,6 +300,7 @@ setTimeout(() => {
         try { fr.semearPadraoSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-funcoes]', e.message); }
         try { fr.semearTurmasSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-turmas]', e.message); }
         try { require('./lib/escalaFarmaRochaFDS').semearSePreciso(eid); } catch (e) { console.error('[escala-farmarocha-fds]', e.message); }
+        try { require('./lib/escalaEsplanada').semearSePreciso(eid); } catch (e) { console.error('[escala-esplanada]', e.message); }
         const regenFeito = !!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(eid, GENFLAG);
         // Regenera a grade quando o seed é novo OU a lógica do gerador mudou (GENFLAG novo).
         if (seedNovo || !regenFeito) {
