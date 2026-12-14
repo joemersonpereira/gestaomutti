@@ -14,10 +14,13 @@ const diaNum = iso => Number(iso.slice(8, 10));
 
 // QUADRO OFICIAL (impressão/PDF) — HTML standalone aberto em nova aba, no modelo do EscalaFarma:
 // cabeçalho, por SEMANA blocos por loja com a janela de horário colorida, alertas com base legal e rodapé.
-function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa') {
+function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa', soLoja = '') {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const lojaAp = {}; (grade.lojas || []).forEach(l => { lojaAp[l.id] = l.apelido || l.nome; });
   const TRAB = c => c && (c.t === 'trab' || c.t === 'plantao');
+  // Respeita o seletor "Ver por loja" da tela: se uma loja está escolhida, o quadro sai SÓ com quem
+  // trabalha nessa loja (base ou algum dia na loja). Vazio = cidade inteira (comportamento antigo).
+  const cel = soLoja ? (grade.cel || []).filter(p => p.lojaBase === soLoja || (p.dias || []).some(c => TRAB(c) && c.loja === soLoja)) : (grade.cel || []);
   const semanas = []; { let cur = null; (grade.dias || []).forEach((d, i) => { if (d.dow === 0 || !cur) { cur = []; semanas.push(cur); } cur.push({ ...d, _idx: i }); }); }
   // faixa de horário (turno) da pessoa — chave de agrupamento do quadro
   const faixaDaPessoa = (p) => {
@@ -33,7 +36,7 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa') {
     const porLoja = modo === 'loja';
     const im = dias.filter(d => d.noMes);
     const faixaTit = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
-    const blocos = {}; (grade.cel || []).forEach(p => { const k = porLoja ? lojaDe(p, dias) : faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
+    const blocos = {}; cel.forEach(p => { const k = porLoja ? (soLoja || lojaDe(p, dias)) : faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
     const ehEstagBloco = k => (blocos[k] || []).length > 0 && blocos[k].every(p => p.estagiario);
     const ordLoja = {}; (grade.lojas || []).forEach((l, i) => { ordLoja[l.id] = i; });
     const chaves = porLoja
@@ -88,7 +91,8 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa') {
   const alHtml = (al && al.alertas && al.alertas.length)
     ? `<div class="alertas"><h2>Alertas e base legal</h2>${al.alertas.map(a => `<div class="al ${a.grave ? 'grave' : ''}"><div class="alm">${a.grave ? '🔴' : '🟡'} ${esc(a.msg)}</div>${a.base ? `<div class="alb">⚖️ ${esc(a.base)}</div>` : ''}</div>`).join('')}</div>`
     : '<div class="alertas"><div class="ok">✅ Nenhum alerta — escala dentro das regras.</div></div>';
-  const titulo = `QUADRO OFICIAL DE ESCALA — ${esc(alvo.cidade || '')} · ${MESES[alvo.mes] || ''}/${alvo.ano || ''}`;
+  const lojaTit = soLoja ? ` · ${esc(lojaAp[soLoja] || soLoja)}` : '';
+  const titulo = `QUADRO OFICIAL DE ESCALA — ${esc(alvo.cidade || '')}${lojaTit} · ${MESES[alvo.mes] || ''}/${alvo.ano || ''}`;
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${titulo}</title><style>
     *{box-sizing:border-box} body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#0f172a;margin:0;padding:18px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     .top{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0E7C5A;padding-bottom:8px;margin-bottom:12px}
@@ -180,7 +184,7 @@ function GradeView({ API, alvo }) {
   const salvarCober = (data, texto) => { setCober(c => ({ ...c, [data]: texto })); API.put('/escala-trabalho/coberturas', { cidade: alvo.cidade, data, texto }).catch(() => {}); };
 
   const gerar = () => { setCarreg(true); API.post('/escala-trabalho/gerar', { ...alvo, inicio: inicio || undefined }).then(() => carregar()).catch(e => alert(e.response?.data?.erro || 'Erro ao gerar')).finally(() => setCarreg(false)); };
-  const abrirQuadro = (modo = 'faixa') => { try { const w = window.open('', '_blank'); if (!w) { alert('Permita pop-ups para abrir o Quadro Oficial.'); return; } w.document.write(quadroHTML(grade, al, corLoja, alvo, modo)); w.document.close(); } catch (e) { alert('Erro ao gerar o quadro: ' + e.message); } };
+  const abrirQuadro = (modo = 'faixa') => { try { const w = window.open('', '_blank'); if (!w) { alert('Permita pop-ups para abrir o Quadro Oficial.'); return; } w.document.write(quadroHTML(grade, al, corLoja, alvo, modo, fLoja)); w.document.close(); } catch (e) { alert('Erro ao gerar o quadro: ' + e.message); } };
   // Reconstrói a ESCALA-BASE (horários + necessidade por função) a partir da planilha padrão EMBUTIDA — sem upload.
   // Usa quando a escala vier com gente/funções que não batem com a planilha (ex.: Ultra com online/entrega).
   const [reseed, setReseed] = useState(false);
@@ -249,8 +253,15 @@ function GradeView({ API, alvo }) {
             <button key={v} onClick={() => setVista(v)} style={{ border: 'none', padding: '7px 11px', fontSize: 12, fontWeight: 700, cursor: 'pointer', background: vista === v ? CORES.marca : '#fff', color: vista === v ? '#fff' : CORES.suave }}>{lbl}</button>
           ))}
         </div>}
-        {grade && <button style={{ ...UI.btn }} onClick={() => abrirQuadro('faixa')} title="Quadro Oficial agrupado por FAIXA DE HORÁRIO — a célula mostra a loja do dia; horário próprio (domingo/feriado) aparece na célula. Pra imprimir ou salvar em PDF.">🖨️ Quadro (horário)</button>}
-        {grade && <button style={{ ...UI.btn }} onClick={() => abrirQuadro('loja')} title="Quadro Oficial agrupado por LOJA — a célula mostra o horário; ↪ = nesse dia trabalha em outra loja. Pra imprimir ou salvar em PDF.">🏬 Quadro (loja)</button>}
+        {grade && (() => {
+          const lojaSelAp = fLoja ? ((grade.lojas || []).find(l => l.id === fLoja) || {}) : null;
+          const sufixo = lojaSelAp ? ` · ${lojaSelAp.apelido || lojaSelAp.nome}` : '';
+          const dica = fLoja ? ` Sai SÓ a loja selecionada em "Ver por loja" (${lojaSelAp.apelido || lojaSelAp.nome}).` : ' Com uma loja escolhida em "Ver por loja", sai só ela.';
+          return <>
+            <button style={{ ...UI.btn }} onClick={() => abrirQuadro('faixa')} title={`Quadro Oficial agrupado por FAIXA DE HORÁRIO — a célula mostra a loja do dia; horário próprio (domingo/feriado) aparece na célula. Pra imprimir ou salvar em PDF.${dica}`}>🖨️ Quadro (horário){sufixo}</button>
+            <button style={{ ...UI.btn }} onClick={() => abrirQuadro('loja')} title={`Quadro Oficial agrupado por LOJA — a célula mostra o horário; ↪ = nesse dia trabalha em outra loja. Pra imprimir ou salvar em PDF.${dica}`}>🏬 Quadro (loja){sufixo}</button>
+          </>;
+        })()}
         {grade && vista === 'dia' && <label style={UI.fld}>Dia
           <select style={UI.inp} value={diaSel || (grade.dias.find(d => d.noMes) || grade.dias[0] || {}).iso || ''} onChange={e => setDiaSel(e.target.value)}>
             {grade.dias.filter(d => d.noMes).map(d => <option key={d.iso} value={d.iso}>{SEM[d.dow]} {diaNum(d.iso)}{d.dow === 6 ? ' · domingo' : ''}{d.feriado ? ' · feriado' : ''}</option>)}
