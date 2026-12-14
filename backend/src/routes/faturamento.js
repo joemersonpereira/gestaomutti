@@ -276,8 +276,50 @@ router.delete('/metas', exigePerfil(...GESTAO), fatInval, (req, res) => res.json
 // v2.0 (Postgres): 1 query de realizado por vendedor + 1 query nas metas (faturamento_meta) por
 //   competência, resolvendo meta efetiva (competência específica → padrão comp='') em memória.
 const GERENCIA = ['Gerente', 'Subgerente'];
+
+// Diretório de vendedores (usuarioId→nome/loja) alimentado a cada conexão boa do ERP, pra conseguir
+// mostrar as metas LANÇADAS com nome mesmo quando o ERP está fora e ainda não há snapshot. (Joe 2026-12-14)
+function gravarDirVendedores(emp, vendedores, lojaEff) {
+  try {
+    const up = db.prepare(`INSERT INTO faturamento_vendedor_dir (empresa_id, usuario_id, nome, loja_id, pessoa_id, atualizado_em)
+      VALUES (?,?,?,?,?,datetime('now'))
+      ON CONFLICT(empresa_id, usuario_id) DO UPDATE SET nome=excluded.nome, loja_id=excluded.loja_id, pessoa_id=excluded.pessoa_id, atualizado_em=excluded.atualizado_em`);
+    const tx = db.transaction(rows => { for (const v of rows) if (v.usuarioId != null) up.run(emp, Number(v.usuarioId), v.nome || null, lojaEff || '', v.pessoaId != null ? Number(v.pessoaId) : null); });
+    tx(vendedores || []);
+  } catch (_) { /* diretório é apoio; se falhar, segue */ }
+}
+
+// Monta a lista OFFLINE (ERP fora + sem snapshot): metas LANÇADAS (SQLite) × nome do diretório.
+// Sem venda/realizado — só a meta cadastrada, pra tela não ficar cega. `aguardando:true` por item.
+function listaOfflineMetas(emp, canal, comp, lojaEff) {
+  try {
+    const rows = db.prepare(`SELECT alvo, competencia, indicador, meta FROM faturamento_meta
+        WHERE empresa_id=? AND canal=? AND escopo='vendedor' AND competencia IN (?, '') AND indicador IN ('venda','venda_super')`).all(emp, canal, comp);
+    if (!rows.length) return [];
+    const metaMap = {}; // alvo → {venda:{comp,def}, venda_super:{comp,def}}
+    for (const r of rows) { const m = (metaMap[r.alvo] = metaMap[r.alvo] || {}); const mi = (m[r.indicador] = m[r.indicador] || {}); if (r.competencia === comp) mi.comp = r.meta; else mi.def = r.meta; }
+    const val = mi => mi ? (mi.comp != null ? mi.comp : (mi.def != null ? mi.def : null)) : null;
+    const dir = {}; // usuario_id → {nome, loja_id, pessoa_id}
+    db.prepare(`SELECT usuario_id, nome, loja_id, pessoa_id FROM faturamento_vendedor_dir WHERE empresa_id=?`).all(emp)
+      .forEach(d => { dir[String(d.usuario_id)] = d; });
+    const out = [];
+    for (const alvo of Object.keys(metaMap)) {
+      const d = dir[alvo];
+      if (lojaEff && (!d || (d.loja_id || '') !== lojaEff)) continue; // gerência/loja: só quem o diretório conhece nessa loja
+      const metaVenda = val(metaMap[alvo].venda), metaSuper = val(metaMap[alvo].venda_super);
+      if (metaVenda == null && metaSuper == null) continue;
+      out.push({ usuarioId: Number(alvo), colaboradorId: null, nome: (d && d.nome) || ('Vendedor ' + alvo),
+        venda: null, cmv: null, ticket: null, unidades: null, cupons: null, clientes: null, identificacao: null,
+        metaVenda: metaVenda != null ? Number(metaVenda) : null, metaSuper: metaSuper != null ? Number(metaSuper) : null,
+        pctMeta: null, faixa: null, faixaPct: null, premiacaoBase: null, premio: null, bateuMeta: false, bateuSuper: false, aguardando: true });
+    }
+    return out.sort((a, b) => (b.metaVenda || 0) - (a.metaVenda || 0));
+  } catch (_) { return []; }
+}
+
 router.get('/metas-equipe', async (req, res) => {
   let empRef = null, qCacheRef = null, nMetasRef = 0; // p/ servir stale/estado calmo no catch se o ERP estourar
+  let canalRef = 'todos', compRef = '', lojaEffRef = ''; // p/ montar a lista offline no fallback
   try {
     const u = req.usuario;
     const ehGestao = GESTAO.includes(u.funcao_nome);
@@ -296,7 +338,7 @@ router.get('/metas-equipe', async (req, res) => {
     const comp = (req.query.fim && /^\d{4}-\d{2}/.test(req.query.fim)) ? String(req.query.fim).slice(0, 7) : new Date().toISOString().slice(0, 7);
     const diaKey = baseTempo === 'dia' ? (req.query.ini || req.query.fim || '') : '';
     const qCache = { b: 'equipe', loja: lojaEff, canal, base: baseTempo, comp, dia: diaKey, forcar: req.query.forcar };
-    empRef = emp; qCacheRef = qCache;
+    empRef = emp; qCacheRef = qCache; canalRef = canal; compRef = comp; lojaEffRef = lojaEff;
     // quantas metas já foram lançadas (local, independe do ERP) — p/ o aviso dizer "X metas salvas"
     try { nMetasRef = db.prepare(`SELECT COUNT(DISTINCT alvo) n FROM faturamento_meta WHERE empresa_id=? AND canal=? AND escopo='vendedor' AND competencia IN (?, '') AND indicador IN ('venda','venda_super')`).get(emp, canal, comp).n; } catch (_) { nMetasRef = 0; }
     const hit = cacheLer('fat', emp, qCache);
@@ -305,7 +347,13 @@ router.get('/metas-equipe', async (req, res) => {
     if (fat.erp === false) {
       // ERP fora: serve o ÚLTIMO salvo (metas + venda da última conexão), avisado — em vez de tela cega.
       try { const st = cacheLerStale('fat', emp, qCache); if (st) return res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: 'ERP indisponível' })); } catch (_) { /* sem snapshot */ }
-      return res.json({ erp: false, vendedores: [], metasLancadas: nMetasRef });
+      // nem snapshot: mostra ao menos as metas LANÇADAS (com nome, via diretório) — a venda entra quando o ERP voltar. (Joe 2026-12-14)
+      const off = listaOfflineMetas(emp, canal, comp, lojaEff);
+      const mesO = Number(comp.slice(5, 7)), anoO = Number(comp.slice(0, 4));
+      return res.json({ erp: false, offline: off.length > 0, vendedores: off, metasLancadas: nMetasRef,
+        competencia: comp, base_tempo: baseTempo, dias_mes: new Date(anoO, mesO, 0).getDate(),
+        faixas: { base: Number(cfgGet(emp, 'fat_premio_base', 3)), meta: Number(cfgGet(emp, 'fat_premio_meta', 4)), super: Number(cfgGet(emp, 'fat_premio_super', 5)) },
+        loja: lojaEff, loja_nome: lojaEff ? (u.loja_id === lojaEff ? u.loja_nome : null) : null, travadoNaLoja: !ehGestao });
     }
     // metas de TODOS os vendedores de uma vez (competência pedida + padrão), resolvendo a efetiva em memória
     const rows = db.prepare(`SELECT alvo, competencia, indicador, meta FROM faturamento_meta
@@ -406,6 +454,7 @@ router.get('/metas-equipe', async (req, res) => {
       loja: lojaEff, loja_nome: lojaEff ? (u.loja_id === lojaEff ? u.loja_nome : null) : null,
       travadoNaLoja: !ehGestao, vendedores, caixas, kitCfg };
     try { cacheGravar('fat', emp, qCache, payload); } catch (e) { /* cache falhou: responde normal */ }
+    gravarDirVendedores(emp, vendedores, lojaEff); // alimenta o diretório p/ o modo offline
     res.json(payload);
   } catch (e) {
     console.error('[faturamento/metas-equipe]', e.message);
@@ -414,9 +463,10 @@ router.get('/metas-equipe', async (req, res) => {
     try {
       if (qCacheRef) { const st = cacheLerStale('fat', empRef, qCacheRef); if (st) return res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: e.message })); }
     } catch (_) { /* sem snapshot salvo */ }
-    // sem snapshot ainda: estado CALMO (200) em vez de erro duro — as metas já lançadas continuam salvas,
-    // só falta a venda do ERP. A tela avisa "sem conexão" sem derrubar nada. (Joe 2026-12-10)
-    return res.json({ erp: false, vendedores: [], metasLancadas: nMetasRef, erro: e.message });
+    // sem snapshot ainda: estado CALMO (200) em vez de erro duro — mostra as metas LANÇADAS (com nome,
+    // via diretório); a venda entra quando o ERP voltar. A tela avisa "sem conexão" sem derrubar nada. (Joe 2026-12-10/14)
+    const off = (empRef && compRef) ? listaOfflineMetas(empRef, canalRef, compRef, lojaEffRef) : [];
+    return res.json({ erp: false, offline: off.length > 0, vendedores: off, metasLancadas: nMetasRef, erro: e.message });
   }
 });
 

@@ -954,12 +954,17 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   const vsFiltrado = buscaNorm ? vsAll.filter(v => (v.nome || '').toLowerCase().includes(buscaNorm)) : vsAll;
   const { linhas: vsOrd, ordem, clicar, seta } = useOrdenavel(vsFiltrado, colsOrd, { col: 'venda', dir: 'desc' });
   if (carreg && !d) return <div style={c.card}>⏳ Carregando metas da equipe…</div>;
-  if (!d || d.erp === false) return <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> {d && d.metasLancadas ? <>As <b>{d.metasLancadas} metas lançadas continuam salvas</b> — só falta a venda do ERP pra comparar.</> : 'As metas lançadas continuam salvas.'} Assim que o ERP voltar, clique em <b>🔄 Atualizar</b> que o acompanhamento aparece (e passa a ficar salvo aqui mesmo offline).</div>;
+  // ERP fora: se não há NEM metas lançadas pra mostrar, só o aviso. Se há (offline), cai na tabela abaixo
+  // mostrando as metas LANÇADAS com nome — a venda entra quando o ERP voltar. (Joe 2026-12-14)
+  const temLista = !!(d && Array.isArray(d.vendedores) && d.vendedores.length);
+  if (!d || (d.erp === false && !temLista)) return <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP no momento.</b> {d && d.metasLancadas ? <>As <b>{d.metasLancadas} metas lançadas continuam salvas</b> — só falta a venda do ERP pra comparar.</> : 'As metas lançadas continuam salvas.'} Assim que o ERP voltar, clique em <b>🔄 Atualizar</b> que o acompanhamento aparece (e passa a ficar salvo aqui mesmo offline).</div>;
+  const offline = d.erp === false || d.offline;
   const vs = d.vendedores || [];
   const comMeta = vs.filter(v => v.metaVenda != null);
   const bSuper = vs.filter(v => v.bateuSuper).length;
   const bMeta = vs.filter(v => v.bateuMeta && !v.bateuSuper).length;
-  const abaixo = comMeta.length - bSuper - bMeta;
+  const abaixo = vs.filter(v => v.metaVenda != null && v.venda != null && !v.bateuMeta && !v.bateuSuper).length;
+  const aguardando = vs.filter(v => v.aguardando).length;
   const semMeta = vs.length - comMeta.length;
   const premioTot = vs.reduce((a, v) => a + (v.premio || 0), 0);
   const faixaBadge = f => { const m = { abaixo: ['Abaixo', '#B7791F', '#fdf4e7'], meta: ['Bateu meta', '#15803d', '#eafaf1'], super: ['🏆 Super', '#7c3aed', '#f3edfd'] }[f] || ['—', '#94a3b8', '#f1f5f9']; return <span style={{ background: m[2], color: m[1], borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{m[0]}</span>; };
@@ -981,6 +986,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   return (
     <div>
       {d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os últimos dados salvos{d.cache.atualizado_em ? ` (última conexão: ${qdoBR(d.cache.atualizado_em)})` : ''}. As metas cadastradas continuam valendo.</div>}
+      {offline && !(d.cache && d.cache.stale) && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📡 ERP fora agora — mostrando as <b>metas lançadas</b>. A venda de cada vendedor entra assim que o ERP voltar (clique em <b>🔄 Atualizar</b>).</div>}
       <div style={c.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ fontWeight: 800, fontSize: 14 }}>🎯 Metas da equipe <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— cada colaborador × meta, super meta e indicadores</span></div>
@@ -999,9 +1005,10 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
           <Stat label="🏆 Bateram a SUPER" valor={num(bSuper)} cor="#7c3aed" />
           <Stat label="✓ Bateram a meta" valor={num(bMeta)} cor="#15803d" />
-          <Stat label="▲ Abaixo da meta" valor={num(abaixo)} cor="#B7791F" />
+          {offline ? <Stat label="⏳ Aguardando venda" valor={num(aguardando)} sub="ERP fora" cor="#B7791F" />
+                   : <Stat label="▲ Abaixo da meta" valor={num(abaixo)} cor="#B7791F" />}
           <Stat label="Sem meta definida" valor={num(semMeta)} sub={semMeta ? 'definir em 🎯 Metas' : ''} />
-          <Stat label="Prêmio estimado (soma)" valor={brl0(premioTot)} cor="#0d6b5e" />
+          <Stat label="Prêmio estimado (soma)" valor={offline ? '—' : brl0(premioTot)} cor="#0d6b5e" />
         </div>
       </div>
       <div style={c.card}>
@@ -1020,7 +1027,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
               <td style={{ ...c.td, fontWeight: 600, whiteSpace: 'nowrap' }}>{v.nome}
                 {v.perfumista && <span title="Perfumista — meta e venda de perfumaria (mês)" style={{ marginLeft: 6, background: '#fdf2fb', color: '#9d174d', border: '1px solid #fbcfe8', borderRadius: 6, padding: '1px 6px', fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap' }}>💄 perfumista</span>}
                 {v.perfSemMeta && <span style={{ marginLeft: 6, fontSize: 10, color: '#B7791F', fontWeight: 600 }}>— sem meta de perfumista lançada</span>}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{brl0(v.venda)}
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.venda)}
                 {v.perfBaseMes && <div style={{ fontSize: 9.5, color: '#9d174d', fontWeight: 700 }}>💄 perfumaria (mês): {v.vendaPerfumaria != null ? brl0(v.vendaPerfumaria) : '—'}</div>}
                 {(v.metaVenda != null || v.metaSuper != null) && <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.perfBaseMes ? 'meta perfumaria ' : 'meta '}{v.metaVenda != null ? brl0(v.metaVenda) : '—'} · super {v.metaSuper != null ? brl0(v.metaSuper) : '—'}</div>}
               </td>
@@ -1029,7 +1036,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
               <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: v.bateuSuper ? '#7c3aed' : v.bateuMeta ? '#15803d' : v.pctMeta != null ? '#B7791F' : '#cbd5e1' }}>{v.pctMeta != null ? v.pctMeta + '%' : '—'}</td>
               <td style={{ ...c.td, textAlign: 'right' }}>{v.metaVenda != null ? faixaBadge(v.faixa) : <span style={{ fontSize: 11, color: '#cbd5e1' }}>sem meta</span>}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }} title="Venda dos itens do plano de remuneração 'Premiação'">{v.premiacaoBase ? brl0(v.premiacaoBase) : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: '#0d6b5e' }}>{brl0(v.premio)}<div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.faixaPct}% da base</div></td>
+              <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: '#0d6b5e' }}>{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.premio)}<div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.faixaPct != null ? v.faixaPct + '% da base' : 'aguardando'}</div></td>
               {indCols.map(col => indRealTd(col, v.colaboradorId))}
             </tr>))}</tbody>
         </table></div>}
