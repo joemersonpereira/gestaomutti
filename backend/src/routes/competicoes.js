@@ -8,6 +8,7 @@ const { v4: uuidv4 } = require('uuid');
 const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
 const vendasErp = require('../lib/vendasErp');
+const { lerStale: cacheLerStale, gravar: cacheGravar, comMeta: cacheComMeta } = require('../lib/erpCache');
 
 router.use(auth);
 
@@ -142,12 +143,22 @@ router.get('/aux/grupos-remarcacao', async (req, res) => {
 
 // GET /competicoes/:id/ranking — apura o pódio/ranking ao vivo do ERP (vendedor e/ou gerente)
 router.get('/:id/ranking', router.rankingHandler = async (req, res) => {
-  const r = db.prepare('SELECT * FROM competicao WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
+  const emp = req.usuario.empresa_id;
+  const r = db.prepare('SELECT * FROM competicao WHERE id=? AND empresa_id=?').get(req.params.id, emp);
   if (!r) return res.status(404).json({ erro: 'Competição não encontrada.' });
+  // Cache de resiliência (Joe 2026-12-14): quando o ERP cai, a apuração vinha com card de erro e a aba
+  // ficava cega. Agora salva cada apuração boa e, se o ERP estiver fora, serve a ÚLTIMA salva (avisada),
+  // igual ao Acompanhamento. Snapshot por competição (chave estável, sem a data).
+  const q = { id: req.params.id };
+  const servirSalvo = () => { try { const st = cacheLerStale('comp-rank', emp, q); if (st) { res.json(cacheComMeta(st.payload, { atualizado_em: st.atualizado_em, deCache: true, stale: true, erro: 'ERP indisponível' })); return true; } } catch (_) { /* sem snapshot */ } return false; };
   try {
     const rank = await vendasErp.competicaoRanking(saida(r));
-    res.json({ competicao: saida(r), ...rank });
-  } catch (e) { res.status(500).json({ erro: e.message }); }
+    const payload = { competicao: saida(r), ...rank };
+    // ERP fora: a função não lança — devolve rank.erro "Falha ao apurar no ERP". Serve o último salvo.
+    if (rank.erro && /Falha ao apurar no ERP/i.test(rank.erro)) { if (servirSalvo()) return; return res.json(payload); }
+    if (!rank.erro) { const at = cacheGravar('comp-rank', emp, q, payload); return res.json(cacheComMeta(payload, { atualizado_em: at, deCache: false })); }
+    return res.json(payload); // erro de configuração (fornecedor/crescimento/sem seleção): mostra a mensagem, não cacheia
+  } catch (e) { if (servirSalvo()) return; res.status(500).json({ erro: e.message }); }
 });
 
 module.exports = router;

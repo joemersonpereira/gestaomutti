@@ -992,6 +992,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
           <span style={{ fontSize: 11.5, color: '#94a3b8' }}>{baseTempo === 'dia'
             ? `venda de ${ehMesAtual ? 'HOJE' : 'um dia do mês'} × meta do dia (meta mensal ÷ ${d.dias_mes || 30} dias)`
             : `venda do MÊS × meta mensal${ehMesAtual ? ' (acumulado até hoje)' : ''}`}</span>
+          <button onClick={carregar} disabled={carreg} style={{ ...c.inp, marginLeft: 'auto', cursor: carreg ? 'wait' : 'pointer', fontWeight: 700 }}>{carreg ? '⏳ Atualizando…' : '🔄 Atualizar'}</button>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
           <Stat label="🏆 Bateram a SUPER" valor={num(bSuper)} cor="#7c3aed" />
@@ -1059,7 +1060,8 @@ function CampanhasSupervisor({ API }) {
   const [carreg, setCarreg] = useState(false);
   const [expLoja, setExpLoja] = useState(null);
   useEffect(() => { API.get('/competicoes', { params: { status: 'ativa' } }).then(r => { const cs = r.data.competicoes || []; setComps(cs); setSel(s => s || (cs[0] ? cs[0].id : '')); }).catch(() => setComps([])); }, [API]);
-  useEffect(() => { if (!sel) { setRank(null); return; } setCarreg(true); setExpLoja(null); API.get(`/competicoes/${sel}/ranking`).then(r => setRank(r.data)).catch(() => setRank(null)).finally(() => setCarreg(false)); }, [API, sel]);
+  const carregarRank = useCallback((forcar) => { if (!sel) { setRank(null); return; } setCarreg(true); setExpLoja(null); API.get(`/competicoes/${sel}/ranking`, { params: forcar ? { forcar: 1 } : {} }).then(r => setRank(r.data)).catch(() => setRank(null)).finally(() => setCarreg(false)); }, [API, sel]);
+  useEffect(() => { carregarRank(false); }, [carregarRank]);
   if (comps === null) return <div style={c.card}>⏳ Carregando campanhas…</div>;
   if (!comps.length) return <div style={c.card}>Nenhuma campanha ativa no momento. Crie em <b>🏆 Premiações › Gamificação</b>.</div>;
   const compSel = comps.find(x => x.id === sel);
@@ -1090,8 +1092,11 @@ function CampanhasSupervisor({ API }) {
           {comps.map(x => <option key={x.id} value={x.id}>{x.nome}</option>)}
         </select>
         {compSel && <span style={{ fontSize: 12, color: '#64748b' }}>{compSel.vinculo_label || 'livre'} · {dBR(compSel.periodo_ini)}–{dBR(compSel.periodo_fim)} · por {medida === 'valor' ? 'R$' : 'unidade'}</span>}
+        <button onClick={() => carregarRank(true)} disabled={carreg} style={{ ...c.inp, marginLeft: 'auto', cursor: carreg ? 'wait' : 'pointer', fontWeight: 700 }}>{carreg ? '⏳ Atualizando…' : '🔄 Atualizar'}</button>
       </div>
+      {rank && rank.cache && rank.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 12, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando a <b>última apuração salva</b>{rank.cache.atualizado_em ? ` (até ${qdoBR(rank.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
       {carreg && !rank && <div style={c.card}>⏳ Apurando no ERP…</div>}
+      {!carreg && !rank && <div style={{ ...c.card, color: '#9a3412', background: '#fff7ed', border: '1px solid #fed7aa' }}>📡 <b>Sem conexão com o ERP e sem apuração salva ainda.</b> Assim que o ERP conectar uma vez, o ranking fica guardado e aparece aqui mesmo offline. Tente <b>🔄 Atualizar</b> em instantes.</div>}
       {rank && rank.erro && <div style={c.card}>⚠️ {rank.erro}</div>}
       {rank && !rank.erro && escopoComp === 'rede' && <div style={c.card}>
         <div style={{ fontWeight: 800, fontSize: 13.5, marginBottom: 10 }}>🏆 Pódio da rede <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— ranking único de todos os vendedores da rede (quem está em 1º e 2º no geral)</span></div>
