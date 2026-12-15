@@ -633,7 +633,10 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
           {ordem.length === 0 && <tr><td colSpan={dias.length + 1} style={{ ...UI.td, color: CORES.suave, padding: 12 }}>Ninguém aparece nesta semana.</td></tr>}
           {ordem.map((k, ki) => { const cor = porFaixa ? LOJA_CORES[ki % LOJA_CORES.length] : (corLoja[k] || CORES.marca);
             const titulo = porFaixa ? ('🕐 ' + k) : lojaAp[k];
-            const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
+            // Dentro da loja, AGRUPA por HORÁRIO DE ENTRADA (Joe 2026-12-14: "todos que entram 7:30 juntos…
+            // seguindo o horário das entradas iniciais, por mais que sejam por loja" — todas as cidades):
+            // estagiário por último, depois faixa de entrada, depois função e nome.
+            const gente = blocos[k].slice().sort((a, b) => (Number(a.estagiario) - Number(b.estagiario)) || (porFaixa ? 0 : (firstMin(faixaDaPessoa(a)) - firstMin(faixaDaPessoa(b)))) || String(a.funcao || 'zz').localeCompare(String(b.funcao || 'zz')) || String(a.nome).localeCompare(String(b.nome)));
             return (
               <React.Fragment key={k}>
                 {k === primeiroEstag && <tr><td colSpan={dias.length + 1} style={{ background: '#f1f5f9', color: CORES.suave, fontWeight: 800, padding: '5px 10px', fontSize: 11.5, borderTop: '2px dashed #cbd5e1' }}>🎓 Estagiários <span style={{ fontWeight: 500 }}>— mão extra, fora do mínimo</span></td></tr>}
