@@ -99,7 +99,7 @@ const DOM_ULTRA = [
   ['Turno 1', ['Simone Bezerra', 'Simone Bezerra', 'Simone Bezerra', 'Simone Bezerra', 'Simone Bezerra']],
   ['Turno 1', ['Luiz Eduardo', 'Jaciane', 'Luiz Eduardo', 'Jaciane', 'Luiz Eduardo']],
   ['Turno 1', ['Joseane', 'Adeilton', 'Joseane', 'Adeilton', 'Joseane']],
-  ['Turno 1', ['Edivania', 'Edivania', 'Edivania', 'Edivania', 'Edivania']],
+  ['Turno 1', ['Edivania Bispo', 'Edivania Bispo', 'Edivania Bispo', 'Edivania Bispo', 'Edivania Bispo']],  // Vania = Edivania Bispo
   ['Turno 1', ['Andre Luis', 'Andre Luis', 'Andre Luis', 'Andre Luis', 'Andre Luis']],
   ['Turno 1', ['Ana Clara', 'Ana Clara', 'Ana Clara', 'Ana Clara', 'Ana Clara']],  // farmacêutica
   ['Turno 2', ['Jaciane', 'Luiz Eduardo', 'Jaciane', 'Luiz Eduardo', 'Jaciane']],
@@ -263,7 +263,12 @@ function semearSabadoEsplanada(empresaId) {
   const cfg = dom.getCfg(empresaId, CIDADE); if (!cfg) return { pulou: 'sem-cfg-domingo' };
   const imp = require('./escalaFolgasImport');
   const colabsCidade = esc.listarPessoas(empresaId, CIDADE).map(p => ({ id: p.colaborador_id, nome: p.nome }));
-  const idPorNome = (n) => { const r = imp.casar(n, colabsCidade, { estrito: true }); return r && !r.ambiguo ? String(r.id) : null; };
+  const pCidadeSab = poolCidade(empresaId);             // p/ resolver ficha DUPLICADA (ex.: Simone ✔ERP)
+  const idPorNome = (n) => {
+    let r = imp.casar(n, colabsCidade, { estrito: true });
+    if (r && r.ambiguo && new Set(r.ambiguo.map(a => nomeCore(a.nome))).size === 1) r = escolheDup(r.ambiguo, pCidadeSab);
+    return r && !r.ambiguo ? String(r.id) : null;
+  };
 
   // (A) MUTTI: monta times por função. assign[id] = {vaga, horario}
   const mutti = db.prepare(`SELECT ep.colaborador_id id, UPPER(c.nome) nome, COALESCE(ep.funcao_escala,'') f, ep.estagiario est
@@ -289,13 +294,20 @@ function semearSabadoEsplanada(empresaId) {
   grp.online.sort(byNome).forEach((p, i) => put(p, i === 0));         // 1 manhã (1º), resto tarde
   grp.outros.sort(byNome).forEach((p, i) => put(p, i % 2 === 0));     // balcão/limpeza/operador: divide
 
-  // (B) ULTRA: lê DOM_ULTRA por semana do ciclo. coluna k (1..5) = semana via MUTTI_COL_SEM (mesma convenção
-  // do domingo). Turno 1 = manhã, Turno 2 = tarde, Estágio = tarde 15-20, Caixa (aux) = manhã. ⚠️ horário Ultra
-  // = padrão da Mutti (ajustável). ultraPorSem[sem] = [{id, vaga, horario}]
-  const horUltra = (vaga) => vaga === 'Estágio' ? ESTAG_SAB : /turno 2/i.test(vaga) ? TARDE_SAB : MANHA_SAB;
+  // (B) ULTRA: quadro DOM_ULTRA do Joe, com HORÁRIO por vaga (ele mandou com horário): Turno 1 = 07:30-13:00,
+  // Turno 2 = 13:00-17:00, Estágio (Kaemilys) = 08:00-13:00, Caixa/aux. loja (Caio) = 09:00-14:00. As colunas
+  // do quadro são os SÁBADOS 05/12…02/01 → semana do ciclo via semanaDoCiclo (NÃO o mapa do domingo).
+  const ULTRA_SAB_DATAS = ['2026-12-05', '2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02'];
+  const horUltra = (vaga) => {
+    const v = String(vaga).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    if (/turno 2/.test(v)) return '13:00-17:00';
+    if (/estag/.test(v)) return '08:00-13:00';
+    if (/caixa/.test(v)) return '09:00-14:00';
+    return '07:30-13:00';                               // Turno 1 / Atendente manhã / Farmacêutica
+  };
   const ultraPorSem = {};
-  for (let k = 0; k < CICLO; k++) {
-    const sem = MUTTI_COL_SEM[k];
+  for (let k = 0; k < ULTRA_SAB_DATAS.length; k++) {
+    const sem = dom.semanaDoCiclo(cfg, ULTRA_SAB_DATAS[k]);
     const linhas = [];
     for (const [vaga, nomes] of DOM_ULTRA) {
       const nome = nomes[k]; if (!nome) continue;
