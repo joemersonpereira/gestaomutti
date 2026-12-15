@@ -503,18 +503,28 @@ function custoTotal(ctx, cel) {
 // Se nem assim, deixa a pessoa 1 folga a menos (vira alerta — é falta real de efetivo, não some com o
 // esvaziamento da loja). Não mexe em dia manual (roster/ajuste) nem em férias.
 // v2.0 Postgres: mesmo passe após o solver, sobre a matriz pessoa×dia, lendo a demanda mínima por loja/dia.
+// REPARO DE FOLGA — folga 5x2/6x1 é LEI (CLT art.67), então é GARANTIDA: toda pessoa recebe a cota
+// de folgas na semana, custe o que custar à cobertura. Pra não esvaziar a loja (Joe: "deu tanta folga
+// na sexta que ficou sem funcionário"), a folga cai sempre no DIA MAIS CHEIO daquele posto — e como
+// cada folga dada reduz a lotação daquele dia, as folgas se ESPALHAM sozinhas pelos dias da semana.
+// Se um dia ficar abaixo do mínimo, o alerta de cobertura avisa (folga vem primeiro; cobrir é decisão
+// de gestão). v2.0 Postgres: mesmo pós-passe determinístico sobre a matriz pessoa×dia, após o solver.
 function garantirFolgas(ctx, cel) {
   const { pessoas, dias, regra } = ctx;
   const porSemana = {};
   dias.forEach((d, di) => { (porSemana[d.semana] = porSemana[d.semana] || []).push(di); });
   const reqDe = qi => (pessoas[qi].estagiario || (pessoas[qi].regime || regra.regime) === '6x1') ? 1 : 2;
-  let orcamentoSwap = 9000; // teto de avaliações de custoDia na fase de troca (não deixa o reparo travar em loja grande)
-  const folgasNaSem = (qi, idxs) => idxs.filter(di => cel[qi][di].t === 'folga').length;
-  const podeTrabQ = (qi, di, loja) => {
-    if (pessoas[qi].estagiario && !pessoas[qi].cobreEfetivo) return false; // estagiário comum é mão extra: não cobre mínimo
-    if (cel[qi][di].manual || cel[qi][di].t === 'fe') return false;
-    const baseQ = (pessoas[qi].baseDia && pessoas[qi].baseDia[di]) || pessoas[qi].lojaBase;
-    return pessoas[qi].volante || baseQ === loja; // não-volante só cobre na própria base/lotação
+  // quantos EFETIVOS (conta estagiário só se cobre efetivo) trabalham nesse dia naquela loja — quanto
+  // mais cheio, menos dói tirar um pra folga.
+  const trabNoDia = (di, loja) => {
+    let n = 0;
+    for (let qi = 0; qi < pessoas.length; qi++) {
+      const c = cel[qi][di];
+      if (!c || !TRAB.has(c.t) || c.loja !== loja) continue;
+      if (pessoas[qi].estagiario && !pessoas[qi].cobreEfetivo) continue;
+      n++;
+    }
+    return n;
   };
   for (let pi = 0; pi < pessoas.length; pi++) {
     const row = cel[pi];
@@ -526,39 +536,20 @@ function garantirFolgas(ctx, cel) {
       const temFolga = di => row[di] && row[di].t === 'folga';
       let trava = idxs.length + 2;
       while (folgas < folgasReq && trava-- > 0) {
+        // candidatos: dias que ela TRABALHA, não-manuais (sábado/roster e ajuste manual não se tocam).
         const cand = idxs.filter(di => TRAB.has(row[di].t) && !row[di].manual && row[di].loja);
-        if (!cand.length) break;
-        // FASE 1 — DIRETA: dia cuja folga não piora a cobertura (tem gente sobrando).
-        let bestDi = -1, bestDelta = Infinity, bestAdj = -1;
+        if (!cand.length) break; // sem dia livre pra folgar (tudo manual/férias) → alerta cuida
+        // escolhe o dia MAIS CHEIO (menor dano); desempata preferindo folga COLADA (folgas juntas).
+        let bestDi = -1, bestScore = -Infinity;
         for (const di of cand) {
-          const antes = row[di];
-          const cB = custoDia(ctx, cel, di);
-          cel[pi][di] = { t: 'folga', loja: null, manual: false };
-          const delta = custoDia(ctx, cel, di) - cB;
-          cel[pi][di] = antes;
+          const cheio = trabNoDia(di, row[di].loja);
           const adj = (temFolga(di - 1) || temFolga(di + 1)) ? 1 : 0;
-          if (delta < bestDelta || (delta === bestDelta && adj > bestAdj)) { bestDelta = delta; bestDi = di; bestAdj = adj; }
+          const score = cheio * 10 + adj;
+          if (score > bestScore) { bestScore = score; bestDi = di; }
         }
-        if (bestDi >= 0 && bestDelta <= 0) { cel[pi][bestDi] = { t: 'folga', loja: null, manual: false }; folgas++; continue; }
-        // FASE 2 — TROCA: encaixa quem está de folga com SOBRA no posto, liberando a folga da pessoa.
-        let trocou = false;
-        if (orcamentoSwap > 0) for (const di of cand) {
-          const loja = row[di].loja;
-          for (let qi = 0; qi < pessoas.length; qi++) {
-            if (qi === pi || cel[qi][di].t !== 'folga') continue;
-            if (folgasNaSem(qi, porSemana[w]) <= reqDe(qi)) continue; // Q só cede se tem folga de SOBRA
-            if (!podeTrabQ(qi, di, loja)) continue;
-            if (orcamentoSwap-- <= 0) break;
-            const aP = row[di], aQ = cel[qi][di];
-            const cB = custoDia(ctx, cel, di);
-            cel[pi][di] = { t: 'folga', loja: null, manual: false };
-            cel[qi][di] = { t: 'trab', loja, manual: false };
-            if (custoDia(ctx, cel, di) - cB <= 0) { folgas++; trocou = true; break; }
-            cel[pi][di] = aP; cel[qi][di] = aQ; // desfaz
-          }
-          if (trocou || orcamentoSwap <= 0) break;
-        }
-        if (!trocou) break; // nem direto nem troca: falta real de efetivo (vira alerta)
+        if (bestDi < 0) break;
+        cel[pi][bestDi] = { t: 'folga', loja: null, manual: false };
+        folgas++;
       }
     }
   }
@@ -627,7 +618,7 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
   }
   garantirFolgas(ctx, best); // reparo final: cota de folga 5x2 é LEI, nunca fica devendo (CLT art.67)
   const payload = montarPayload(ctx, best);
-  payload.ver = 'folga5x2-troca-2026-12-15'; // carimbo de versão do motor — confirma no quadro qual código gerou
+  payload.ver = 'folga5x2-garantida-2026-12-15b'; // carimbo de versão do motor — confirma no quadro qual código gerou
   if (inicioEff) payload.inicio = inicioEff; // guarda o "a partir de" na grade (pegajoso)
   salvarGrade(empresaId, cidade, ano, mes, payload);
   return { ok: true, custo: bestCusto, ...payload, resumo: resumoGrade(ctx, best) };
