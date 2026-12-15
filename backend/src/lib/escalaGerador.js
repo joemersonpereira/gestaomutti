@@ -493,44 +493,72 @@ function custoTotal(ctx, cel) {
 }
 
 // ---- recozimento simulado -----------------------------------------------------------------------
-// Reparo da cota de folga (5x2 → 2/sem, 6x1/estagiário → 1/sem), CONSCIENTE DE COBERTURA. Completa a
-// folga que faltou SÓ em dia que tem gente SOBRANDO na loja (acima do mínimo), escolhendo o dia mais
-// cheio — assim espalha as folgas e NUNCA deixa a loja sem ninguém num dia (não esvazia a sexta). Se não
-// houver nenhum dia com sobra, deixa a pessoa 1 folga a menos (vira alerta "falta folga": é problema de
-// efetivo, não some com o esvaziamento da loja). Não mexe em dia manual (roster/ajuste) nem em férias.
+// Reparo da cota de folga (5x2 → 2/sem, 6x1/estagiário → 1/sem), CONSCIENTE DE COBERTURA, em 2 fases:
+//  (1) DIRETA: folga a pessoa num dia cuja cobertura NÃO piora (custoDia abrange nec, caixa/perf/online,
+//      turma oficial e fechamento) — ou seja, dia que tem gente SOBRANDO. Nunca esvazia a loja.
+//  (2) TROCA (Joe 2026-12-14: "se tem gente disponível, encaixe em quem vai folgar"): se todo dia da
+//      pessoa está no mínimo, procura alguém Q de FOLGA naquele dia, com folga de SOBRA (acima da cota),
+//      que possa assumir o posto; faz P→folga e Q→trabalho se a cobertura não piorar. Assim o excedente
+//      do dia (quem está "disponível"/sobrando) é remanejado pra cobrir e liberar a folga de quem falta.
+// Se nem assim, deixa a pessoa 1 folga a menos (vira alerta — é falta real de efetivo, não some com o
+// esvaziamento da loja). Não mexe em dia manual (roster/ajuste) nem em férias.
 // v2.0 Postgres: mesmo passe após o solver, sobre a matriz pessoa×dia, lendo a demanda mínima por loja/dia.
 function garantirFolgas(ctx, cel) {
   const { pessoas, dias, regra } = ctx;
   const porSemana = {};
   dias.forEach((d, di) => { (porSemana[d.semana] = porSemana[d.semana] || []).push(di); });
+  const reqDe = qi => (pessoas[qi].estagiario || (pessoas[qi].regime || regra.regime) === '6x1') ? 1 : 2;
+  let orcamentoSwap = 9000; // teto de avaliações de custoDia na fase de troca (não deixa o reparo travar em loja grande)
+  const folgasNaSem = (qi, idxs) => idxs.filter(di => cel[qi][di].t === 'folga').length;
+  const podeTrabQ = (qi, di, loja) => {
+    if (pessoas[qi].estagiario && !pessoas[qi].cobreEfetivo) return false; // estagiário comum é mão extra: não cobre mínimo
+    if (cel[qi][di].manual || cel[qi][di].t === 'fe') return false;
+    const baseQ = (pessoas[qi].baseDia && pessoas[qi].baseDia[di]) || pessoas[qi].lojaBase;
+    return pessoas[qi].volante || baseQ === loja; // não-volante só cobre na própria base/lotação
+  };
   for (let pi = 0; pi < pessoas.length; pi++) {
-    const p = pessoas[pi]; const row = cel[pi];
-    const folgasReq = (p.estagiario || (p.regime || regra.regime) === '6x1') ? 1 : 2;
+    const row = cel[pi];
+    const folgasReq = reqDe(pi);
     for (const w of Object.keys(porSemana)) {
       const idxs = porSemana[w];
       if (idxs.some(di => row[di].t === 'fe')) continue; // férias na semana: não cobra folga
       let folgas = idxs.filter(di => row[di].t === 'folga').length;
-      let cand = idxs.filter(di => TRAB.has(row[di].t) && !row[di].manual && row[di].loja);
-      while (folgas < folgasReq && cand.length) {
-        // Escolhe o dia cuja folga NÃO piora a cobertura (custoDia abrange nec, função/caixa/perf/online,
-        // turma OFICIAL e fechamento). delta<=0 = havia sobra naquele dia; delta>0 = derrubaria um mínimo
-        // obrigatório → NÃO folga (deixa alerta de falta de folga; o obrigatório vem primeiro — Joe 2026-12-14).
-        // Empate pelo MENOR delta (dia mais folgado), depois junto de outra folga (5x2 consecutivo).
-        const temFolga = di => row[di] && row[di].t === 'folga';
+      const temFolga = di => row[di] && row[di].t === 'folga';
+      let trava = idxs.length + 2;
+      while (folgas < folgasReq && trava-- > 0) {
+        const cand = idxs.filter(di => TRAB.has(row[di].t) && !row[di].manual && row[di].loja);
+        if (!cand.length) break;
+        // FASE 1 — DIRETA: dia cuja folga não piora a cobertura (tem gente sobrando).
         let bestDi = -1, bestDelta = Infinity, bestAdj = -1;
         for (const di of cand) {
           const antes = row[di];
-          const cBefore = custoDia(ctx, cel, di);
+          const cB = custoDia(ctx, cel, di);
           cel[pi][di] = { t: 'folga', loja: null, manual: false };
-          const delta = custoDia(ctx, cel, di) - cBefore;
-          cel[pi][di] = antes; // desfaz o teste
+          const delta = custoDia(ctx, cel, di) - cB;
+          cel[pi][di] = antes;
           const adj = (temFolga(di - 1) || temFolga(di + 1)) ? 1 : 0;
           if (delta < bestDelta || (delta === bestDelta && adj > bestAdj)) { bestDelta = delta; bestDi = di; bestAdj = adj; }
         }
-        if (bestDi < 0 || bestDelta > 0) break; // todo dia derrubaria um mínimo obrigatório: não folga
-        cel[pi][bestDi] = { t: 'folga', loja: null, manual: false };
-        folgas++;
-        cand = cand.filter(di => di !== bestDi);
+        if (bestDi >= 0 && bestDelta <= 0) { cel[pi][bestDi] = { t: 'folga', loja: null, manual: false }; folgas++; continue; }
+        // FASE 2 — TROCA: encaixa quem está de folga com SOBRA no posto, liberando a folga da pessoa.
+        let trocou = false;
+        if (orcamentoSwap > 0) for (const di of cand) {
+          const loja = row[di].loja;
+          for (let qi = 0; qi < pessoas.length; qi++) {
+            if (qi === pi || cel[qi][di].t !== 'folga') continue;
+            if (folgasNaSem(qi, porSemana[w]) <= reqDe(qi)) continue; // Q só cede se tem folga de SOBRA
+            if (!podeTrabQ(qi, di, loja)) continue;
+            if (orcamentoSwap-- <= 0) break;
+            const aP = row[di], aQ = cel[qi][di];
+            const cB = custoDia(ctx, cel, di);
+            cel[pi][di] = { t: 'folga', loja: null, manual: false };
+            cel[qi][di] = { t: 'trab', loja, manual: false };
+            if (custoDia(ctx, cel, di) - cB <= 0) { folgas++; trocou = true; break; }
+            cel[pi][di] = aP; cel[qi][di] = aQ; // desfaz
+          }
+          if (trocou || orcamentoSwap <= 0) break;
+        }
+        if (!trocou) break; // nem direto nem troca: falta real de efetivo (vira alerta)
       }
     }
   }
