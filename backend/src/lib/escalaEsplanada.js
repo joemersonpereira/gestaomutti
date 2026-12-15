@@ -426,14 +426,55 @@ function semearFolgasEsplanada(empresaId) {
   return { ok: true, aplicadas, naoCasou };
 }
 
-// ── DESLIGADOS (Joe 2026-12-14: "Renato saiu da empresa"): tira da escala (esc_pessoa.ativo=0) quem saiu.
-// Não mexe no cadastro de colaboradores (ERP), só no flag da escala. Idempotente. v2.0: UPDATE esc_pessoa SET ativo=false.
+// ── DESLIGADOS (Joe 2026-12-14): tira da escala (esc_pessoa.ativo=0) quem saiu — Renato Ferreira, Lucas
+// Vinicius, Renato Santos. UPSERT (funciona mesmo p/ quem não tem linha de extensão: insere ativo=0). Não
+// mexe no cadastro de colaboradores (ERP). Idempotente. v2.0: esc_pessoa.ativo=false por colaborador.
+const SAIDOS_ESP = ['RENATO FERREIRA%', 'LUCAS VINICIUS%', 'RENATO SANTOS DE LIMA%'];
 function desativarSaidosEsplanada(empresaId) {
-  const r = db.prepare(`UPDATE esc_pessoa SET ativo=0, atualizado_em=datetime('now')
-    WHERE empresa_id=? AND loja_base_id=? AND ativo=1 AND colaborador_id IN
-      (SELECT id FROM colaboradores WHERE empresa_id=? AND loja_id=? AND UPPER(nome) LIKE 'RENATO FERREIRA%')`)
-    .run(empresaId, LOJA_MUTTI, empresaId, LOJA_MUTTI);
-  return { desativados: r.changes };
+  const ins = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, ativo, atualizado_em)
+    VALUES (?,?,?,0,datetime('now')) ON CONFLICT(colaborador_id) DO UPDATE SET ativo=0, atualizado_em=datetime('now')`);
+  let n = 0;
+  for (const like of SAIDOS_ESP) {
+    const colabs = db.prepare(`SELECT id, loja_id FROM colaboradores WHERE empresa_id=? AND ativo=1 AND UPPER(nome) LIKE ?`).all(empresaId, like);
+    for (const c of colabs) { ins.run(c.id, empresaId, c.loja_id || LOJA_MUTTI); n++; }
+  }
+  return { desativados: n };
+}
+
+// ── ESTAGIÁRIOS sem horário (Joe 2026-12-14: "coloque os horários desses estagiários"): UPSERT horário+
+// disponibilidade (5h) p/ os estagiários da Mutti Esplanada que estavam sem. Hora base editável na tela Pessoas.
+const ESTAG_HOR_ESP = {
+  'MARIA ANTONIA DOS SANTOS CRUZ%': '13:00-18:00',
+  'RAILAN RIBEIRO DOS SANTOS%': '15:00-20:00',
+  'RAFAELA DOS SANTOS NASCIMENTO%': '08:00-13:00',
+};
+function semearEstagiariosHorarioEsplanada(empresaId) {
+  const ins = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, estagiario, horario_semana, disponibilidade, ativo, atualizado_em)
+    VALUES (?,?,?,1,?,?,1,datetime('now'))
+    ON CONFLICT(colaborador_id) DO UPDATE SET estagiario=1, horario_semana=excluded.horario_semana, disponibilidade=excluded.disponibilidade, atualizado_em=datetime('now')`);
+  let n = 0;
+  for (const [like, hor] of Object.entries(ESTAG_HOR_ESP)) {
+    const c = db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND ativo=1 AND UPPER(nome) LIKE ? LIMIT 1`).get(empresaId, like);
+    if (c) { ins.run(c.id, empresaId, LOJA_MUTTI, hor, hor); n++; }
+  }
+  return { estagiarios: n };
+}
+
+// ── COBERTURA da ULTRA Esplanada (Joe 2026-12-14: "André cobre o balcão e Aline a perfumista — mas André e
+// Aline cobrem SÓ as folgas da Ultra; os volantes da Mutti Esplanada cobrem SÓ a Mutti"). Marca André (Balcão)
+// e Aline (Perfumaria) como VOLANTES com loja-base ULTRA Esplanada. O não-cruza-loja (Mutti↔Ultra) é tratado
+// no route /grade (volante só flutua dentro da própria loja na Esplanada). UPSERT.
+function semearCoberturaEsplanada(empresaId) {
+  const ins = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, volante, funcao_escala, ativo, atualizado_em)
+    VALUES (?,?,?,1,?,1,datetime('now'))
+    ON CONFLICT(colaborador_id) DO UPDATE SET loja_base_id=excluded.loja_base_id, volante=1, funcao_escala=excluded.funcao_escala, ativo=1, atualizado_em=datetime('now')`);
+  const alvos = [['ANDRÉ LUIS SANTOS%', 'Balcão'], ['ANDRE LUIS SANTOS%', 'Balcão'], ['ALINE FERREIRA DOS SANTOS%', 'Perfumaria']];
+  let n = 0;
+  for (const [like, func] of alvos) {
+    const c = db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND ativo=1 AND UPPER(nome) LIKE ? LIMIT 1`).get(empresaId, like);
+    if (c) { ins.run(c.id, empresaId, LOJA_ULTRA, func); n++; }
+  }
+  return { cobertura: n };
 }
 
 // ── MOTO-TÁXI da cidade (Joe 2026-12-14: Genivaldo). Cobre folga de entregador não coberta. ──
@@ -457,7 +498,16 @@ function semearSePreciso(empresaId) {
     // Pessoas: re-semeia se a sentinela (Mutti com ≥20 pessoas com horário) ainda não bate.
     const comHor = db.prepare(`SELECT COUNT(*) n FROM esc_pessoa WHERE loja_base_id IN (?,?) AND horario_semana IS NOT NULL AND horario_semana<>''`).get(LOJA_MUTTI, LOJA_ULTRA).n;
     if (comHor < 25) { out.pessoas = semearPessoas(empresaId, { aplicar: true }); }
-    try { out.saidos = desativarSaidosEsplanada(empresaId); } catch (e) { console.error('   ⚠️ desligados:', e.message); }   // Renato saiu — fora antes de rostear
+    try { out.saidos = desativarSaidosEsplanada(empresaId); } catch (e) { console.error('   ⚠️ desligados:', e.message); }   // Renato/Lucas saíram — fora antes de rostear
+    // Estagiários sem horário + cobertura (André/Aline na Ultra): semeia 1x (flag) — depois a tela manda.
+    const FLAG_AJ = 'esc_esp_ajustes_v1';
+    if (!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_AJ)) {
+      try {
+        out.estagiarios = semearEstagiariosHorarioEsplanada(empresaId);
+        out.cobertura = semearCoberturaEsplanada(empresaId);
+        db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_AJ, new Date().toISOString().slice(0, 10));
+      } catch (e) { console.error('   ⚠️ ajustes Esplanada:', e.message); }
+    }
     // Domingo (só Mutti): semeia se a cidade ainda não tem rodízio; OU re-semeia se ainda houver vaga da
     // Ultra no domingo (estado antigo em que a Ultra abria domingo — Joe 2026-12-14 corrigiu).
     const temUltraDom = !!db.prepare('SELECT 1 FROM esc_domingo_vaga WHERE empresa_id=? AND cidade=? AND loja_id=? LIMIT 1').get(empresaId, CIDADE, LOJA_ULTRA);
@@ -505,4 +555,4 @@ function semearSePreciso(empresaId) {
   } catch (e) { console.error('escala Esplanada: seed falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearTurmasSabadoEsplanada, semearSabadoEsplanada, fixarHorarioPaloma, semearFolgasEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };
+module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearTurmasSabadoEsplanada, semearSabadoEsplanada, fixarHorarioPaloma, semearFolgasEsplanada, desativarSaidosEsplanada, semearEstagiariosHorarioEsplanada, semearCoberturaEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };

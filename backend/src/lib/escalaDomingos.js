@@ -74,10 +74,15 @@ const HORARIO_VAGA = {
   'Turno 3': '08:00-13:00 / 16:00-21:00', 'Entrega': '08:00-12:00 / 17:00-21:00',
   'Caixa': '08:00-10:00 / 14:00-21:00', 'Estágio 1': '10:00-15:00', 'Estágio 2': '16:00-21:00',
 };
+// HORÁRIO FIXO de domingo por CIDADE (quando a loja abre num único turno). Se a cidade está aqui, TODAS as
+// vagas do domingo usam esse horário (ignora o HORARIO_VAGA por rótulo). Joe 2026-12-14: Esplanada abre o
+// domingo só das 08:00 às 13:00. v2.0: coluna horario em esc_domingo_vaga ou config por cidade.
+const HORARIO_DOMINGO_CIDADE = { 'Esplanada-BA': '08:00-13:00' };
 // mapa colaborador_id → horário do domingo (do quadro). null se não semeado.
 function horariosDoDomingo(empresaId, cidade, isoDom) {
   const r = rosterDomingo(empresaId, cidade, isoDom); if (!r) return null;
-  const m = {}; for (const v of r.vagas) { const h = HORARIO_VAGA[v.vaga]; if (h) m[String(v.colaborador_id)] = h; }
+  const fixo = HORARIO_DOMINGO_CIDADE[cidade];
+  const m = {}; for (const v of r.vagas) { const h = fixo || HORARIO_VAGA[v.vaga]; if (h) m[String(v.colaborador_id)] = h; }
   return m;
 }
 // último domingo ANTES (ou no dia) de uma data — base da regra do feriado.

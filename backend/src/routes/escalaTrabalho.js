@@ -97,6 +97,7 @@ router.get('/grade', (req, res) => ok(res, () => {
   // bagunça. Regras: (a) especialista pega a MESMA função primeiro; (b) ENTREGADOR só é coberto por
   // motoboy/moto-táxi — volante comum NUNCA cobre entrega; (c) volante comum pega a 1ª folga que não
   // é entrega. Processo os especialistas (com função) antes dos genéricos, pra ficarem com a vaga certa.
+  const NAO_CRUZA_LOJA = new Set(['loja-esplanada', 'loja-ultraesplanada']); // Esplanada: cobertura não cruza Mutti↔Ultra
   const vols = cel.filter(c => c.volante).sort((a, b) => (a.funcao ? 0 : 1) - (b.funcao ? 0 : 1));
   const motoCobriu = new Set(); // 'iso|nomeEntregador' coberto por um motoboy → não vira moto-táxi
   const cobertoPor = {};        // iso -> { nomeDeFolga: nomeDoVolante } — p/ mostrar quem substitui na folga
@@ -111,7 +112,11 @@ router.get('/grade', (req, res) => ok(res, () => {
       // o colocou e, se lá não há folga compatível, procura em QUALQUER loja aberta — senão a loja grande
       // fica "sem substituto" só porque o volante da função caiu noutra loja (certo só na Ultra, errado nas Mutti).
       const lojasDia = folgaQ[d.iso] || {};
-      const ordem = [d.loja, ...Object.keys(lojasDia).filter(l => l !== d.loja)].filter(Boolean);
+      // Joe 2026-12-14: na ESPLANADA o volante NÃO cruza de loja — Mutti Esplanada cobre só Mutti; André/
+      // Aline (Ultra) cobrem só a Ultra. Pra quem é base de uma loja que-não-cruza, a busca fica SÓ na dela.
+      const ordem = NAO_CRUZA_LOJA.has(c.lojaBase)
+        ? [c.lojaBase]
+        : [d.loja, ...Object.keys(lojasDia).filter(l => l !== d.loja)].filter(Boolean);
       const acharIdx = fila => souMoto
         ? (() => { const i = fila.findIndex(f => f.funcao === 'Entregador'); return i; })()
         : (minhaFunc ? fila.findIndex(f => f.funcao === minhaFunc) : fila.findIndex(f => f.funcao !== 'Entregador'));
