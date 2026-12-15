@@ -124,7 +124,7 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa', soLoja = '') {
     }
   </style></head><body>
     <div class="noprint"><button onclick="window.print()">🖨️ Imprimir / Salvar como PDF</button></div>
-    <div class="top"><div><h1>${titulo}</h1><div class="sub">Escala 5x2/6x1 · gerada pelo sistema · ajustes manuais mantidos · <b>${modo === 'loja' ? 'agrupado por loja' : 'agrupado por faixa de horário'}</b></div></div></div>
+    <div class="top"><div><h1>${titulo}</h1><div class="sub">Escala 5x2/6x1 · gerada pelo sistema · ajustes manuais mantidos · <b>${modo === 'loja' ? 'agrupado por loja' : 'agrupado por faixa de horário'}</b>${grade.ver ? ` · motor <b>${esc(grade.ver)}</b>` : ' · motor <b>(versão antiga — regere após o deploy)</b>'}</div></div></div>
     ${corpo}${alHtml}
     <div class="foot">Documento gerado pelo módulo de Escala do sistema Mutti como apoio à gestão. Os alertas apontam o artigo de lei / convenção aplicável. <b>Não substitui a orientação do contador nem a convenção coletiva da categoria.</b></div>
   </body></html>`;

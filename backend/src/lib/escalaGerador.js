@@ -627,6 +627,7 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
   }
   garantirFolgas(ctx, best); // reparo final: cota de folga 5x2 é LEI, nunca fica devendo (CLT art.67)
   const payload = montarPayload(ctx, best);
+  payload.ver = 'folga5x2-troca-2026-12-15'; // carimbo de versão do motor — confirma no quadro qual código gerou
   if (inicioEff) payload.inicio = inicioEff; // guarda o "a partir de" na grade (pegajoso)
   salvarGrade(empresaId, cidade, ano, mes, payload);
   return { ok: true, custo: bestCusto, ...payload, resumo: resumoGrade(ctx, best) };
