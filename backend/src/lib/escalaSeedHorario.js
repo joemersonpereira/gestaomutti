@@ -58,6 +58,7 @@ function semearTurmas(empresaId, casados, opts = {}) {
     const lojas = [...new Set((casados || []).map(c => c.loja).filter(Boolean))];
     if (lojas.length) db.prepare(`DELETE FROM esc_turma WHERE empresa_id=? AND loja_id IN (${lojas.map(() => '?').join(',')})`).run(empresaId, ...lojas);
   }
+  if (opts.porHorario) return semearTurmasPorHorario(empresaId, casados, opts, { getLoja, temTurma });
   const ins = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, ordem, ativo)
     VALUES (?,?,?,?,?,?,?,?,1)`);
   // por loja: envelope de horário e contagem de função por turno
@@ -94,6 +95,46 @@ function semearTurmas(empresaId, casados, opts = {}) {
         const min = {}; for (const f of Object.keys(slot.func)) min[f] = Math.max(1, Math.floor(slot.func[f] * 5 / 7));
         ins.run(empresaId, loja, nome, toHHMM(slot.ini), toHHMM(slot.fim), dias, JSON.stringify(min), ordem++);
         criadas++; resumo.push(`${loja}/${nome} ${toHHMM(slot.ini)}-${toHHMM(slot.fim)} ${JSON.stringify(min)}`);
+      }
+    }
+  });
+  tx();
+  return { criadas, resumo };
+}
+
+// MODO POR HORÁRIO (Joe 2026-12-14): uma turma por FAIXA real de horário, em vez de só Abertura/Fechamento.
+// Agrupa as pessoas pelo horário (string) e cria um card por turno real, com as faixas certas (faixas_json)
+// e o mínimo operacional (floor pool×5/7) por função. São turmas NORMAIS (informativas): o gerador NÃO as
+// força — só OFICIAL/OPCIONAL/Estágio entram na geração — então ficam como retrato dos turnos reais na aba
+// Turmas (o Joe marca 🔒 Oficial nas que quer garantir). v2.0 (Postgres): esc_turma com faixas_json =
+// jsonb [{inicio,fim}]; mesma derivação (GROUP BY horario_semana por loja).
+function semearTurmasPorHorario(empresaId, casados, opts, { getLoja, temTurma }) {
+  const insF = db.prepare(`INSERT INTO esc_turma (empresa_id, loja_id, nome, inicio, fim, dias_json, min_func_json, faixas_json, ordem, ativo)
+    VALUES (?,?,?,?,?,?,?,?,?,1)`);
+  const byLoja = {};                                  // loja -> { horarioKey -> {fx,ini,fim,func{}} }
+  for (const c of casados || []) {
+    if (c.estagiario) continue;                       // mão-extra flexível não vira turma
+    let loja = c.loja; if (!loja) { const lj = getLoja.get(c.id); loja = lj && lj.loja_id; } if (!loja) continue;
+    const key = String(c.horario || '').trim(); if (!key) continue;
+    const t = turnos(key); const fx = [t.manha, t.tarde].filter(Boolean); if (!fx.length) continue;
+    const g = (byLoja[loja] = byLoja[loja] || {});
+    const slot = (g[key] = g[key] || { fx, ini: null, fim: null, func: {} });
+    for (const f of fx) { if (slot.ini == null || f.ini < slot.ini) slot.ini = f.ini; if (slot.fim == null || f.fim > slot.fim) slot.fim = f.fim; }
+    if (c.funcao) slot.func[c.funcao] = (slot.func[c.funcao] || 0) + 1;
+  }
+  let criadas = 0; const resumo = [];
+  const tx = db.transaction(() => {
+    for (const loja of Object.keys(byLoja)) {
+      if (!opts.autoritativo && temTurma.get(empresaId, loja)) continue;   // respeita loja já cadastrada
+      const dias = '[1,1,1,1,1,1,0]';                 // seg–sáb (domingo/sábado têm rodízio próprio)
+      const grupos = Object.entries(byLoja[loja]).sort((a, b) => (a[1].ini || 0) - (b[1].ini || 0));
+      let ordem = 0;
+      for (const [key, slot] of grupos) {
+        if (slot.ini == null || !Object.keys(slot.func).length) continue;
+        const min = {}; for (const f of Object.keys(slot.func)) min[f] = Math.max(1, Math.floor(slot.func[f] * 5 / 7));
+        const faixas = slot.fx.map(f => ({ inicio: toHHMM(f.ini), fim: toHHMM(f.fim) }));
+        insF.run(empresaId, loja, key, toHHMM(slot.ini), toHHMM(slot.fim), dias, JSON.stringify(min), JSON.stringify(faixas), ordem++);
+        criadas++; resumo.push(`${loja}/${key} ${JSON.stringify(min)}`);
       }
     }
   });

@@ -30,7 +30,7 @@ const LOJA_ULTRA = 'loja-ultraesplanada';
 // ── PESSOAS (semana): [apelido, nomeReal p/ casar, funcao, horario, estagiario, flags] ──────────────
 // funcao '' + estagiario 1 = mão-extra flexível (ganha horário, não entra no mínimo da turma).
 const MUTTI = [
-  ['Renato', 'Renato Ferreira', 'Balcão', '07:30-12:00 / 14:00-17:30', 0],
+  // Renato saiu da empresa (Joe 2026-12-14) — fora da escala.
   ['Paloma', 'Paloma Cardoso', 'Balcão', '08:30-13:00 / 17:30-21:30', 0],
   ['Guilherme', 'Guilherme Cinacchi', 'Balcão', '09:00-13:00 / 17:00-21:00', 0],
   ['Heleneide', 'Heleneide Sena', 'Balcão', '07:00-11:00 / 13:00-17:00', 0],
@@ -71,13 +71,13 @@ const ULTRA = [
   ['Kaemilys', 'Kaemilys Bernadete', '', '13:00-18:00', 1],
 ];
 
-// ── DOMINGO: ciclo de 5 semanas, UMA âncora p/ a cidade (06/12/2026 = semana 1). As Mutti mandou os
-// domingos 13/12..10/01 (semanas 2,3,4,5,1); a Ultra mandou os sábados 05/12..02/01 = os domingos
-// 06/12..03/01 (semanas 1,2,3,4,5). ⚠️ A defasagem de 1 semana entre as lojas é inferida (Ultra rotulou
-// com sábado) — CONFERIR no ajuste fino. Vaga → função/horário pelo rótulo (HORARIO_VAGA do escalaDomingos).
+// ── DOMINGO (só MUTTI): ciclo de 5 semanas, UMA âncora p/ a cidade (06/12/2026 = semana 1). A Mutti
+// mandou os domingos 13/12..10/01 (semanas 2,3,4,5,1). A ULTRA NÃO abre domingo (Joe 2026-12-14): o
+// quadro que a Ultra rotulou "sábado" É o SÁBADO mesmo (está em DOM_ULTRA abaixo, só como referência do
+// rodízio de turnos do sábado — o sábado de verdade é semeado por semearSabadoEsplanada com TODOS).
 const ANCORA = '2026-12-06', SEM_ANCORA = 1, CICLO = 5;
 const MUTTI_COL_SEM = [2, 3, 4, 5, 1];  // coluna c1..c5 da planilha Mutti → semana do ciclo
-const ULTRA_COL_SEM = [1, 2, 3, 4, 5];  // coluna c1..c5 da planilha Ultra → semana do ciclo
+const ULTRA_COL_SEM = [1, 2, 3, 4, 5];  // (ref.) coluna c1..c5 do SÁBADO da Ultra → semana do ciclo
 // Só as pessoas da PRÓPRIA loja (o apoio de entrega "X ultra" da Mutti é cross-loja — fica pro ajuste fino).
 const DOM_MUTTI = [
   ['Atendente', ['Helder', 'Renato', 'Paloma', 'Helder', 'Renato']],
@@ -163,37 +163,43 @@ function semearPessoas(empresaId, { aplicar } = {}) {
   return { ok: true, muda: muda.length, naoCasou, ambiguos };
 }
 
-// ── 2) TURMAS: reaproveita o derivador de Entre Rios (Abertura/Fechamento por loja, mínimo operacional). ──
+// ── 2) TURMAS: POR HORÁRIO REAL (Joe 2026-12-14). Uma turma por faixa de horário (não só Abertura/
+// Fechamento) — o Joe quer ver os turnos reais. São Normais (informativas); ele marca 🔒 Oficial nas
+// cruciais. Lê direto do esc_pessoa (fonte da verdade após o import), não do array embutido. ──
 function semearTurmasEsplanada(empresaId) {
-  const pCidade = poolCidade(empresaId), pTodos = poolTodos(empresaId);
-  const casados = [];
-  for (const [lojaId, lista] of [[LOJA_MUTTI, MUTTI], [LOJA_ULTRA, ULTRA]]) {
-    const pLoja = poolLoja(empresaId, lojaId);
-    for (const [, real, func, hor, estag] of lista) {
-      const r = match(real, pLoja, pCidade, pTodos);
-      if (!r || r.ambiguo) continue;
-      casados.push({ id: String(r.id), loja: lojaId, funcao: func || '', horario: hor, estagiario: estag ? 1 : 0 });
-    }
-  }
-  return semearTurmas(empresaId, casados, { autoritativo: true });
+  const casados = db.prepare(`SELECT ep.colaborador_id id, ep.loja_base_id loja, ep.funcao_escala funcao,
+      ep.horario_semana horario, ep.estagiario estagiario
+    FROM esc_pessoa ep JOIN lojas l ON l.id=ep.loja_base_id
+    WHERE ep.empresa_id=? AND l.cidade=? AND ep.ativo=1 AND ep.horario_semana IS NOT NULL AND ep.horario_semana<>''`)
+    .all(empresaId, CIDADE).map(r => ({ id: String(r.id), loja: r.loja, funcao: r.funcao || '', horario: r.horario, estagiario: r.estagiario ? 1 : 0 }));
+  return semearTurmas(empresaId, casados, { autoritativo: true, porHorario: true });
 }
 
-// ── 3) DOMINGO: vagas por loja (loja_id explícito) + UMA âncora da cidade. ──
+// ── 3) DOMINGO: SÓ A MUTTI abre domingo (rodízio). A ULTRA NÃO abre domingo (Joe 2026-12-14) → folga
+// garantida p/ todos da Ultra no domingo. Vagas por loja (loja_id explícito) + UMA âncora da cidade. ──
 function marcarAbreDomingo(empresaId) {
   const lojas = esc.listarLojas(empresaId, CIDADE);
-  for (const lid of [LOJA_MUTTI, LOJA_ULTRA]) {
-    const l = lojas.find(x => x.loja_id === lid); if (!l) continue;
-    if (l.config && l.config.abre && l.config.abre[6]) continue;
+  const l = lojas.find(x => x.loja_id === LOJA_MUTTI);
+  if (l && !(l.config && l.config.abre && l.config.abre[6])) {
     const cfg = { ...l.config, abre: [...((l.config && l.config.abre) || [1, 1, 1, 1, 1, 1, 0])] };
     cfg.abre[6] = 1;
-    esc.salvarLoja(empresaId, lid, cfg);
+    esc.salvarLoja(empresaId, LOJA_MUTTI, cfg);
   }
+  fixarUltraDomingoFechado(empresaId);
+}
+// ULTRA: Seg–Sáb, FECHA domingo. Corrige inclusive um estado anterior que a tinha aberta aos domingos.
+function fixarUltraDomingoFechado(empresaId) {
+  const l = esc.listarLojas(empresaId, CIDADE).find(x => x.loja_id === LOJA_ULTRA); if (!l) return;
+  const abre = [...((l.config && l.config.abre) || [1, 1, 1, 1, 1, 1, 0])];
+  if (abre[5] === 1 && abre[6] === 0) return;          // já está certo
+  abre[5] = 1; abre[6] = 0;
+  esc.salvarLoja(empresaId, LOJA_ULTRA, { ...l.config, abre });
 }
 function semearDomingo(empresaId, { aplicar } = {}) {
   const pCidade = poolCidade(empresaId), pTodos = poolTodos(empresaId);
   const naoCasou = new Set(), linhas = [];
   let ordem = 0;
-  for (const [lojaId, roster, colSem] of [[LOJA_MUTTI, DOM_MUTTI, MUTTI_COL_SEM], [LOJA_ULTRA, DOM_ULTRA, ULTRA_COL_SEM]]) {
+  for (const [lojaId, roster, colSem] of [[LOJA_MUTTI, DOM_MUTTI, MUTTI_COL_SEM]]) {   // Ultra NÃO abre domingo
     const pLoja = poolLoja(empresaId, lojaId);
     for (const [vaga, nomes] of roster) {
       ordem++;
@@ -223,6 +229,37 @@ function semearDomingo(empresaId, { aplicar } = {}) {
   return { ok: true, linhas: linhas.length, naoCasou: [...naoCasou] };
 }
 
+// ── 4) SÁBADO: TODOS trabalham (Joe 2026-12-14). Não tem folga no sábado. Semeia esc_sabado_vaga com
+// TODAS as pessoas ativas da cidade (Mutti + Ultra), cada uma no SEU horário de semana, em TODAS as
+// semanas do ciclo. O gerador trata "sábado com rodízio" assim: quem está no roster trabalha (travado),
+// o resto folga — como está TODO MUNDO, ninguém folga no sábado, e cada um aparece na sua faixa de
+// horário. Precisa da âncora do ciclo (a Mutti semeia no domingo). Para a Ultra (que fecha domingo) isso
+// é o único dia de rodízio; p/ a Mutti soma ao domingo. v2.0 (Postgres): esc_sabado_vaga (empresa,
+// cidade, loja_id, vaga, ordem, ciclo_semana, colaborador_id, horario) — mesmo seed, 1 linha/pessoa/semana.
+function semearSabadoEsplanada(empresaId) {
+  const cfg = dom.getCfg(empresaId, CIDADE); if (!cfg) return { pulou: 'sem-ancora' };
+  if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='esc_sabado_vaga'").get()) return { pulou: 'sem-schema' };
+  const ciclo = cfg.ciclo_len || CICLO;
+  // TODOS os colaboradores ativos das lojas da cidade (é a população que o gerador enxerga) — assim ninguém
+  // fica fora do roster e, portanto, ninguém folga no sábado. Horário vem do esc_pessoa quando houver.
+  const pessoas = db.prepare(`SELECT c.id, c.loja_id loja, COALESCE(ep.horario_semana,'') hor
+    FROM colaboradores c JOIN lojas l ON l.id=c.loja_id
+    LEFT JOIN esc_pessoa ep ON ep.colaborador_id=c.id
+    WHERE c.empresa_id=? AND l.cidade=? AND c.ativo=1`).all(empresaId, CIDADE);
+  if (!pessoas.length) return { pulou: 'sem-pessoas' };
+  const linhas = [];
+  let ordem = 0;
+  for (const p of pessoas) { ordem++; for (let s = 1; s <= ciclo; s++) linhas.push({ loja: p.loja, ordem, s, id: String(p.id), hor: p.hor || '' }); }
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM esc_sabado_vaga WHERE empresa_id=? AND cidade=?').run(empresaId, CIDADE);
+    const ins = db.prepare(`INSERT INTO esc_sabado_vaga (empresa_id,cidade,loja_id,vaga,ordem,ciclo_semana,colaborador_id,horario)
+      VALUES (?,?,?,?,?,?,?,?)`);
+    for (const l of linhas) ins.run(empresaId, CIDADE, l.loja, 'Sábado', l.ordem, l.s, l.id, l.hor);
+  });
+  tx();
+  return { ok: true, pessoas: pessoas.length, linhas: linhas.length };
+}
+
 // ── MOTO-TÁXI da cidade (Joe 2026-12-14: Genivaldo). Cobre folga de entregador não coberta. ──
 function semearMotoTaxi(empresaId) {
   const existe = db.prepare('SELECT 1 FROM esc_moto_taxi WHERE empresa_id=? AND cidade=? AND UPPER(nome) LIKE ? LIMIT 1').get(empresaId, CIDADE, '%GENIVALDO%');
@@ -244,11 +281,20 @@ function semearSePreciso(empresaId) {
     // Pessoas: re-semeia se a sentinela (Mutti com ≥20 pessoas com horário) ainda não bate.
     const comHor = db.prepare(`SELECT COUNT(*) n FROM esc_pessoa WHERE loja_base_id IN (?,?) AND horario_semana IS NOT NULL AND horario_semana<>''`).get(LOJA_MUTTI, LOJA_ULTRA).n;
     if (comHor < 25) { out.pessoas = semearPessoas(empresaId, { aplicar: true }); }
-    // Turmas: cria se Mutti/Ultra ainda não têm turma.
+    // Domingo (só Mutti): semeia se a cidade ainda não tem rodízio; OU re-semeia se ainda houver vaga da
+    // Ultra no domingo (estado antigo em que a Ultra abria domingo — Joe 2026-12-14 corrigiu).
+    const temUltraDom = !!db.prepare('SELECT 1 FROM esc_domingo_vaga WHERE empresa_id=? AND cidade=? AND loja_id=? LIMIT 1').get(empresaId, CIDADE, LOJA_ULTRA);
+    if (!dom.getCfg(empresaId, CIDADE) || temUltraDom) { out.domingo = semearDomingo(empresaId, { aplicar: true }); }
+    else { fixarUltraDomingoFechado(empresaId); }       // garante Ultra Seg–Sáb mesmo sem re-semear
+    // Sábado: TODOS trabalham. Semeia se a cidade ainda não tem rodízio de sábado.
+    const temSab = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='esc_sabado_vaga'").get()
+      && db.prepare('SELECT 1 FROM esc_sabado_vaga WHERE empresa_id=? AND cidade=? LIMIT 1').get(empresaId, CIDADE);
+    if (!temSab) { try { out.sabado = semearSabadoEsplanada(empresaId); } catch (e) { console.error('   ⚠️ sábado Esplanada:', e.message); } }
+    // Turmas: cria se Mutti/Ultra ainda não têm turma; OU re-semeia POR HORÁRIO se ainda são as antigas
+    // Abertura/Fechamento (Joe 2026-12-14 quer uma turma por faixa de horário real).
+    const turmaAntiga = !!db.prepare("SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id IN (?,?) AND nome IN ('Abertura','Fechamento') LIMIT 1").get(empresaId, LOJA_MUTTI, LOJA_ULTRA);
     const temTurma = db.prepare('SELECT 1 FROM esc_turma WHERE empresa_id=? AND loja_id IN (?,?) LIMIT 1').get(empresaId, LOJA_MUTTI, LOJA_ULTRA);
-    if (!temTurma) { out.turmas = semearTurmasEsplanada(empresaId); }
-    // Domingo: semeia se a cidade ainda não tem rodízio.
-    if (!dom.getCfg(empresaId, CIDADE)) { out.domingo = semearDomingo(empresaId, { aplicar: true }); }
+    if (!temTurma || turmaAntiga) { out.turmas = semearTurmasEsplanada(empresaId); }
     // Moto-táxi (idempotente): cadastra o Genivaldo se ainda não houver.
     try { out.motoTaxi = semearMotoTaxi(empresaId); } catch (e) { console.error('   ⚠️ moto-táxi Esplanada:', e.message); }
     if (out.pessoas) {
@@ -256,10 +302,11 @@ function semearSePreciso(empresaId) {
       if (out.pessoas.naoCasou.length) console.log('   ⚠️ não casou:', out.pessoas.naoCasou.join(', '));
       if (out.pessoas.ambiguos.length) console.log('   ⚠️ ambíguo:', out.pessoas.ambiguos.join(' ; '));
     }
-    if (out.turmas) console.log(`✅ escala Esplanada: ${out.turmas.criadas} turma(s).`);
-    if (out.domingo) { console.log(`✅ escala Esplanada: domingo ${out.domingo.linhas} vaga(s).`); if (out.domingo.naoCasou.length) console.log('   ⚠️ domingo não casou:', out.domingo.naoCasou.join(', ')); }
+    if (out.turmas) console.log(`✅ escala Esplanada: ${out.turmas.criadas} turma(s) por horário.`);
+    if (out.domingo) { console.log(`✅ escala Esplanada: domingo (só Mutti) ${out.domingo.linhas} vaga(s).`); if (out.domingo.naoCasou.length) console.log('   ⚠️ domingo não casou:', out.domingo.naoCasou.join(', ')); }
+    if (out.sabado && out.sabado.ok) console.log(`✅ escala Esplanada: sábado TODOS trabalham — ${out.sabado.pessoas} pessoa(s).`);
     return out;
   } catch (e) { console.error('escala Esplanada: seed falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearSePreciso, CIDADE, MUTTI, ULTRA };
+module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearSabadoEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };

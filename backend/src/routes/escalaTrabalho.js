@@ -262,7 +262,16 @@ router.post('/importar-horarios', exigePerfil(...GESTAO), (req, res) => ok(res, 
   // AUTORITATIVO: a planilha manda — zera a escala das lojas dela e reconstrói turmas (tira resíduo antigo).
   const ap = imp.aplicar(emp(req), casados, { autoritativo: true });
   let turmas = 0;
-  try { const { semearTurmas } = require('../lib/escalaSeedHorario'); turmas = (semearTurmas(emp(req), casados, { autoritativo: true }) || {}).criadas || 0; } catch (e) { /* turmas: segue */ }
+  try {
+    const { semearTurmas } = require('../lib/escalaSeedHorario');
+    // Esplanada usa turmas POR HORÁRIO (Joe 2026-12-14): uma turma por faixa real, não só Abertura/Fechamento.
+    const db = require('../db/connection');
+    const ESP = require('../lib/escalaEsplanada').CIDADE;
+    const lojasCob = [...new Set((casados || []).map(c => c.loja).filter(Boolean))];
+    const cidades = lojasCob.length ? [...new Set(lojasCob.map(l => { const r = db.prepare('SELECT cidade FROM lojas WHERE id=?').get(l); return r && r.cidade; }).filter(Boolean))] : [];
+    const porHorario = cidades.length > 0 && cidades.every(c => c === ESP);
+    turmas = (semearTurmas(emp(req), casados, { autoritativo: true, porHorario }) || {}).criadas || 0;
+  } catch (e) { /* turmas: segue */ }
   return { ok: true, aplicadas: ap.aplicadas, turmas, naoCasou: r.naoCasou, ambiguos: r.ambiguos };
 }));
 
