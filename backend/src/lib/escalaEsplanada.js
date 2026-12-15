@@ -477,6 +477,23 @@ function semearCoberturaEsplanada(empresaId) {
   return { cobertura: n };
 }
 
+// ── SUBSTITUTAS de CAIXA (Joe 2026-12-14: "Rafaela e Juliana podem substituir o caixa, são estagiárias
+// que já sabem; eu acerto um extra por fora"). Marca as duas estagiárias com tambem_caixa + cobre_efetivo:
+// assim CONTAM como caixa quando trabalham (gerador linhas 383/386: estagiário só conta se cobre_efetivo),
+// cobrindo a folga do caixa fixo SEM precisar ser volante. Continuam estagiárias (6x1, horário mantido). UPSERT.
+function semearSubstitutoCaixaEsplanada(empresaId) {
+  const ins = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, estagiario, tambem_caixa, cobre_efetivo, ativo, atualizado_em)
+    VALUES (?,?,?,1,1,1,1,datetime('now'))
+    ON CONFLICT(colaborador_id) DO UPDATE SET estagiario=1, tambem_caixa=1, cobre_efetivo=1, ativo=1, atualizado_em=datetime('now')`);
+  const alvos = ['RAFAELA DOS SANTOS NASCIMENTO%', 'JULIANA SANTOS DE SOUZA%'];
+  let n = 0;
+  for (const like of alvos) {
+    const c = db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND ativo=1 AND UPPER(nome) LIKE ? LIMIT 1`).get(empresaId, like);
+    if (c) { ins.run(c.id, empresaId, LOJA_MUTTI); n++; }
+  }
+  return { substitutas: n };
+}
+
 // ── MOTO-TÁXI da cidade (Joe 2026-12-14: Genivaldo). Cobre folga de entregador não coberta. ──
 function semearMotoTaxi(empresaId) {
   const existe = db.prepare('SELECT 1 FROM esc_moto_taxi WHERE empresa_id=? AND cidade=? AND UPPER(nome) LIKE ? LIMIT 1').get(empresaId, CIDADE, '%GENIVALDO%');
@@ -539,6 +556,14 @@ function semearSePreciso(empresaId) {
         db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_FOLGAS, new Date().toISOString().slice(0, 10));
       } catch (e) { console.error('   ⚠️ folgas Esplanada:', e.message); }
     }
+    // Substitutas de caixa (Rafaela/Juliana estagiárias) — trava 1x (flag); depois a tela manda.
+    const FLAG_SUBST = 'esc_esp_subst_caixa_v1';
+    if (!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_SUBST)) {
+      try {
+        out.substCaixa = semearSubstitutoCaixaEsplanada(empresaId);
+        db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_SUBST, new Date().toISOString().slice(0, 10));
+      } catch (e) { console.error('   ⚠️ substitutas caixa Esplanada:', e.message); }
+    }
     // Moto-táxi (idempotente): cadastra o Genivaldo se ainda não houver.
     try { out.motoTaxi = semearMotoTaxi(empresaId); } catch (e) { console.error('   ⚠️ moto-táxi Esplanada:', e.message); }
     if (out.pessoas) {
@@ -555,4 +580,4 @@ function semearSePreciso(empresaId) {
   } catch (e) { console.error('escala Esplanada: seed falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearTurmasSabadoEsplanada, semearSabadoEsplanada, fixarHorarioPaloma, semearFolgasEsplanada, desativarSaidosEsplanada, semearEstagiariosHorarioEsplanada, semearCoberturaEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };
+module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearTurmasSabadoEsplanada, semearSabadoEsplanada, fixarHorarioPaloma, semearFolgasEsplanada, desativarSaidosEsplanada, semearEstagiariosHorarioEsplanada, semearCoberturaEsplanada, semearSubstitutoCaixaEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };

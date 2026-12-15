@@ -9,7 +9,9 @@ const esc = require('./escalaTrabalho');
 const PESOS = {
   faltaPessoa: 100,      // falta de pessoa na loja (por pessoa/dia)
   excesso: 2,            // pessoa a mais que o necessário
-  faltaFuncao: 60,       // falta de caixa/perfumista
+  faltaFuncao: 60,       // falta de caixa/perfumista/online. A cobertura da função vem de ter CAPACIDADE
+  //   (gente "também caixa/online", contada nas linhas de caixa/online) — não de peso alto que negaria
+  //   folga em loja apertada. Ex.: estagiária marcada tambem_caixa+cobre_efetivo substitui o caixa na folga.
   faltaEntregMoto: 8,    // falta de entregador: peso BAIXO — na folga dele o moto-táxi cobre (Joe 2026-12-09)
   faltaFechaNoite: 80,   // faltam pessoas pra fechar à noite (por pessoa)
   diasSeguidos: 120,     // mais dias seguidos que o máximo (por dia a mais)
@@ -21,10 +23,10 @@ const PESOS = {
   foraBaseFechaNoite: 40,// idem, pra quem fecha à noite
   foraLotacao: 50,       // sair da LOTAÇÃO explícita do grupo (Joe 2026-12-12): mais forte que a base incidental,
   //   mas < faltaPessoa(100) — buraco real em outra loja ainda puxa a pessoa pra lá.
-  folgaFaltante: 110,    // semana com menos folgas que o regime — CLT art.67: a folga é LEI, vence a
-  //   cobertura (acima de faltaPessoa=100 e faltaTurmaOficial=95): abrir buraco de vaga é melhor que
-  //   negar folga. Fica abaixo das travas legais (diasSeguidos 120, descanso 150, domingos 200). Um
-  //   passe de reparo (garantirFolgas) ainda GARANTE a cota mesmo que o recozimento não feche (Joe 2026-12-14).
+  folgaFaltante: 90,     // semana com menos folgas que o regime (CLT art.67). Fica ABAIXO da cobertura
+  //   (faltaPessoa 100, faltaTurmaOficial 95): a loja funcionando e as TURMAS OBRIGATÓRIAS vêm primeiro
+  //   (Joe 2026-12-14). O 5x2 sai equilibrado do recozimento; o passe garantirFolgas completa a cota só
+  //   onde NÃO piora a cobertura (não derruba nec/função/turma oficial) — senão deixa alerta de falta de folga.
   folgasNaoSeguidas: 2,  // as 2 folgas da semana não seguidas (5x2)
   volanteSemCobertura: 30,// volante trabalhando numa loja/dia SEM folga de fixo pra cobrir (turno fantasma).
   //   < faltaPessoa(100): buraco real ainda puxa o volante. > excesso(2): sem buraco, ele folga. (Joe 2026-12-10)
@@ -491,11 +493,12 @@ function custoTotal(ctx, cel) {
 }
 
 // ---- recozimento simulado -----------------------------------------------------------------------
-// Reparo determinístico da cota de folga (5x2 → 2/sem, 6x1/estagiário → 1/sem). O recozimento às vezes
-// deixa gente sem a folga quando dá-la abriria buraco de cobertura; a folga é LEI e vence (o buraco vira
-// alerta de vaga). Vira dia(s) de TRABALHO não-travado(s) em folga, preferindo deixá-las CONSECUTIVAS (5x2).
-// Não mexe em dia manual (roster/ajuste), férias, nem em quem já tem a cota.
-// v2.0 Postgres: mesmo passe após o solver, sobre a matriz pessoa×dia da escala do mês.
+// Reparo da cota de folga (5x2 → 2/sem, 6x1/estagiário → 1/sem), CONSCIENTE DE COBERTURA. Completa a
+// folga que faltou SÓ em dia que tem gente SOBRANDO na loja (acima do mínimo), escolhendo o dia mais
+// cheio — assim espalha as folgas e NUNCA deixa a loja sem ninguém num dia (não esvazia a sexta). Se não
+// houver nenhum dia com sobra, deixa a pessoa 1 folga a menos (vira alerta "falta folga": é problema de
+// efetivo, não some com o esvaziamento da loja). Não mexe em dia manual (roster/ajuste) nem em férias.
+// v2.0 Postgres: mesmo passe após o solver, sobre a matriz pessoa×dia, lendo a demanda mínima por loja/dia.
 function garantirFolgas(ctx, cel) {
   const { pessoas, dias, regra } = ctx;
   const porSemana = {};
@@ -507,16 +510,27 @@ function garantirFolgas(ctx, cel) {
       const idxs = porSemana[w];
       if (idxs.some(di => row[di].t === 'fe')) continue; // férias na semana: não cobra folga
       let folgas = idxs.filter(di => row[di].t === 'folga').length;
-      if (folgas >= folgasReq) continue;
-      const temFolga = di => row[di] && row[di].t === 'folga';
-      // candidatos: dias de trabalho NÃO travados (manual = roster de sábado/ajuste da gestão fica)
-      const cand = idxs.filter(di => TRAB.has(row[di].t) && !row[di].manual)
-        // adjacentes a uma folga primeiro (mantém as 2 folgas juntas no 5x2)
-        .sort((a, b) => ((temFolga(a - 1) || temFolga(a + 1)) ? 0 : 1) - ((temFolga(b - 1) || temFolga(b + 1)) ? 0 : 1));
-      for (const di of cand) {
-        if (folgas >= folgasReq) break;
-        cel[pi][di] = { t: 'folga', loja: null, manual: false };
+      let cand = idxs.filter(di => TRAB.has(row[di].t) && !row[di].manual && row[di].loja);
+      while (folgas < folgasReq && cand.length) {
+        // Escolhe o dia cuja folga NÃO piora a cobertura (custoDia abrange nec, função/caixa/perf/online,
+        // turma OFICIAL e fechamento). delta<=0 = havia sobra naquele dia; delta>0 = derrubaria um mínimo
+        // obrigatório → NÃO folga (deixa alerta de falta de folga; o obrigatório vem primeiro — Joe 2026-12-14).
+        // Empate pelo MENOR delta (dia mais folgado), depois junto de outra folga (5x2 consecutivo).
+        const temFolga = di => row[di] && row[di].t === 'folga';
+        let bestDi = -1, bestDelta = Infinity, bestAdj = -1;
+        for (const di of cand) {
+          const antes = row[di];
+          const cBefore = custoDia(ctx, cel, di);
+          cel[pi][di] = { t: 'folga', loja: null, manual: false };
+          const delta = custoDia(ctx, cel, di) - cBefore;
+          cel[pi][di] = antes; // desfaz o teste
+          const adj = (temFolga(di - 1) || temFolga(di + 1)) ? 1 : 0;
+          if (delta < bestDelta || (delta === bestDelta && adj > bestAdj)) { bestDelta = delta; bestDi = di; bestAdj = adj; }
+        }
+        if (bestDi < 0 || bestDelta > 0) break; // todo dia derrubaria um mínimo obrigatório: não folga
+        cel[pi][bestDi] = { t: 'folga', loja: null, manual: false };
         folgas++;
+        cand = cand.filter(di => di !== bestDi);
       }
     }
   }
