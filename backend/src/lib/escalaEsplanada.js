@@ -84,9 +84,9 @@ const ULTRA_COL_SEM = [1, 2, 3, 4, 5];  // (ref.) coluna c1..c5 do SÁBADO da Ul
 // MUTTI). Renato saiu → vagas dele (sem 2 e 5, 1ª Atendente) ficam ABERTAS p/ o Joe designar substituto.
 const DOM_MUTTI = [
   ['Atendente', ['Helder', '', 'Paloma', 'Helder', '']],              // Renato (sem 2,5) SAIU — vaga aberta
-  ['Atendente', ['Kalyane', 'Vanderlei', 'Heleneide', 'Kalyane', 'Vanderlei']],
+  ['Atendente', ['Isabelly', 'Vanderlei', 'Heleneide', 'Isabelly', 'Vanderlei']],  // Kalyane = Isabelly (cadastro)
   ['Atendente', ['Nayara', 'Ingrid', 'Rafaela Noronha', 'Nayara', 'Ingrid']],
-  ['Atendente', ['Lorena', 'Jucy', 'Valeria', 'Lorena', 'Jucy']],
+  ['Atendente', ['Lorena', 'Lucilene', 'Valeria', 'Lorena', 'Lucilene']],          // Jucy = Lucilene (cadastro)
   ['Único 1', ['Jeferson', 'Caio Gabriel', 'Bianca', 'Jeferson', 'Caio Gabriel']],
   ['Único 3', ['Joilson', 'Vitor', 'Railan', 'Joilson', 'Vitor']],
   ['Caixa 1', ['Vanessa', 'Valdice', 'Maria Eduarda', 'Vanessa', 'Valdice']],
@@ -291,10 +291,10 @@ const FOLGAS_ESP = {
   // MUTTI
   'Juliana': '2026-12-03', 'Vanessa': '2026-12-04',
   'Valdice': '2026-12-07,2026-12-17', 'Nayara': '2026-12-07,2026-12-15',
-  'Greici': '2026-12-08,2026-12-18', 'Rafaela Noronha': '2026-12-08,2026-12-09',
+  'Greice Kelly': '2026-12-08,2026-12-18', 'Rafaela Noronha': '2026-12-08,2026-12-09',  // Greici/Gleice = Greice Kelly dos Santos
   'Railan': '2026-12-09,2026-12-10,2026-12-22', 'Vitor': '2026-12-09,2026-12-11',
-  'Jucy': '2026-12-10,2026-12-11,2026-12-22', 'Bianca': '2026-12-12,2026-12-14',
-  'Yasmin Vieira': '2026-12-12', 'Kalyane': '2026-12-14', 'Davi Fiel': '2026-12-15',
+  'Lucilene': '2026-12-10,2026-12-11,2026-12-22', 'Bianca': '2026-12-12,2026-12-14',    // Jucy = Lucilene
+  'Yasmin Vieira': '2026-12-12', 'Isabelly': '2026-12-14', 'Davi Fiel': '2026-12-15',   // Kalyane = Isabelly
   'Ingrid': '2026-12-16,2026-12-17', 'Lorena': '2026-12-16,2026-12-23',
   'Guilherme': '2026-12-18,2026-12-28', 'Jeferson': '2026-12-19,2026-12-21', 'Helder': '2026-12-21',
   'Heleneide': '2026-12-23,2026-12-24', 'Vanderlei': '2026-12-24,2026-12-26',
@@ -302,7 +302,7 @@ const FOLGAS_ESP = {
   // ULTRA (Andre cobre; folga = quem está na coluna Atendimento)
   'Jaciane': '2026-12-07,2026-12-24,2027-01-02', 'Adeilton': '2026-12-08,2026-12-14,2026-12-21',
   'Luiz Eduardo': '2026-12-09,2026-12-17', 'Joseane': '2026-12-10,2026-12-15,2026-12-22',
-  'Edivania': '2026-12-11,2026-12-16,2026-12-29', 'Simone Bezerra': '2026-12-12,2026-12-18,2026-12-23',
+  'Edivania Bispo': '2026-12-11,2026-12-16,2026-12-29', 'Simone Bezerra': '2026-12-12,2026-12-18,2026-12-23',  // Vania = Edivania Bispo (cadastro Ultra; ≠ Edvania Carvalho de ER)
   'Andre Luis': '2026-12-30,2027-01-01', 'Caio Matos': '2026-12-19,2026-12-28,2026-12-31',
   'Ana Clara': '2027-01-02',
 };

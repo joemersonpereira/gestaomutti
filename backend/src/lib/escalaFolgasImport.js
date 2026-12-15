@@ -19,6 +19,8 @@ const ALIAS = {
   'bel': 'maria isabel', 'lurdinha': 'maria de lourdes oliveira dos santos', 'piedade': 'thiago batista da piedade',
   'edivania': 'edvania carvalho ferreira', 'nathiele': 'natiely', 'kauny': 'kauanny santos vidal',
   'jennifer': 'jennnfer de melo',
+  // Esplanada — apelidos do quadro × nome do cadastro (Joe 2026-12-14):
+  'gleice': 'greice kelly', 'greici': 'greice kelly', 'jucy': 'lucilene', 'kalyane': 'isabelly',
   // novatas (acham por busca do primeiro nome na produção):
   'heloisa': 'heloisa', 'raelma': 'raelma',
 };
