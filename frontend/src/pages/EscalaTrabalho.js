@@ -36,7 +36,10 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa', soLoja = '') {
     const porLoja = modo === 'loja';
     const im = dias.filter(d => d.noMes);
     const faixaTit = im.length ? `${diaNum(im[0].iso)} a ${diaNum(im[im.length - 1].iso)}` : '';
-    const blocos = {}; cel.forEach(p => { const k = porLoja ? (soLoja || lojaDe(p, dias)) : faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
+    // SÓ quem trabalha algum dia nesta semana (Joe 2026-12-14): quem está de férias/todo folga na
+    // semana não entra no quadro — senão a loja com muita gente vira 5 folhas de lista inútil.
+    const trabNaSemana = p => dias.some(d => TRAB((p.dias || [])[d._idx]));
+    const blocos = {}; cel.filter(trabNaSemana).forEach(p => { const k = porLoja ? (soLoja || lojaDe(p, dias)) : faixaDaPessoa(p); (blocos[k] = blocos[k] || []).push(p); });
     const ehEstagBloco = k => (blocos[k] || []).length > 0 && blocos[k].every(p => p.estagiario);
     const ordLoja = {}; (grade.lojas || []).forEach((l, i) => { ordLoja[l.id] = i; });
     const chaves = porLoja
@@ -100,7 +103,7 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa', soLoja = '') {
     .top{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid #0E7C5A;padding-bottom:8px;margin-bottom:12px}
     .top h1{font-size:17px;margin:0;color:#0E7C5A} .top .sub{font-size:11px;color:#475569}
     .noprint{margin-bottom:12px} .noprint button{background:#0E7C5A;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}
-    .sem{margin-bottom:16px;page-break-inside:avoid} .sem h2{font-size:13px;color:#0E7C5A;margin:0 0 6px}
+    .sem{margin-bottom:16px;break-inside:avoid;page-break-inside:avoid} .sem h2{font-size:13px;color:#0E7C5A;margin:0 0 6px}
     .legenda{font-size:9px;color:#64748b;margin:0 0 4px}
     tr.estagh td{background:#f1f5f9;color:#64748b;font-weight:800;text-align:left;padding:4px 8px;border-top:2px dashed #cbd5e1;font-size:10px}
     table.grade{width:100%;border-collapse:collapse;font-size:10px} table.grade th,table.grade td{border:1px solid #e5e7eb;padding:3px 4px;text-align:center;vertical-align:middle}
@@ -111,7 +114,14 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa', soLoja = '') {
     .alertas{margin-top:14px;border-top:2px solid #e5e7eb;padding-top:10px} .alertas h2{font-size:13px;margin:0 0 6px}
     .al{padding:5px 0;border-top:1px solid #f1f5f9;font-size:11px} .al .alm{font-weight:600} .al .alb{color:#64748b;font-size:10px} .al.grave .alm{color:#b91c1c}
     .ok{color:#15803d;font-weight:700} .foot{margin-top:16px;font-size:9.5px;color:#64748b;border-top:1px solid #e5e7eb;padding-top:8px}
-    @media print{.noprint{display:none}}
+    /* Impressão PAISAGEM: cada SEMANA fecha numa folha só, sem quebrar pra outra (Joe 2026-12-14). */
+    @page{size:A4 landscape;margin:8mm}
+    @media print{
+      .noprint{display:none}
+      .sem{page-break-inside:avoid;break-inside:avoid}
+      .sem + .sem{page-break-before:always;break-before:page} /* cada semana começa em folha nova */
+      .alertas{page-break-before:always;break-before:page}
+    }
   </style></head><body>
     <div class="noprint"><button onclick="window.print()">🖨️ Imprimir / Salvar como PDF</button></div>
     <div class="top"><div><h1>${titulo}</h1><div class="sub">Escala 5x2/6x1 · gerada pelo sistema · ajustes manuais mantidos · <b>${modo === 'loja' ? 'agrupado por loja' : 'agrupado por faixa de horário'}</b></div></div></div>
