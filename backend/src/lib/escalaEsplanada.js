@@ -448,6 +448,25 @@ const ESTAG_HOR_ESP = {
   'RAILAN RIBEIRO DOS SANTOS%': '15:00-20:00',
   'RAFAELA DOS SANTOS NASCIMENTO%': '08:00-13:00',
 };
+// ── HORÁRIOS que o match por nome deixou vazio em prod (Joe 2026-12-14, quadro oficial dez/2026):
+// Heleneide, Guilherme e Jeferson apareciam "—" porque não casaram no semearPessoas. UPSERT do horário
+// de cadastro (com intervalo), sem tocar função/estagiário. Hora editável na tela Pessoas depois.
+const HORARIO_FALTA_ESP = {
+  'HELENEIDE SENA%': '07:00-11:00 / 13:00-17:00',
+  'GUILHERME CINACCHI%': '09:00-13:00 / 17:00-21:00',
+  'JEFERSON CONCEICAO%': '09:00-13:00 / 16:30-20:30',
+};
+function semearHorarioFaltanteEsplanada(empresaId) {
+  const ins = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, horario_semana, disponibilidade, ativo, atualizado_em)
+    VALUES (?,?,?,?,?,1,datetime('now'))
+    ON CONFLICT(colaborador_id) DO UPDATE SET horario_semana=excluded.horario_semana, disponibilidade=excluded.disponibilidade, atualizado_em=datetime('now')`);
+  let n = 0;
+  for (const [like, hor] of Object.entries(HORARIO_FALTA_ESP)) {
+    const c = db.prepare(`SELECT id FROM colaboradores WHERE empresa_id=? AND ativo=1 AND UPPER(nome) LIKE ? LIMIT 1`).get(empresaId, like);
+    if (c) { ins.run(c.id, empresaId, LOJA_MUTTI, hor, hor); n++; }
+  }
+  return { horarios: n };
+}
 function semearEstagiariosHorarioEsplanada(empresaId) {
   const ins = db.prepare(`INSERT INTO esc_pessoa (colaborador_id, empresa_id, loja_base_id, estagiario, horario_semana, disponibilidade, ativo, atualizado_em)
     VALUES (?,?,?,1,?,?,1,datetime('now'))
@@ -556,6 +575,14 @@ function semearSePreciso(empresaId) {
         db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_FOLGAS, new Date().toISOString().slice(0, 10));
       } catch (e) { console.error('   ⚠️ folgas Esplanada:', e.message); }
     }
+    // Horários que não casaram em prod (Heleneide/Guilherme/Jeferson) — trava 1x (flag); depois a tela manda.
+    const FLAG_HORF = 'esc_esp_hor_falta_v1';
+    if (!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_HORF)) {
+      try {
+        out.horFalta = semearHorarioFaltanteEsplanada(empresaId);
+        db.prepare(`INSERT INTO configuracoes (empresa_id,chave,valor) VALUES (?,?,?) ON CONFLICT(empresa_id,chave) DO UPDATE SET valor=excluded.valor`).run(empresaId, FLAG_HORF, new Date().toISOString().slice(0, 10));
+      } catch (e) { console.error('   ⚠️ horários faltantes Esplanada:', e.message); }
+    }
     // Substitutas de caixa (Rafaela/Juliana estagiárias) — trava 1x (flag); depois a tela manda.
     const FLAG_SUBST = 'esc_esp_subst_caixa_v1';
     if (!db.prepare('SELECT 1 FROM configuracoes WHERE empresa_id=? AND chave=?').get(empresaId, FLAG_SUBST)) {
@@ -580,4 +607,4 @@ function semearSePreciso(empresaId) {
   } catch (e) { console.error('escala Esplanada: seed falhou —', e.message); return { erro: e.message }; }
 }
 
-module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearTurmasSabadoEsplanada, semearSabadoEsplanada, fixarHorarioPaloma, semearFolgasEsplanada, desativarSaidosEsplanada, semearEstagiariosHorarioEsplanada, semearCoberturaEsplanada, semearSubstitutoCaixaEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };
+module.exports = { semearPessoas, semearTurmasEsplanada, semearDomingo, semearTurmasSabadoEsplanada, semearSabadoEsplanada, fixarHorarioPaloma, semearFolgasEsplanada, desativarSaidosEsplanada, semearEstagiariosHorarioEsplanada, semearHorarioFaltanteEsplanada, semearCoberturaEsplanada, semearSubstitutoCaixaEsplanada, semearSePreciso, CIDADE, MUTTI, ULTRA };
