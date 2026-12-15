@@ -66,7 +66,9 @@ function quadroHTML(grade, al, corLoja, alvo, modo = 'faixa', soLoja = '') {
           const horDia = nz(c.hor) || (p.estagiario ? nz(p.disponibilidade) : '');
           if (porLoja) {
             // por LOJA: a célula mostra o HORÁRIO; se nesse dia trabalha em OUTRA loja, etiqueta ↪ loja.
-            const jan = (p.volante && c.cobreHorario) ? c.cobreHorario : (horDia || nz(p.horario) || (lojaAp[c.loja] || '—'));
+            // NUNCA mostrar o nome da loja como se fosse horário (Joe 2026-12-14): volante sem folga pra
+            // cobrir = "🔁 disponível" (reserva do dia); quem não tem horário = "—". A loja já está no cabeçalho.
+            const jan = (p.volante && c.cobreHorario) ? c.cobreHorario : (horDia || nz(p.horario) || nz(p.disponibilidade) || (p.volante ? '🔁 disponível' : '—'));
             const extra = (c.loja && c.loja !== k) ? `<div class="outra">↪ ${esc(lojaAp[c.loja] || '')}</div>`
               : (p.volante && c.cobreNome) ? `<div class="outra">↪ cobre ${esc(String(c.cobreNome).split(' ').slice(0, 2).join(' '))}</div>` : '';
             return `<td class="trab" style="color:${cc}"><span class="jan">${c.t === 'plantao' ? '$ ' : ''}${esc(jan)}</span>${extra}</td>`;
@@ -599,9 +601,10 @@ function GrupoView({ grade, corLoja, fLoja = '' }) {
   };
   const janela = (p, c) => {
     if (c.t === 'plantao') return c.hor || p.horario || 'plantão';
-    if (p.volante) return c.cobreHorario || c.hor || p.disponibilidade || (c.semCobertura ? '🔁 disponível' : (lojaAp[c.loja] || ''));
+    // NUNCA mostrar o nome da loja como horário (Joe 2026-12-14) — volante sem cobrir = "🔁 disponível", sem horário = "—".
+    if (p.volante) return c.cobreHorario || c.hor || p.disponibilidade || '🔁 disponível';
     if (p.estagiario) return c.hor || p.disponibilidade || ''; // estagiário SEMPRE faixa concreta (Joe 2026-12-12): nunca o selo genérico, nem turma operacional / nome de loja
-    return c.hor || p.horario || (lojaAp[c.loja] || ''); // horário da turma (quem não tem horário próprio) antes do nome da loja
+    return c.hor || p.horario || '—'; // horário da turma (quem não tem horário próprio); nunca o nome da loja
   };
   return (
     <div style={{ ...UI.card, overflowX: 'auto' }}>

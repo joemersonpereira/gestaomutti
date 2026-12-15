@@ -21,7 +21,10 @@ const PESOS = {
   foraBaseFechaNoite: 40,// idem, pra quem fecha à noite
   foraLotacao: 50,       // sair da LOTAÇÃO explícita do grupo (Joe 2026-12-12): mais forte que a base incidental,
   //   mas < faltaPessoa(100) — buraco real em outra loja ainda puxa a pessoa pra lá.
-  folgaFaltante: 90,     // semana com menos folgas que o regime (tuning; CLT art.67 descanso semanal)
+  folgaFaltante: 110,    // semana com menos folgas que o regime — CLT art.67: a folga é LEI, vence a
+  //   cobertura (acima de faltaPessoa=100 e faltaTurmaOficial=95): abrir buraco de vaga é melhor que
+  //   negar folga. Fica abaixo das travas legais (diasSeguidos 120, descanso 150, domingos 200). Um
+  //   passe de reparo (garantirFolgas) ainda GARANTE a cota mesmo que o recozimento não feche (Joe 2026-12-14).
   folgasNaoSeguidas: 2,  // as 2 folgas da semana não seguidas (5x2)
   volanteSemCobertura: 30,// volante trabalhando numa loja/dia SEM folga de fixo pra cobrir (turno fantasma).
   //   < faltaPessoa(100): buraco real ainda puxa o volante. > excesso(2): sem buraco, ele folga. (Joe 2026-12-10)
@@ -488,6 +491,37 @@ function custoTotal(ctx, cel) {
 }
 
 // ---- recozimento simulado -----------------------------------------------------------------------
+// Reparo determinístico da cota de folga (5x2 → 2/sem, 6x1/estagiário → 1/sem). O recozimento às vezes
+// deixa gente sem a folga quando dá-la abriria buraco de cobertura; a folga é LEI e vence (o buraco vira
+// alerta de vaga). Vira dia(s) de TRABALHO não-travado(s) em folga, preferindo deixá-las CONSECUTIVAS (5x2).
+// Não mexe em dia manual (roster/ajuste), férias, nem em quem já tem a cota.
+// v2.0 Postgres: mesmo passe após o solver, sobre a matriz pessoa×dia da escala do mês.
+function garantirFolgas(ctx, cel) {
+  const { pessoas, dias, regra } = ctx;
+  const porSemana = {};
+  dias.forEach((d, di) => { (porSemana[d.semana] = porSemana[d.semana] || []).push(di); });
+  for (let pi = 0; pi < pessoas.length; pi++) {
+    const p = pessoas[pi]; const row = cel[pi];
+    const folgasReq = (p.estagiario || (p.regime || regra.regime) === '6x1') ? 1 : 2;
+    for (const w of Object.keys(porSemana)) {
+      const idxs = porSemana[w];
+      if (idxs.some(di => row[di].t === 'fe')) continue; // férias na semana: não cobra folga
+      let folgas = idxs.filter(di => row[di].t === 'folga').length;
+      if (folgas >= folgasReq) continue;
+      const temFolga = di => row[di] && row[di].t === 'folga';
+      // candidatos: dias de trabalho NÃO travados (manual = roster de sábado/ajuste da gestão fica)
+      const cand = idxs.filter(di => TRAB.has(row[di].t) && !row[di].manual)
+        // adjacentes a uma folga primeiro (mantém as 2 folgas juntas no 5x2)
+        .sort((a, b) => ((temFolga(a - 1) || temFolga(a + 1)) ? 0 : 1) - ((temFolga(b - 1) || temFolga(b + 1)) ? 0 : 1));
+      for (const di of cand) {
+        if (folgas >= folgasReq) break;
+        cel[pi][di] = { t: 'folga', loja: null, manual: false };
+        folgas++;
+      }
+    }
+  }
+}
+
 function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais = true, inicio = null } = {}) {
   const existente = carregarGrade(empresaId, cidade, ano, mes);
   // "a partir de" fica PEGAJOSO: se não vier no parâmetro, herda o da grade salva (boot/resemear não zeram).
@@ -549,6 +583,7 @@ function gerar(empresaId, cidade, ano, mes, { iteracoes = 60000, manterManuais =
     } else { cel[pi][di] = antes; } // rejeita
     T *= cool;
   }
+  garantirFolgas(ctx, best); // reparo final: cota de folga 5x2 é LEI, nunca fica devendo (CLT art.67)
   const payload = montarPayload(ctx, best);
   if (inicioEff) payload.inicio = inicioEff; // guarda o "a partir de" na grade (pegajoso)
   salvarGrade(empresaId, cidade, ano, mes, payload);
