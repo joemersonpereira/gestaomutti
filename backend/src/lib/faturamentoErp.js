@@ -88,16 +88,16 @@ async function faturamento(empresaId, { lojaId = '', dias = 30, ini = '', fim = 
         AND v.orcamentoid IS NOT NULL AND EXISTS (SELECT 1 FROM entrega e WHERE e.orcamentoid=v.orcamentoid)
       GROUP BY v.unidadenegocioid`, per),
     // CESTAS EXCLUÍDAS por motivo (venda descartada: motivodescarteid) — perda potencial por motivo.
-    erpQuery(`SELECT m.descricao motivo, count(DISTINCT v.id) cestas, COALESCE(sum(iv.valortotal),0) valor
-      FROM venda v JOIN motivo m ON m.id=v.motivodescarteid LEFT JOIN itemvenda iv ON iv.vendaid=v.id
-      WHERE v.motivodescarteid IS NOT NULL AND v.unidadenegocioid=ANY($1::bigint[]) AND ${periodoAb}
-      GROUP BY m.descricao ORDER BY sum(iv.valortotal) DESC NULLS LAST LIMIT 30`, per).catch(() => []),
+    erpQuery(`SELECT COALESCE(m.descricao,'Sem motivo informado') motivo, count(DISTINCT v.id) cestas, COALESCE(sum(iv.valortotal),0) valor
+      FROM venda v LEFT JOIN motivo m ON m.id=v.motivodescarteid LEFT JOIN itemvenda iv ON iv.vendaid=v.id
+      WHERE v.status='C' AND v.unidadenegocioid=ANY($1::bigint[]) AND ${periodoAb}
+      GROUP BY COALESCE(m.descricao,'Sem motivo informado') ORDER BY sum(iv.valortotal) DESC NULLS LAST LIMIT 30`, per).catch(() => []),
     // CESTAS EXCLUÍDAS por VENDEDOR (quem mais descarta) — venda.usuarioid → usuario
     erpQuery(`SELECT COALESCE(up.nome, u.apelido, u.login, 'Sem vendedor') vendedor, v.usuarioid,
         count(DISTINCT v.id) cestas, COALESCE(sum(iv.valortotal),0) valor
       FROM venda v LEFT JOIN usuario u ON u.id=v.usuarioid LEFT JOIN pessoa up ON up.id=u.pessoaid
         LEFT JOIN itemvenda iv ON iv.vendaid=v.id
-      WHERE v.motivodescarteid IS NOT NULL AND v.unidadenegocioid=ANY($1::bigint[]) AND ${periodoAb}
+      WHERE v.status='C' AND v.unidadenegocioid=ANY($1::bigint[]) AND ${periodoAb}
       GROUP BY v.usuarioid, COALESCE(up.nome, u.apelido, u.login, 'Sem vendedor')
       ORDER BY count(DISTINCT v.id) DESC LIMIT 40`, per).catch(() => []),
   ]);
