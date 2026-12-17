@@ -489,6 +489,16 @@ router.get('/itens-indicador-equipe', exigePerfil('Gerente', 'Subgerente', 'Supe
   if (!col) return res.status(404).json({ erro: 'colaborador não encontrado' });
   if ((funcao_nome === 'Gerente' || funcao_nome === 'Subgerente') && col.loja_id !== userLoja)
     return res.status(403).json({ erro: 'Sem acesso a colaborador de outra loja.' });
+  // Conduta = ocorrências lançadas pelo supervisor (app, sem ERP): motivo, dedução, data, obs.
+  if (indicador === 'conduta') {
+    const rows = db.prepare(`SELECT l.id, l.data, l.deducao, l.obs, COALESCE(m.motivo, l.motivo_txt, 'Ocorrência') motivo, l.criado_por
+        FROM conduta_lancamentos l LEFT JOIN conduta_motivos m ON m.id = l.motivo_id
+       WHERE l.empresa_id=? AND l.colaborador_id=?
+         AND CAST(strftime('%m', l.data) AS INTEGER)=? AND CAST(strftime('%Y', l.data) AS INTEGER)=?
+       ORDER BY l.data DESC, l.id DESC`).all(empresa_id, colab, mes, ano);
+    const itens = rows.map(r => ({ itemid: 'cond-' + r.id, produto: r.motivo, data: r.data, quantidade: 1, valor: 0, deducao: r.deducao, obs: r.obs, criado_por: r.criado_por }));
+    return res.json({ mes, ano, colaborador_id: colab, indicador, itens, total_valor: 0, total_un: itens.length, total_deducao: itens.reduce((a, i) => a + (i.deducao || 0), 0) });
+  }
   try {
     const itens = await indicadoresErp.itensIndicador(colab, indicador, mes, ano);
     let comJust = itens;

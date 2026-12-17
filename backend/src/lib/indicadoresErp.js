@@ -357,6 +357,24 @@ async function itensIndicador(colabId, indicador, mes, ano) {
   const uni = loja && loja.erp_unidadenegocio_id;
   if (!uni) return [];
   const [ini, fim] = faixaMes(mes, ano);
+  // Identificação: as VENDAS (cupons) que saíram SEM cliente identificado (v.pessoaid IS NULL).
+  if (indicador === 'identificacao') {
+    try {
+      const rows = await erpQuery(`
+        SELECT v.id vendaid, to_char(v.datahorafechamento,'YYYY-MM-DD') data,
+               COALESCE(sum(iv.valortotal),0) valor, count(iv.id) itens
+        FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id
+          LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid
+          JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
+        WHERE v.unidadenegocioid=$1 AND v.status IN ('F','D') AND iv.status='F'
+          AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3 AND u.pessoaid=$4
+          AND v.pessoaid IS NULL
+        GROUP BY v.id, v.datahorafechamento
+        ORDER BY v.datahorafechamento DESC`, [uni, ini, fim, Number(col.erp_pessoa_id)]);
+      return rows.map(r => ({ itemid: String(r.vendaid), vendaid: String(r.vendaid),
+        produto: 'Cupom sem cliente', data: r.data, quantidade: Number(r.itens) || 0, valor: Number(r.valor) || 0 }));
+    } catch (e) { console.error(`[ERP] falha em itensIndicador(identificacao):`, e.message); return []; }
+  }
   let filtroEmb, params;
   if (indicador === 'vitaminas') {
     filtroEmb = `iv.embalagemid IN (SELECT embalagemid FROM planoremuneracaoitem WHERE planoremuneracaoid=$5 AND embalagemid IS NOT NULL)`;

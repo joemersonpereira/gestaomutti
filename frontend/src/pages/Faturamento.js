@@ -949,6 +949,8 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   const [det, setDet] = useState({});          // usuarioId -> {grupos,resumo} | null(carregando)
   const [indSel, setIndSel] = useState({});    // usuarioId -> indicador selecionado (string|null)
   const [indItens, setIndItens] = useState({});// `${colaboradorId}|${indicador}` -> itens | null(carregando)
+  const [perdoando, setPerdoando] = useState(null); // justificativa id em gravação (perdão no drill)
+  const podePerdoar = PODE_PERDOAR.includes(usuario?.funcao);
   useEffect(() => { setExp(null); setDet({}); setIndSel({}); setIndItens({}); }, [comp, lojaEff, canal, baseTempo]);
   const vsAll = (d && d.vendedores) || [];
   const indColsAll = (ind && Array.isArray(ind.indicadores)) ? ind.indicadores : [];
@@ -1003,7 +1005,7 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
     </td>;
   };
   // ── Drill da pessoa: CMV/ticket/grupos + chips de indicador clicáveis (itens de PBM/vitaminas/campanha)
-  const DETALHAVEIS = { pbm: '💊 PBM — itens que saíram FORA do PBM', vitaminas: '💊 Vitaminas — itens vendidos', campanha: '🎯 Campanhas — produtos vendidos' };
+  const DETALHAVEIS = { identificacao: '📇 Identificação — vendas SEM cliente no cupom', pbm: '💊 PBM — itens que saíram FORA do PBM', vitaminas: '💊 Vitaminas — itens vendidos', campanha: '🎯 Campanhas — produtos vendidos', conduta: '🧭 Conduta — ocorrências lançadas' };
   const abrirPessoa = (v) => {
     const id = v.usuarioId;
     if (exp === id) return setExp(null);
@@ -1027,6 +1029,13 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
           .catch(() => setIndItens(m => ({ ...m, [key]: [] })));
       }
     }
+  };
+  const perdoarDrill = (v, jus) => {
+    setPerdoando(jus.id);
+    API.post('/vendas/pbm-perdoar', { id: jus.id, perdoar: !jus.perdoado })
+      .then(() => API.get('/vendas/itens-indicador-equipe', { params: { colaborador_id: v.colaboradorId, indicador: 'pbm', mes: compMA.mes, ano: compMA.ano } }))
+      .then(r => setIndItens(m => ({ ...m, [`${v.colaboradorId}|pbm`]: r.data.itens || [] })))
+      .catch(() => {}).finally(() => setPerdoando(null));
   };
   const drillPessoa = (v) => {
     const dd = det[v.usuarioId];
@@ -1066,18 +1075,32 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
       {selInd && <div style={{ borderTop: '1px dashed #e2e8f0', paddingTop: 8 }}>
         <div style={{ fontSize: 11.5, fontWeight: 800, color: '#334', marginBottom: 5 }}>{DETALHAVEIS[selInd]}</div>
         {itens === null || itens === undefined ? <span style={{ fontSize: 12, color: '#94a3b8' }}>⏳ carregando itens…</span>
-          : itens.length === 0 ? <span style={{ fontSize: 12, color: '#94a3b8' }}>{selInd === 'pbm' ? 'Nenhum item fora do PBM no mês.' : 'Nenhum item no período (ou ERP indisponível).'}</span>
-          : <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700 }}>{itens.length} {itens.length === 1 ? 'item' : 'itens'} · {num(itens.reduce((a, it) => a + (it.quantidade || 0), 0))} un · {brl(itens.reduce((a, it) => a + (it.valor || 0), 0))}</div>
-              {itens.slice(0, 60).map(it => { const jus = it.justificativa; const perd = jus && jus.perdoado; return (
-                <div key={it.itemid} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 9px', borderRadius: 8, background: perd ? '#e3f5ec' : '#fff', border: '1px solid ' + (perd ? '#bfe6d1' : '#eef1f4') }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{it.produto || '—'}{it.quantidade > 1 ? ' ×' + it.quantidade : ''} <span style={{ color: '#94a3b8', fontWeight: 400 }}>· {brl(it.valor)}</span></div>
-                    <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{it.data ? it.data.slice(8, 10) + '/' + it.data.slice(5, 7) : ''}{selInd === 'pbm' ? (jus ? ' · justificou: ' + (jus.motivo || 'sem motivo') + (perd ? ' · ✓ perdoado' : '') : ' · sem justificativa') : ''}</div>
-                  </div>
-                </div>); })}
-              {itens.length > 60 && <div style={{ fontSize: 10.5, color: '#94a3b8' }}>… e mais {itens.length - 60} itens</div>}
-            </div>}
+          : itens.length === 0 ? <span style={{ fontSize: 12, color: '#15803d' }}>{selInd === 'pbm' ? '✓ Nenhum item fora do PBM no mês.' : selInd === 'conduta' ? '✓ Nenhuma ocorrência no mês.' : selInd === 'identificacao' ? '✓ Todas as vendas saíram com cliente identificado.' : 'Nenhum item no período (ou ERP indisponível).'}</span>
+          : (() => {
+              const totDed = itens.reduce((a, it) => a + (it.deducao || 0), 0);
+              const totVal = itens.reduce((a, it) => a + (it.valor || 0), 0);
+              const totUn = itens.reduce((a, it) => a + (it.quantidade || 0), 0);
+              const header = selInd === 'conduta' ? `${itens.length} ${itens.length === 1 ? 'ocorrência' : 'ocorrências'} · −${totDed} pts`
+                : selInd === 'identificacao' ? `${itens.length} ${itens.length === 1 ? 'venda' : 'vendas'} sem cliente · ${brl(totVal)}`
+                : `${itens.length} ${itens.length === 1 ? 'item' : 'itens'} · ${num(totUn)} un · ${brl(totVal)}`;
+              return <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700 }}>{header}</div>
+                {itens.slice(0, 60).map(it => { const jus = it.justificativa; const perd = jus && jus.perdoado; return (
+                  <div key={it.itemid} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 9px', borderRadius: 8, background: perd ? '#e3f5ec' : '#fff', border: '1px solid ' + (perd ? '#bfe6d1' : '#eef1f4') }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 600 }}>{it.produto || '—'}{selInd !== 'conduta' && it.quantidade > 1 ? ' ×' + it.quantidade : ''}{' '}
+                        {selInd === 'conduta' ? <span style={{ color: '#C0392B', fontWeight: 700 }}>−{it.deducao || 0} pts</span> : <span style={{ color: '#94a3b8', fontWeight: 400 }}>· {brl(it.valor)}</span>}</div>
+                      <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{it.data ? it.data.slice(8, 10) + '/' + it.data.slice(5, 7) : ''}{selInd === 'pbm' ? (jus ? ' · justificou: ' + (jus.motivo || 'sem motivo') + (perd ? ' · ✓ perdoado' : '') : ' · sem justificativa') : ''}{selInd === 'conduta' && it.obs ? ' · ' + it.obs : ''}</div>
+                    </div>
+                    {selInd === 'pbm' && (jus && podePerdoar
+                      ? <button onClick={(e) => { e.stopPropagation(); perdoarDrill(v, jus); }} disabled={perdoando === jus.id}
+                          style={{ border: 0, borderRadius: 8, padding: '6px 11px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap', background: perd ? '#fff' : '#0E7C5A', color: perd ? '#b45309' : '#fff', boxShadow: perd ? 'inset 0 0 0 1px #f0c38a' : 'none', opacity: perdoando === jus.id ? .6 : 1 }}>
+                          {perdoando === jus.id ? '…' : perd ? 'Desfazer' : 'Perdoar'}</button>
+                      : <span style={{ fontSize: 10.5, color: perd ? '#15803d' : jus ? '#B7791F' : '#cbd5e1', whiteSpace: 'nowrap' }}>{perd ? 'perdoado' : jus ? 'justificado' : 'sem justif.'}</span>)}
+                  </div>); })}
+                {itens.length > 60 && <div style={{ fontSize: 10.5, color: '#94a3b8' }}>… e mais {itens.length - 60} itens</div>}
+              </div>;
+            })()}
       </div>}
     </div>;
   };
