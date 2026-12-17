@@ -67,9 +67,17 @@ async function garantirPool() {
   iniciando = (async () => {
     dbName = dbName || await descobrirBanco();
     const u = usuarioAtual();
+    // LIMITE DE CONEXÕES DO ERP (Joe 2026-12-17): a role leitura_inteligente tem CONNECTION LIMIT=5
+    // (visto no pg_roles). Com pool max=4 sobrava só 1 conexão — qualquer pico/2º consumidor estourava
+    // ("too many connections for role"), o app caía no fallback (reservas barrados por pg_hba) e o
+    // disjuntor abria: tela de Faturamento mostrava "ERP indisponível (tentando reconectar)".
+    // Mitigação: pool menor (folga sob o limite) e conexão ociosa liberada rápido. Configurável por env
+    // p/ subir quando o provedor (Trier) aumentar o CONNECTION LIMIT da role. v2.0 Postgres: idem +
+    // idealmente um pgbouncer/limite de role folgado. A CURA DEFINITIVA é subir o limite da role no A7.
     pool = new Pool({
       host: CFG.host, port: CFG.port, user: u.user, password: u.password,
-      database: dbName, max: 4, idleTimeoutMillis: 30000,
+      database: dbName, max: Number(process.env.ERP_POOL_MAX) || 3,
+      idleTimeoutMillis: Number(process.env.ERP_POOL_IDLE_MS) || 8000,
       connectionTimeoutMillis: 8000, statement_timeout: 25000,
     });
     pool.on('error', (e) => { console.error('[ERP] erro no pool:', e.message); });
