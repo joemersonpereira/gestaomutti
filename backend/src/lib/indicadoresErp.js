@@ -346,6 +346,45 @@ async function pbmItensNaoPassados(colabId, mes, ano) {
     return [];
   }
 }
+// Detalhe (itens/produtos) de um indicador vendido por UM colaborador no mês — p/ o drill do
+// Acompanhamento (visão única: clicar no indicador mostra os produtos que entraram na conta).
+// 'pbm' = os que NÃO passaram (pbmItensNaoPassados); 'vitaminas'/'campanha' = os que contaram.
+async function itensIndicador(colabId, indicador, mes, ano) {
+  if (indicador === 'pbm') return pbmItensNaoPassados(colabId, mes, ano);
+  const col = db.prepare('SELECT erp_pessoa_id, loja_id FROM colaboradores WHERE id=?').get(colabId);
+  if (!habilitado() || !col || !col.erp_pessoa_id) return [];
+  const loja = db.prepare('SELECT erp_unidadenegocio_id FROM lojas WHERE id=?').get(col.loja_id);
+  const uni = loja && loja.erp_unidadenegocio_id;
+  if (!uni) return [];
+  const [ini, fim] = faixaMes(mes, ano);
+  let filtroEmb, params;
+  if (indicador === 'vitaminas') {
+    filtroEmb = `iv.embalagemid IN (SELECT embalagemid FROM planoremuneracaoitem WHERE planoremuneracaoid=$5 AND embalagemid IS NOT NULL)`;
+    params = [uni, ini, fim, Number(col.erp_pessoa_id), PLANO_VIT];
+  } else if (indicador === 'campanha') {
+    const cadernos = cadernosSelecionados();
+    if (!cadernos.length) return [];
+    filtroEmb = `iv.embalagemid IN (SELECT DISTINCT embalagemid FROM itemcadernooferta WHERE cadernoofertaid = ANY($5::bigint[]))`;
+    params = [uni, ini, fim, Number(col.erp_pessoa_id), cadernos.map(Number)];
+  } else return [];
+  try {
+    const rows = await erpQuery(`
+      SELECT iv.id itemid, iv.vendaid, pr.descricao produto, to_char(v.datahorafechamento,'YYYY-MM-DD') data,
+             iv.quantidade, iv.valortotal
+      FROM itemvenda iv JOIN venda v ON v.id=iv.vendaid
+        LEFT JOIN itemorcamento io ON io.id=iv.itemorcamentoid LEFT JOIN orcamento o ON o.id=v.orcamentoid
+        JOIN usuario u ON u.id=COALESCE(io.usuarioid,o.usuarioid,v.usuarioid)
+        JOIN embalagem e ON e.id=iv.embalagemid JOIN produto pr ON pr.id=e.produtoid
+      WHERE v.unidadenegocioid=$1 AND v.status='F' AND iv.status='F'
+        AND v.datahorafechamento >= $2 AND v.datahorafechamento < $3 AND u.pessoaid=$4
+        AND ${filtroEmb}
+      ORDER BY v.datahorafechamento DESC, pr.descricao`, params);
+    return rows.map(r => ({ itemid: String(r.itemid), vendaid: String(r.vendaid), produto: r.produto, data: r.data, quantidade: Number(r.quantidade) || 0, valor: Number(r.valortotal) || 0 }));
+  } catch (e) {
+    console.error(`[ERP] falha em itensIndicador(${colabId},${indicador}):`, e.message);
+    return [];
+  }
+}
 // Indicadores que vêm do ERP. 'campanha' só é automático quando há cadernos
 // selecionados (senão indicadorVendedorSync devolve undefined → cai no manual).
 const INDICADORES_ERP = new Set(['identificacao', 'vitaminas', 'campanha', 'pbm']);
@@ -462,6 +501,6 @@ async function premiacaoBaseVendedoresLoja(lojaId, mes, ano) {
 
 module.exports = {
   indicadoresLojaMes, indicadoresVendedoresLojaMes, cmvVendedoresLojaMes,
-  prewarmIndicadoresVendedores, indicadorVendedorSync, pbmDeixouSync, pbmPerdoadosSync, pbmAderenciaAjustadaSync, pbmItensNaoPassados, INDICADORES_ERP,
+  prewarmIndicadoresVendedores, indicadorVendedorSync, pbmDeixouSync, pbmPerdoadosSync, pbmAderenciaAjustadaSync, pbmItensNaoPassados, itensIndicador, INDICADORES_ERP,
   listarCadernosOferta, cadernosVigentesMes, cadernosSelecionados, premiacaoBaseVendedor, premiacaoBaseVendedoresLoja,
 };

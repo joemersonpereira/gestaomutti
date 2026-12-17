@@ -451,6 +451,58 @@ router.get('/pbm-justificativas', exigePerfil('Supervisor', 'Gestor Geral', 'Dir
   res.json({ mes, ano, colaborador_id: colab, itens: rows.map(r => ({ ...r, perdoado: !!r.perdoado })) });
 });
 
+// GET /vendas/pbm-itens-equipe?colaborador_id=&mes=&ano= — os ITENS (produtos) que o vendedor
+// deixou de passar no PBM (do ERP), com a justificativa/perdão mesclados. Pra o GERENTE/supervisão
+// VER quais produtos não passaram (não só os justificados). Gerente/Subgerente → só a própria loja.
+router.get('/pbm-itens-equipe', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), async (req, res) => {
+  const { empresa_id, funcao_nome, loja_id: userLoja } = req.usuario;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const colab = req.query.colaborador_id;
+  if (!colab) return res.status(400).json({ erro: 'colaborador_id obrigatório' });
+  const col = db.prepare('SELECT id, loja_id, nome FROM colaboradores WHERE id=? AND empresa_id=?').get(colab, empresa_id);
+  if (!col) return res.status(404).json({ erro: 'colaborador não encontrado' });
+  if ((funcao_nome === 'Gerente' || funcao_nome === 'Subgerente') && col.loja_id !== userLoja)
+    return res.status(403).json({ erro: 'Sem acesso a colaborador de outra loja.' });
+  const itens = await indicadoresErp.pbmItensNaoPassados(colab, mes, ano);
+  const jrows = db.prepare(`SELECT j.id, j.erp_itemvenda_id, j.texto, j.perdoado, j.perdoado_por, m.rotulo AS motivo
+      FROM pbm_justificativa j LEFT JOIN pbm_justificativa_motivo m ON m.id = j.motivo_id
+     WHERE j.empresa_id=? AND j.colaborador_id=? AND j.mes=? AND j.ano=?`).all(empresa_id, colab, mes, ano);
+  const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { id: j.id, motivo: j.motivo, texto: j.texto, perdoado: !!j.perdoado, perdoado_por: j.perdoado_por }; });
+  const comJust = itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null }));
+  res.json({ mes, ano, colaborador_id: colab, nome: col.nome, itens: comJust, total_valor: itens.reduce((a, i) => a + i.valor, 0) });
+});
+
+// GET /vendas/itens-indicador-equipe?colaborador_id=&indicador=&mes=&ano= — os PRODUTOS que
+// entraram num indicador do vendedor no mês (vitaminas/campanha = os que contaram; pbm = os que
+// NÃO passaram, já com justificativa). Pra a "visão única" do drill do Acompanhamento. Joe 2026-12-17.
+router.get('/itens-indicador-equipe', exigePerfil('Gerente', 'Subgerente', 'Supervisor', 'Gestor Geral', 'Diretor Geral'), async (req, res) => {
+  const { empresa_id, funcao_nome, loja_id: userLoja } = req.usuario;
+  const hoje = new Date();
+  const mes = parseInt(req.query.mes) || hoje.getMonth() + 1;
+  const ano = parseInt(req.query.ano) || hoje.getFullYear();
+  const colab = req.query.colaborador_id;
+  const indicador = String(req.query.indicador || '');
+  if (!colab || !indicador) return res.status(400).json({ erro: 'colaborador_id e indicador obrigatórios' });
+  const col = db.prepare('SELECT id, loja_id, nome FROM colaboradores WHERE id=? AND empresa_id=?').get(colab, empresa_id);
+  if (!col) return res.status(404).json({ erro: 'colaborador não encontrado' });
+  if ((funcao_nome === 'Gerente' || funcao_nome === 'Subgerente') && col.loja_id !== userLoja)
+    return res.status(403).json({ erro: 'Sem acesso a colaborador de outra loja.' });
+  try {
+    const itens = await indicadoresErp.itensIndicador(colab, indicador, mes, ano);
+    let comJust = itens;
+    if (indicador === 'pbm') {
+      const jrows = db.prepare(`SELECT j.id, j.erp_itemvenda_id, j.texto, j.perdoado, j.perdoado_por, m.rotulo AS motivo
+          FROM pbm_justificativa j LEFT JOIN pbm_justificativa_motivo m ON m.id = j.motivo_id
+         WHERE j.empresa_id=? AND j.colaborador_id=? AND j.mes=? AND j.ano=?`).all(empresa_id, colab, mes, ano);
+      const jmap = {}; jrows.forEach(j => { jmap[j.erp_itemvenda_id] = { id: j.id, motivo: j.motivo, texto: j.texto, perdoado: !!j.perdoado, perdoado_por: j.perdoado_por }; });
+      comJust = itens.map(i => ({ ...i, justificativa: jmap[i.itemid] || null }));
+    }
+    res.json({ mes, ano, colaborador_id: colab, indicador, itens: comJust, total_valor: itens.reduce((a, i) => a + (i.valor || 0), 0), total_un: itens.reduce((a, i) => a + (i.quantidade || 0), 0) });
+  } catch (e) { res.status(500).json({ erro: e.message }); }
+});
+
 // POST /vendas/pbm-perdoar — o SUPERVISOR aceita a justificativa e PERDOA o item (ou desfaz).
 // Body: { id, perdoar:true|false }. Item perdoado volta a contar como passado (aderência/trava).
 router.post('/pbm-perdoar', exigePerfil('Supervisor', 'Gestor Geral', 'Diretor Geral'), (req, res) => {

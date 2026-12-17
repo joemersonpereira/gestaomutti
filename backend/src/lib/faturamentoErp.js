@@ -210,25 +210,46 @@ async function historico(empresaId, { lojaId = '', vendedorId = null, meses = 6,
 }
 
 // Detalhe de um VENDEDOR: vendas por grupo principal (+ CMV, unidades) — p/ o clique na linha do vendedor.
-async function vendedorGrupos(empresaId, { usuarioId, lojaId = '', dias = 30, canal = 'todos' } = {}) {
+// Vendas por grupo de UM vendedor. Janela rolante por `dias` OU competência fechada [ini,fim]
+// ('YYYY-MM-DD') — o drill do Acompanhamento passa ini/fim do mês. Devolve também um `resumo`
+// (venda/CMV/unidades/cupons/ticket) pra mostrar CMV e ticket médio do vendedor no período.
+async function vendedorGrupos(empresaId, { usuarioId, lojaId = '', dias = 30, canal = 'todos', ini = '', fim = '' } = {}) {
   if (!habilitado()) return { erp: false };
   if (!usuarioId) return { erp: true, grupos: [] };
   const unis = unisEmpresa(empresaId, lojaId);
   if (!unis.length) return { erp: true, grupos: [] };
+  const usePer = !!(ini && fim);
   const dd = Math.max(1, Math.min(365, Number(dias) || 30));
-  const rows = await erpQuery(`${PG_CTE}
-    SELECT pg.grupo, sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) unidades
-    FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
-      JOIN embalagem em ON em.id=iv.embalagemid JOIN pg ON pg.produtoid=em.produtoid
-      ${SELLER_JOINS}
-    WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
-      AND ${SELLER_ID}=$3 AND v.datahorafechamento >= now() - ($2 || ' days')::interval${canalClause(canal)}
-    GROUP BY pg.grupo`, [unis, dd, Number(usuarioId)]);
+  // $1=unis, $2=usuarioId, depois a janela ($3=dias  OU  $3=ini,$4=fim)
+  const params = usePer ? [unis, Number(usuarioId), ini, fim] : [unis, Number(usuarioId), dd];
+  const janela = usePer
+    ? `v.datahorafechamento >= $3::date AND v.datahorafechamento < ($4::date + 1)`
+    : `v.datahorafechamento >= now() - ($3 || ' days')::interval`;
+  const [rows, resumoRows] = await Promise.all([
+    erpQuery(`${PG_CTE}
+      SELECT pg.grupo, sum(iv.valortotal) venda, sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) unidades
+      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
+        JOIN embalagem em ON em.id=iv.embalagemid JOIN pg ON pg.produtoid=em.produtoid
+        ${SELLER_JOINS}
+      WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
+        AND ${SELLER_ID}=$2 AND ${janela}${canalClause(canal)}
+      GROUP BY pg.grupo`, params),
+    erpQuery(`
+      SELECT count(DISTINCT v.id) cupons, sum(iv.valortotal) venda,
+             sum(me.custo*abs(me.quantidade)) custo, sum(iv.quantidade) unidades
+      FROM venda v JOIN itemvenda iv ON iv.vendaid=v.id JOIN movimentacaoestoque me ON me.id=iv.movimentacaoestoqueid
+        ${SELLER_JOINS}
+      WHERE v.status IN ('F','D') AND iv.status='F' AND v.unidadenegocioid=ANY($1::bigint[])
+        AND ${SELLER_ID}=$2 AND ${janela}${canalClause(canal)}`, params),
+  ]);
   const tot = rows.reduce((a, r) => a + ri(r.venda), 0);
   const grupos = rows.map(r => { const venda = ri(r.venda), custo = ri(r.custo);
     return { grupo: r.grupo || 'Outros', venda, cmv: cmvPct(custo, venda), unidades: ri(r.unidades), pct: tot ? Math.round(venda / tot * 1000) / 10 : 0 };
   }).sort((a, b) => b.venda - a.venda);
-  return { erp: true, dias: dd, grupos };
+  const rr = resumoRows[0] || {};
+  const rv = ri(rr.venda), rc = ri(rr.custo), rcup = Number(rr.cupons) || 0;
+  const resumo = { venda: rv, cmv: cmvPct(rc, rv), unidades: ri(rr.unidades), cupons: rcup, ticket: rcup ? Math.round(rv / rcup) : null };
+  return { erp: true, dias: usePer ? null : dd, ini: ini || null, fim: fim || null, grupos, resumo };
 }
 
 // Métricas de um período [ini,fim] (datas 'YYYY-MM-DD'), p/ o comparativo. canal opcional.

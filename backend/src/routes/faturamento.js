@@ -175,7 +175,7 @@ router.get('/comparativo-itens', fatCache, async (req, res) => {
 });
 // Detalhe do vendedor (vendas por grupo)
 router.get('/vendedor-grupos', fatCache, async (req, res) => {
-  try { res.json(await vendedorGrupos(req.usuario.empresa_id, { usuarioId: req.query.vendedor, lojaId: req.query.loja || '', dias: req.query.dias, canal: req.query.canal })); }
+  try { res.json(await vendedorGrupos(req.usuario.empresa_id, { usuarioId: req.query.vendedor, lojaId: req.query.loja || '', dias: req.query.dias, canal: req.query.canal, ini: req.query.ini || '', fim: req.query.fim || '' })); }
   catch (e) { res.status(500).json({ erro: e.message }); }
 });
 

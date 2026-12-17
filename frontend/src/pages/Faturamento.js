@@ -612,13 +612,13 @@ function PbmFora({ API, loja, usuario, abaPropria }) {
   function toggle(l) {
     if (exp === l.colaborador_id) return setExp(null);
     setExp(l.colaborador_id);
-    if (!just[l.colaborador_id]) API.get('/vendas/pbm-justificativas', { params: { colaborador_id: l.colaborador_id, mes, ano } })
+    if (!just[l.colaborador_id]) API.get('/vendas/pbm-itens-equipe', { params: { colaborador_id: l.colaborador_id, mes, ano } })
       .then(r => setJust(m => ({ ...m, [l.colaborador_id]: r.data.itens || [] }))).catch(() => setJust(m => ({ ...m, [l.colaborador_id]: [] })));
   }
-  function perdoar(colabId, j) {
-    setSalvando(j.id);
-    API.post('/vendas/pbm-perdoar', { id: j.id, perdoar: !j.perdoado })
-      .then(() => API.get('/vendas/pbm-justificativas', { params: { colaborador_id: colabId, mes, ano } }))
+  function perdoar(colabId, jus) {
+    setSalvando(jus.id);
+    API.post('/vendas/pbm-perdoar', { id: jus.id, perdoar: !jus.perdoado })
+      .then(() => API.get('/vendas/pbm-itens-equipe', { params: { colaborador_id: colabId, mes, ano } }))
       .then(r => { setJust(m => ({ ...m, [colabId]: r.data.itens || [] })); return recarregar(); })
       .catch(() => {}).finally(() => setSalvando(null));
   }
@@ -647,8 +647,8 @@ function PbmFora({ API, loja, usuario, abaPropria }) {
             const abertoV = exp === l.colaborador_id;
             return (
             <React.Fragment key={l.colaborador_id}>
-            <tr style={{ borderTop: '1px solid #f1f3f5', cursor: temJust ? 'pointer' : 'default', background: abertoV ? '#fffdf5' : '#fff' }} onClick={() => temJust && toggle(l)}>
-              <td style={{ ...c.td, fontWeight: 600 }}>{temJust ? (abertoV ? '▾ ' : '▸ ') : ''}{l.nome}</td>
+            <tr style={{ borderTop: '1px solid #f1f3f5', cursor: l.deixou > 0 ? 'pointer' : 'default', background: abertoV ? '#fffdf5' : '#fff' }} onClick={() => l.deixou > 0 && toggle(l)}>
+              <td style={{ ...c.td, fontWeight: 600 }}>{l.deixou > 0 ? (abertoV ? '▾ ' : '▸ ') : ''}{l.nome}</td>
               <td style={{ ...c.td, color: '#64748b' }}>{l.loja}</td>
               <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: l.deixou > 0 ? '#B7791F' : '#64748b' }}>{num(l.deixou)}</td>
               <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{num(l.via)} / {num(l.eleg)}</td>
@@ -656,30 +656,30 @@ function PbmFora({ API, loja, usuario, abaPropria }) {
               <td style={{ ...c.td, textAlign: 'right', color: temJust ? '#0E7C5A' : '#94a3b8', fontWeight: temJust ? 700 : 400 }}>{temJust ? `${l.justificados} ✓` : '—'}</td>
             </tr>
             {abertoV && <tr><td colSpan={6} style={{ background: '#fafbfc', padding: '10px 14px' }}>
-              {!just[l.colaborador_id] ? <span style={{ fontSize: 12, color: '#94a3b8' }}>⏳ carregando justificativas…</span>
-                : just[l.colaborador_id].length === 0 ? <span style={{ fontSize: 12, color: '#94a3b8' }}>Nenhuma justificativa registrada.</span>
-                : <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  {just[l.colaborador_id].map(j => (
-                    <div key={j.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 10, background: j.perdoado ? '#e3f5ec' : '#fff', border: '1px solid ' + (j.perdoado ? '#bfe6d1' : '#eef1f4') }}>
+              {!just[l.colaborador_id] ? <span style={{ fontSize: 12, color: '#94a3b8' }}>⏳ carregando itens…</span>
+                : just[l.colaborador_id].length === 0 ? <span style={{ fontSize: 12, color: '#94a3b8' }}>Nenhum item fora do PBM no mês (ou ERP indisponível).</span>
+                : <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 11.5, color: '#64748b', fontWeight: 700 }}>{just[l.colaborador_id].length} {just[l.colaborador_id].length === 1 ? 'item saiu' : 'itens saíram'} sem PBM · {brl(just[l.colaborador_id].reduce((a, it) => a + (it.valor || 0), 0))}</div>
+                  {just[l.colaborador_id].map(it => { const jus = it.justificativa; const perd = jus && jus.perdoado; return (
+                    <div key={it.itemid} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px', borderRadius: 10, background: perd ? '#e3f5ec' : '#fff', border: '1px solid ' + (perd ? '#bfe6d1' : '#eef1f4') }}>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 13, fontWeight: 600 }}>{j.produto || '—'} {j.valor != null && <span style={{ color: '#94a3b8', fontWeight: 400 }}>· {brl(j.valor)}</span>}</div>
-                        <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 1 }}>{j.motivo || 'Sem motivo'}{j.texto ? ' — "' + j.texto + '"' : ''}</div>
-                        {j.perdoado && <div style={{ fontSize: 10.5, color: '#15803d', marginTop: 2 }}>✓ Perdoado por {j.perdoado_por || '—'}</div>}
+                        <div style={{ fontSize: 13, fontWeight: 600 }}>{it.produto || '—'}{it.quantidade > 1 ? <span style={{ color: '#94a3b8', fontWeight: 400 }}> ×{it.quantidade}</span> : null} {it.valor != null && <span style={{ color: '#94a3b8', fontWeight: 400 }}>· {brl(it.valor)}</span>}</div>
+                        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 1 }}>{it.data ? it.data.slice(8, 10) + '/' + it.data.slice(5, 7) : ''}{jus ? ' · justificou: ' + (jus.motivo || 'sem motivo') + (jus.texto ? ' — "' + jus.texto + '"' : '') : ' · sem justificativa'}</div>
+                        {perd && <div style={{ fontSize: 10.5, color: '#15803d', marginTop: 1 }}>✓ Perdoado por {jus.perdoado_por || '—'}</div>}
                       </div>
-                      {podePerdoar
-                        ? <button onClick={() => perdoar(l.colaborador_id, j)} disabled={salvando === j.id}
+                      {jus && podePerdoar
+                        ? <button onClick={() => perdoar(l.colaborador_id, jus)} disabled={salvando === jus.id}
                             style={{ border: 0, borderRadius: 8, padding: '7px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
-                              background: j.perdoado ? '#fff' : '#0E7C5A', color: j.perdoado ? '#b45309' : '#fff', boxShadow: j.perdoado ? 'inset 0 0 0 1px #f0c38a' : 'none', opacity: salvando === j.id ? .6 : 1 }}>
-                            {salvando === j.id ? '…' : j.perdoado ? 'Desfazer' : 'Perdoar'}</button>
-                        : <span style={{ fontSize: 11, color: '#94a3b8', whiteSpace: 'nowrap' }}>{j.perdoado ? 'perdoado' : 'pendente'}</span>}
-                    </div>
-                  ))}
+                              background: perd ? '#fff' : '#0E7C5A', color: perd ? '#b45309' : '#fff', boxShadow: perd ? 'inset 0 0 0 1px #f0c38a' : 'none', opacity: salvando === jus.id ? .6 : 1 }}>
+                            {salvando === jus.id ? '…' : perd ? 'Desfazer' : 'Perdoar'}</button>
+                        : <span style={{ fontSize: 11, color: perd ? '#15803d' : jus ? '#B7791F' : '#cbd5e1', whiteSpace: 'nowrap' }}>{perd ? 'perdoado' : jus ? 'justificado' : 'sem justif.'}</span>}
+                    </div>); })}
                 </div>}
             </td></tr>}
             </React.Fragment>
           ); })}</tbody>
         </table>
-        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>💡 "Deixou de passar" = itens elegíveis a algum PBM (exceto PEC e Farmácia Popular) que saíram sem PBM. O vendedor justifica em Minhas Metas; {podePerdoar ? 'clique no vendedor para revisar e perdoar — o item perdoado deixa de impactar a aderência e a premiação.' : 'o supervisor pode perdoar a justificativa.'}</div>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 6 }}>💡 "Deixou de passar" = itens elegíveis a algum PBM (exceto PEC e Farmácia Popular) que saíram sem PBM. <b>Clique no vendedor para ver os produtos</b> que não passaram. O vendedor justifica em Minhas Metas; {podePerdoar ? 'você pode perdoar o item justificado — ele deixa de impactar a aderência e a premiação.' : 'o supervisor pode perdoar a justificativa.'}</div>
         </div>)}
     </div>
   );
@@ -943,6 +943,13 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   useEffect(() => { carregar(); }, [carregar]);
   // Busca por nome + ordenação clicável (hooks SEMPRE no topo, antes de qualquer return). (Joe 2026-12-10)
   const [busca, setBusca] = useState('');
+  // Drill da pessoa (Joe 2026-12-17): clicar na linha abre CMV/ticket/grupos; clicar num indicador
+  // (PBM / Vitaminas / Campanhas) mostra os PRODUTOS que entraram nele — visão única na tela.
+  const [exp, setExp] = useState(null);        // usuarioId expandido
+  const [det, setDet] = useState({});          // usuarioId -> {grupos,resumo} | null(carregando)
+  const [indSel, setIndSel] = useState({});    // usuarioId -> indicador selecionado (string|null)
+  const [indItens, setIndItens] = useState({});// `${colaboradorId}|${indicador}` -> itens | null(carregando)
+  useEffect(() => { setExp(null); setDet({}); setIndSel({}); setIndItens({}); }, [comp, lojaEff, canal, baseTempo]);
   const vsAll = (d && d.vendedores) || [];
   const indColsAll = (ind && Array.isArray(ind.indicadores)) ? ind.indicadores : [];
   const indByColab = {}; // colaborador_id → valores{indicador:{realizado,nota}}
@@ -995,6 +1002,85 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
       {meta != null && <div style={{ fontSize: 9.5, color: '#94a3b8' }}>meta ≥ {fmtIndReal(col, meta)}</div>}
     </td>;
   };
+  // ── Drill da pessoa: CMV/ticket/grupos + chips de indicador clicáveis (itens de PBM/vitaminas/campanha)
+  const DETALHAVEIS = { pbm: '💊 PBM — itens que saíram FORA do PBM', vitaminas: '💊 Vitaminas — itens vendidos', campanha: '🎯 Campanhas — produtos vendidos' };
+  const abrirPessoa = (v) => {
+    const id = v.usuarioId;
+    if (exp === id) return setExp(null);
+    setExp(id);
+    if (id != null && det[id] === undefined) {
+      setDet(m => ({ ...m, [id]: null }));
+      API.get('/faturamento/vendedor-grupos', { params: { vendedor: id, loja: lojaEff || '', canal, ini: per.ini, fim: per.fim } })
+        .then(r => setDet(m => ({ ...m, [id]: { grupos: r.data.grupos || [], resumo: r.data.resumo || null } })))
+        .catch(() => setDet(m => ({ ...m, [id]: { grupos: [], resumo: null } })));
+    }
+  };
+  const abrirIndicador = (v, indicador) => {
+    const novo = (indSel[v.usuarioId] === indicador) ? null : indicador;
+    setIndSel(m => ({ ...m, [v.usuarioId]: novo }));
+    if (novo && v.colaboradorId != null) {
+      const key = `${v.colaboradorId}|${novo}`;
+      if (indItens[key] === undefined) {
+        setIndItens(m => ({ ...m, [key]: null }));
+        API.get('/vendas/itens-indicador-equipe', { params: { colaborador_id: v.colaboradorId, indicador: novo, mes: compMA.mes, ano: compMA.ano } })
+          .then(r => setIndItens(m => ({ ...m, [key]: r.data.itens || [] })))
+          .catch(() => setIndItens(m => ({ ...m, [key]: [] })));
+      }
+    }
+  };
+  const drillPessoa = (v) => {
+    const dd = det[v.usuarioId];
+    const selInd = indSel[v.usuarioId] || null;
+    const itens = selInd && v.colaboradorId != null ? indItens[`${v.colaboradorId}|${selInd}`] : undefined;
+    const vals = (v.colaboradorId != null && indByColab[v.colaboradorId]) || {};
+    return <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div>
+        {dd === null ? <span style={{ fontSize: 12, color: '#94a3b8' }}>⏳ carregando vendas por grupo…</span>
+          : dd && dd.resumo ? <>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 7 }}>
+              {[['Venda', brl0(dd.resumo.venda), '#0d6b5e'], ['CMV', dd.resumo.cmv != null ? dd.resumo.cmv + '%' : '—', cmvCor(dd.resumo.cmv)], ['Ticket médio', dd.resumo.ticket != null ? brl(dd.resumo.ticket) : '—', '#334'], ['Cupons', num(dd.resumo.cupons), '#334'], ['Unidades', num(dd.resumo.unidades), '#334']].map(([l, vv, cor]) => <span key={l} style={{ fontSize: 11.5, color: '#64748b' }}>{l} <b style={{ color: cor }}>{vv}</b></span>)}
+            </div>
+            {dd.grupos.length > 0 && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 6 }}>
+              {dd.grupos.slice(0, 12).map(g => <div key={g.grupo} style={{ border: '1px solid #eef1f4', borderRadius: 9, padding: '6px 9px', background: '#fff' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}><b style={{ fontSize: 12 }}>{g.grupo}</b><span style={{ fontSize: 11, color: '#64748b', fontWeight: 700 }}>{g.pct}%</span></div>
+                <div style={{ fontSize: 11.5, color: '#334' }}>{brl0(g.venda)}</div>
+                <div style={{ fontSize: 10.5, color: '#64748b' }}>CMV <b style={{ color: cmvCor(g.cmv) }}>{g.cmv != null ? g.cmv + '%' : '—'}</b> · {num(g.unidades)} un</div>
+              </div>)}
+            </div>}
+          </> : <span style={{ fontSize: 12, color: '#94a3b8' }}>Sem vendas por grupo no período (ou ERP indisponível).</span>}
+      </div>
+      {indCols.length > 0 && <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        {indCols.map(col => {
+          const val = vals[col.indicador]; const meta = col.meta_colaborador != null && col.meta_colaborador !== '' ? Number(col.meta_colaborador) : null;
+          const real = val && val.realizado != null ? Number(val.realizado) : null;
+          const ok = (real == null || meta == null) ? null : real >= meta;
+          const clicavel = !!DETALHAVEIS[col.indicador]; const ativo = selInd === col.indicador;
+          return <div key={col.indicador} onClick={clicavel ? () => abrirIndicador(v, col.indicador) : undefined}
+            style={{ border: '1px solid ' + (ativo ? '#0E7C5A' : ok === false ? '#f3c6c0' : '#e8edf0'), background: ativo ? '#eaf6f1' : ok === false ? '#fdf3f1' : '#fff', borderRadius: 9, padding: '6px 10px', minWidth: 88, cursor: clicavel ? 'pointer' : 'default' }}>
+            <div style={{ fontSize: 10.5, color: '#64748b' }}>{col.label}{clicavel ? (ativo ? ' ▾' : ' ▸') : ''}</div>
+            <div style={{ fontSize: 13, fontWeight: 800, color: ok == null ? '#334' : ok ? '#15803d' : '#C0392B' }}>{real == null ? '—' : fmtIndReal(col, real)}{ok != null ? (ok ? ' ✓' : ' ▲') : ''}</div>
+            {meta != null && <div style={{ fontSize: 9.5, color: '#94a3b8' }}>meta ≥ {fmtIndReal(col, meta)}</div>}
+          </div>;
+        })}
+      </div>}
+      {selInd && <div style={{ borderTop: '1px dashed #e2e8f0', paddingTop: 8 }}>
+        <div style={{ fontSize: 11.5, fontWeight: 800, color: '#334', marginBottom: 5 }}>{DETALHAVEIS[selInd]}</div>
+        {itens === null || itens === undefined ? <span style={{ fontSize: 12, color: '#94a3b8' }}>⏳ carregando itens…</span>
+          : itens.length === 0 ? <span style={{ fontSize: 12, color: '#94a3b8' }}>{selInd === 'pbm' ? 'Nenhum item fora do PBM no mês.' : 'Nenhum item no período (ou ERP indisponível).'}</span>
+          : <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700 }}>{itens.length} {itens.length === 1 ? 'item' : 'itens'} · {num(itens.reduce((a, it) => a + (it.quantidade || 0), 0))} un · {brl(itens.reduce((a, it) => a + (it.valor || 0), 0))}</div>
+              {itens.slice(0, 60).map(it => { const jus = it.justificativa; const perd = jus && jus.perdoado; return (
+                <div key={it.itemid} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 9px', borderRadius: 8, background: perd ? '#e3f5ec' : '#fff', border: '1px solid ' + (perd ? '#bfe6d1' : '#eef1f4') }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>{it.produto || '—'}{it.quantidade > 1 ? ' ×' + it.quantidade : ''} <span style={{ color: '#94a3b8', fontWeight: 400 }}>· {brl(it.valor)}</span></div>
+                    <div style={{ fontSize: 10.5, color: '#94a3b8' }}>{it.data ? it.data.slice(8, 10) + '/' + it.data.slice(5, 7) : ''}{selInd === 'pbm' ? (jus ? ' · justificou: ' + (jus.motivo || 'sem motivo') + (perd ? ' · ✓ perdoado' : '') : ' · sem justificativa') : ''}</div>
+                  </div>
+                </div>); })}
+              {itens.length > 60 && <div style={{ fontSize: 10.5, color: '#94a3b8' }}>… e mais {itens.length - 60} itens</div>}
+            </div>}
+      </div>}
+    </div>;
+  };
   return (
     <div>
       {d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os últimos dados salvos{d.cache.atualizado_em ? ` (última conexão: ${qdoBR(d.cache.atualizado_em)})` : ''}. As metas cadastradas continuam valendo.</div>}
@@ -1036,8 +1122,9 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
             {colsOrd.map(col => <ThOrd key={col.k} c={col} ordem={ordem} clicar={clicar} seta={seta} base={{ ...thC, whiteSpace: col._ind ? 'normal' : 'nowrap', ...(col._ind ? { maxWidth: 72, lineHeight: 1.1 } : {}) }} />)}
           </tr></thead>
           <tbody>{vsOrd.map(v => (
-            <tr key={v.usuarioId} style={{ borderTop: '1px solid #f1f3f5', background: v.bateuSuper ? '#faf7ff' : v.bateuMeta ? '#f3faf6' : '#fff' }}>
-              <td style={{ ...tdC, fontWeight: 600, maxWidth: 160 }}>{v.nome}
+            <React.Fragment key={v.usuarioId}>
+            <tr onClick={() => abrirPessoa(v)} style={{ borderTop: '1px solid #f1f3f5', cursor: 'pointer', background: exp === v.usuarioId ? '#eef7f3' : v.bateuSuper ? '#faf7ff' : v.bateuMeta ? '#f3faf6' : '#fff' }}>
+              <td style={{ ...tdC, fontWeight: 600, maxWidth: 160 }}>{exp === v.usuarioId ? '▾ ' : '▸ '}{v.nome}
                 {v.perfumista && <span title="Perfumista — meta e venda de perfumaria (mês)" style={{ marginLeft: 6, background: '#fdf2fb', color: '#9d174d', border: '1px solid #fbcfe8', borderRadius: 6, padding: '1px 6px', fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap' }}>💄 perfumista</span>}
                 {v.perfSemMeta && <span style={{ marginLeft: 6, fontSize: 10, color: '#B7791F', fontWeight: 600 }}>— sem meta de perfumista lançada</span>}</td>
               <td style={{ ...tdC, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.venda)}
@@ -1048,9 +1135,11 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
               <td style={{ ...tdC, textAlign: 'right' }}>{v.metaVenda != null ? faixaBadge(v.faixa) : <span style={{ fontSize: 11, color: '#cbd5e1' }}>sem meta</span>}</td>
               <td style={{ ...tdC, textAlign: 'right', fontWeight: 800, color: '#0d6b5e', whiteSpace: 'nowrap' }} title="Prêmio = faixa % × Base prêmio (venda dos itens do plano 'Premiação')">{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.premio)}<div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.faixaPct != null ? v.faixaPct + '% da base' : 'aguardando'}{v.premiacaoBase ? ' · base ' + brl0(v.premiacaoBase) : ''}</div></td>
               {indCols.map(col => indRealTd(col, v.colaboradorId))}
-            </tr>))}</tbody>
+            </tr>
+            {exp === v.usuarioId && <tr><td colSpan={colsOrd.length} style={{ background: '#f8fafc', padding: '10px 12px', borderTop: '1px solid #e8eef0' }}>{drillPessoa(v)}</td></tr>}
+            </React.Fragment>))}</tbody>
         </table></div>}
-        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>💡 O prêmio é a faixa % aplicada sobre a <b>Base prêmio</b> (venda dos itens do plano de remuneração <b>“Premiação”</b> no ERP) — <b>não</b> sobre a venda total. A meta/super só define a FAIXA: abaixo {d.faixas.base}% · bateu a meta {d.faixas.meta}% · bateu a super {d.faixas.super}% (Cadastros › Premiação). ✓ = indicador na meta · ▲ = fora. Venda/meta/super vêm da aba <b>🎯 Metas</b>; indicadores (identificação, vitaminas, PBM, campanhas, PDV+) de <b>Premiações › Indicadores</b>.{!lojaEff && indCols.length === 0 ? ' Selecione uma loja para ver os indicadores por colaborador.' : ''}</div>
+        <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>💡 O prêmio é a faixa % aplicada sobre a <b>Base prêmio</b> (venda dos itens do plano de remuneração <b>“Premiação”</b> no ERP) — <b>não</b> sobre a venda total. A meta/super só define a FAIXA: abaixo {d.faixas.base}% · bateu a meta {d.faixas.meta}% · bateu a super {d.faixas.super}% (Cadastros › Premiação). ✓ = indicador na meta · ▲ = fora. Venda/meta/super vêm da aba <b>🎯 Metas</b>; indicadores (identificação, vitaminas, PBM, campanhas, PDV+) de <b>Premiações › Indicadores</b>. <b>Clique num colaborador</b> pra abrir CMV, ticket médio, vendas por grupo e, clicando no indicador, os <b>produtos</b> de PBM (fora)/vitaminas/campanhas.{!lojaEff && indCols.length === 0 ? ' Selecione uma loja para ver os indicadores por colaborador.' : ''}</div>
       </div>
       {(d.caixas || []).length > 0 && <div style={c.card}>
         <div style={{ fontWeight: 800, fontSize: 14, marginBottom: 4 }}>🧾 Caixas — premiação por kits <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— unidades de kit no mês × faixa{d.kitCfg ? <> (≥ {num(d.kitCfg.min)} un = {brl0(d.kitCfg.alto)} · abaixo = {brl0(d.kitCfg.baixo)})</> : ''}</span></div>
