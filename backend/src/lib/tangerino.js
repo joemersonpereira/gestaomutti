@@ -101,22 +101,24 @@ async function todasBatidas({ startDate, endDate, employeeIds = [], employeeId }
   return out;
 }
 
-// Ponto ABERTO hoje? (Joe 2026-12-05; revisto 2026-12-16) — "a pessoa bateu a ENTRADA hoje".
-// IMPORTANTE: o endpoint novo (payssego/punches) devolve 1 registro AGREGADO por DIA, carregando o
-// endDateTimestamp da ÚLTIMA saída. O critério antigo (registro de hoje SEM endDateTimestamp) passou a
-// reprovar quem bate o ALMOÇO e volta — o agregado do dia já tem endDateTimestamp, então "fechava" o
-// ponto de quem estava trabalhando (falso "ponto fechado"). Agora o sinal confiável é: EXISTE batida de
-// ENTRADA hoje → ponto aberto. Sem batida de entrada hoje → fechado.
-//   • aberto    = há registro de hoje com startDateTimestamp (bateu a entrada)
-//   • sem bater = nenhum registro de hoje → NÃO aberto
-// Fuso FIXO da Bahia (−03:00, sem horário de verão) — não depende do fuso do container (UTC em prod,
-// que à noite rolava a data e zerava o dia). Lança erro se a API falhar (o chamador decide fail-closed).
-// `employeeId` = colaboradores.tangerino_id. v2.0 Postgres: mesma regra (entrada do dia = ponto aberto).
+// Ponto ABERTO AGORA? (Joe 2026-12-05; revisto 2026-12-17 com resposta real da API)
+// A API /payssego/punches devolve 1 registro por SEGMENTO (par entrada/saída). Confirmado nos dados
+// reais: o segmento ABERTO (a pessoa está DENTRO) vem SEM endDateTimestamp (workedTimeInSeconds:0);
+// o almoço parte o dia em 2 segmentos (manhã fechada + tarde). Então o sinal correto e RÍGIDO é:
+//   • aberto  = existe segmento cuja ENTRADA é de HOJE e que NÃO tem saída (startDateTimestamp sem end)
+//   • almoço/fim de expediente = último segmento FECHADO → NÃO aberto (bloqueia, como o Joe quer)
+//   • sem bater = nenhuma entrada hoje → NÃO aberto
+// ATENÇÃO (armadilha real): há quem ESQUECE de bater a saída e fica com um segmento aberto de um dia
+// ANTERIOR — por isso a entrada aberta precisa ser de HOJE (senão um esquecimento liberaria pra sempre).
+// Fuso FIXO da Bahia (−03:00, sem horário de verão) — não depende do fuso do container (UTC em prod).
+// Lança erro se a API falhar (o chamador decide fail-closed). `employeeId` = colaboradores.tangerino_id.
+// v2.0 Postgres: mesma regra (segmento de entrada de hoje, sem saída = ponto aberto).
 async function pontoAberto(employeeId, agora = new Date()) {
   if (!habilitado()) throw new Error('Tangerino não configurado.');
   if (!employeeId) return { aberto: false, motivo: 'sem_vinculo' };
   const hojeISO = new Date(agora.getTime() - 3 * 3600000).toISOString().slice(0, 10); // data na Bahia (−3h)
   const hojeMeiaNoite = Date.parse(hojeISO + 'T00:00:00-03:00'); // meia-noite da Bahia em epoch
+  const fimHoje = hojeMeiaNoite + 86400000;
   let arr;
   try {
     // passa epoch direto (ms aceita número) p/ a janela não depender do fuso do servidor
@@ -126,14 +128,13 @@ async function pontoAberto(employeeId, agora = new Date()) {
     if (/404|find punches/i.test(String(e.message || ''))) return { aberto: false, motivo: 'sem_batida' };
     throw e; // falha real (timeout/500/token) → o chamador bloqueia (fail-closed)
   }
-  // registros cujo dia de trabalho é hoje (na Bahia) e que têm batida de ENTRADA
-  const entradaHoje = (arr || []).find(r => {
-    if (!r.startDateTimestamp) return false;
-    const dw = Number(r.dateWorked) || Number(r.startDateTimestamp) || 0;
-    return dw >= hojeMeiaNoite && dw < hojeMeiaNoite + 86400000;
-  });
-  if (entradaHoje) return { aberto: true, entrada: Number(entradaHoje.startDateTimestamp) || null };
-  return { aberto: false, motivo: 'sem_batida' };
+  const entradaHoje = r => { const i = Number(r.startDateTimestamp) || 0; return i >= hojeMeiaNoite && i < fimHoje; };
+  // ABERTO = entrada de HOJE ainda sem saída (a pessoa está dentro agora).
+  const aberto = (arr || []).find(r => r.startDateTimestamp && !r.endDateTimestamp && entradaHoje(r));
+  if (aberto) return { aberto: true, entrada: Number(aberto.startDateTimestamp) || null };
+  // Fechado: distingue "bateu e saiu hoje" (almoço/fim) de "não bateu entrada hoje".
+  const bateuHoje = (arr || []).some(entradaHoje);
+  return { aberto: false, motivo: bateuHoje ? 'fora' : 'sem_batida' };
 }
 
 // Todos os colaboradores (pagina).
