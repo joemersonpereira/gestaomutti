@@ -940,15 +940,17 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   ((ind && ind.colaboradores) || []).forEach(cb => { indByColab[cb.colaborador_id] = cb.valores || {}; });
   const indReal = (col, v) => { const val = v.colaboradorId != null && indByColab[v.colaboradorId] ? indByColab[v.colaboradorId][col.indicador] : null; return val && val.realizado != null ? Number(val.realizado) : null; };
   const rankFaixa = f => f === 'super' ? 3 : f === 'meta' ? 2 : f === 'abaixo' ? 1 : 0;
+  // Estilo COMPACTO só desta tabela (cabe sem rolar pro lado). Joe 2026-12-17.
+  const thC = { ...c.th, padding: '7px 8px', fontSize: 11.5 };
+  const tdC = { ...c.td, padding: '7px 8px', fontSize: 12 };
+  // Colunas enxutas: Meta e Super já aparecem como sublinha embaixo de "Venda"; Base prêmio vira
+  // sublinha do "Prêmio". Assim tiramos 3 colunas sem perder informação. (Joe 2026-12-17)
   const colsOrd = [
     { k: 'nome', label: 'Vendedor', get: v => v.nome || '', tipo: 'txt' },
-    { k: 'venda', label: 'Venda', get: v => v.venda, tipo: 'num', right: true },
-    { k: 'meta', label: 'Meta', get: v => v.metaVenda, tipo: 'num', right: true },
-    { k: 'super', label: 'Super', get: v => v.metaSuper, tipo: 'num', right: true },
+    { k: 'venda', label: 'Venda · meta/super', get: v => v.venda, tipo: 'num', right: true },
     { k: 'pct', label: '% meta', get: v => (v.pctMeta == null ? -1 : v.pctMeta), tipo: 'num', right: true },
     { k: 'faixa', label: 'Faixa', get: v => (v.metaVenda == null ? -1 : rankFaixa(v.faixa)), tipo: 'num', right: true },
-    { k: 'base', label: 'Base prêmio', get: v => v.premiacaoBase || 0, tipo: 'num', right: true },
-    { k: 'premio', label: '🏆 Prêmio', get: v => v.premio || 0, tipo: 'num', right: true },
+    { k: 'premio', label: '🏆 Prêmio · base', get: v => v.premio || 0, tipo: 'num', right: true },
     ...indColsAll.map(col => ({ k: 'ind_' + col.indicador, label: col.label, tipo: 'num', right: true, _ind: col, get: v => { const r = indReal(col, v); return r == null ? -Infinity : r; } })),
   ];
   const buscaNorm = busca.trim().toLowerCase();
@@ -975,11 +977,11 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
   // célula de um indicador real p/ um vendedor (casando por colaboradorId). Todos "maior melhor".
   const indRealTd = (col, colabId) => {
     const val = colabId != null && indByColab[colabId] ? indByColab[colabId][col.indicador] : null;
-    if (!val || val.realizado == null) return <td key={col.indicador} style={{ ...c.td, textAlign: 'right', color: '#cbd5e1' }}>—</td>;
+    if (!val || val.realizado == null) return <td key={col.indicador} style={{ ...tdC, textAlign: 'right', color: '#cbd5e1' }}>—</td>;
     const meta = col.meta_colaborador != null && col.meta_colaborador !== '' ? Number(col.meta_colaborador) : null;
     const ok = meta == null ? null : Number(val.realizado) >= meta;
     const cor = ok == null ? '#334' : ok ? '#15803d' : '#C0392B';
-    return <td key={col.indicador} style={{ ...c.td, textAlign: 'right' }}>
+    return <td key={col.indicador} style={{ ...tdC, textAlign: 'right' }}>
       <div style={{ fontWeight: 700, color: cor }}>{fmtIndReal(col, val.realizado)}{ok != null ? (ok ? ' ✓' : ' ▲') : ''}</div>
       {meta != null && <div style={{ fontSize: 9.5, color: '#94a3b8' }}>meta ≥ {fmtIndReal(col, meta)}</div>}
     </td>;
@@ -1021,23 +1023,20 @@ function AcompanhaEquipe({ API, usuario, loja, canal, escopo, gestao }) {
          vsOrd.length === 0 ? <div style={{ fontSize: 13, color: '#94a3b8' }}>Nenhum colaborador com “{busca}”.</div> :
         <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr style={{ background: '#f8fafc', borderBottom: '2px solid #eef1f4' }}>
-            {colsOrd.map(col => <ThOrd key={col.k} c={col} ordem={ordem} clicar={clicar} seta={seta} base={{ ...c.th, whiteSpace: 'nowrap' }} />)}
+            {colsOrd.map(col => <ThOrd key={col.k} c={col} ordem={ordem} clicar={clicar} seta={seta} base={{ ...thC, whiteSpace: col._ind ? 'normal' : 'nowrap', ...(col._ind ? { maxWidth: 72, lineHeight: 1.1 } : {}) }} />)}
           </tr></thead>
           <tbody>{vsOrd.map(v => (
             <tr key={v.usuarioId} style={{ borderTop: '1px solid #f1f3f5', background: v.bateuSuper ? '#faf7ff' : v.bateuMeta ? '#f3faf6' : '#fff' }}>
-              <td style={{ ...c.td, fontWeight: 600, whiteSpace: 'nowrap' }}>{v.nome}
+              <td style={{ ...tdC, fontWeight: 600, maxWidth: 160 }}>{v.nome}
                 {v.perfumista && <span title="Perfumista — meta e venda de perfumaria (mês)" style={{ marginLeft: 6, background: '#fdf2fb', color: '#9d174d', border: '1px solid #fbcfe8', borderRadius: 6, padding: '1px 6px', fontSize: 10, fontWeight: 800, whiteSpace: 'nowrap' }}>💄 perfumista</span>}
                 {v.perfSemMeta && <span style={{ marginLeft: 6, fontSize: 10, color: '#B7791F', fontWeight: 600 }}>— sem meta de perfumista lançada</span>}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.venda)}
+              <td style={{ ...tdC, textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.venda)}
                 {v.perfBaseMes && <div style={{ fontSize: 9.5, color: '#9d174d', fontWeight: 700 }}>💄 perfumaria (mês): {v.vendaPerfumaria != null ? brl0(v.vendaPerfumaria) : '—'}</div>}
                 {(v.metaVenda != null || v.metaSuper != null) && <div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.perfBaseMes ? 'meta perfumaria ' : 'meta '}{v.metaVenda != null ? brl0(v.metaVenda) : '—'} · super {v.metaSuper != null ? brl0(v.metaSuper) : '—'}</div>}
               </td>
-              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaVenda != null ? brl0(v.metaVenda) : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }}>{v.metaSuper != null ? brl0(v.metaSuper) : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 700, color: v.bateuSuper ? '#7c3aed' : v.bateuMeta ? '#15803d' : v.pctMeta != null ? '#B7791F' : '#cbd5e1' }}>{v.pctMeta != null ? v.pctMeta + '%' : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right' }}>{v.metaVenda != null ? faixaBadge(v.faixa) : <span style={{ fontSize: 11, color: '#cbd5e1' }}>sem meta</span>}</td>
-              <td style={{ ...c.td, textAlign: 'right', color: '#64748b' }} title="Venda dos itens do plano de remuneração 'Premiação'">{v.premiacaoBase ? brl0(v.premiacaoBase) : '—'}</td>
-              <td style={{ ...c.td, textAlign: 'right', fontWeight: 800, color: '#0d6b5e' }}>{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.premio)}<div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.faixaPct != null ? v.faixaPct + '% da base' : 'aguardando'}</div></td>
+              <td style={{ ...tdC, textAlign: 'right', fontWeight: 700, color: v.bateuSuper ? '#7c3aed' : v.bateuMeta ? '#15803d' : v.pctMeta != null ? '#B7791F' : '#cbd5e1' }}>{v.pctMeta != null ? v.pctMeta + '%' : '—'}</td>
+              <td style={{ ...tdC, textAlign: 'right' }}>{v.metaVenda != null ? faixaBadge(v.faixa) : <span style={{ fontSize: 11, color: '#cbd5e1' }}>sem meta</span>}</td>
+              <td style={{ ...tdC, textAlign: 'right', fontWeight: 800, color: '#0d6b5e', whiteSpace: 'nowrap' }} title="Prêmio = faixa % × Base prêmio (venda dos itens do plano 'Premiação')">{v.aguardando ? <span style={{ color: '#cbd5e1' }}>—</span> : brl0(v.premio)}<div style={{ fontSize: 9.5, color: '#94a3b8', fontWeight: 400 }}>{v.faixaPct != null ? v.faixaPct + '% da base' : 'aguardando'}{v.premiacaoBase ? ' · base ' + brl0(v.premiacaoBase) : ''}</div></td>
               {indCols.map(col => indRealTd(col, v.colaboradorId))}
             </tr>))}</tbody>
         </table></div>}
