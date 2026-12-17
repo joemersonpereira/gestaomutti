@@ -10,6 +10,7 @@ const db = require('../db/connection');
 const { erpQuery, habilitado } = require('../db/erp');
 const { faixaMes } = require('./vendasErp');
 const trivioIdent = require('./trivioIdent'); // índice de identificação vem da Trivio (Joe 2026-12-05)
+const erpCache = require('./erpCache'); // snapshot em disco p/ servir o último bom quando o ERP cai (Joe 2026-12-17)
 
 const PLANO_VIT = 7473609, PLANO_KIT = 7474159;
 const PLANO_PREMIACAO = 7471756, PLANO_UV = 7471976; // Premiação (comissão) e Unidades Vendidas (bonificação)
@@ -117,7 +118,13 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
   const colabs = db.prepare('SELECT id, erp_pessoa_id FROM colaboradores WHERE loja_id=? AND erp_pessoa_id IS NOT NULL AND ativo=1').all(lojaId);
   const porPessoa = new Map(colabs.map(c => [Number(c.erp_pessoa_id), c.id]));
   const out = {};
-  if (!habilitado() || !uni || !colabs.length) return setC(k, out);
+  const qCache = { mes, ano };
+  // ERP desligado/sem vínculo: em vez de devolver vazio (zera PBM/vitaminas/campanhas na tela),
+  // serve o ÚLTIMO snapshot salvo deste loja/mês (defasado, mas não mente que vendeu 0). (Joe 2026-12-17)
+  if (!habilitado() || !uni || !colabs.length) {
+    const st = erpCache.lerStale('indvend', lojaId, qCache);
+    return setC(k, st ? st.payload : out);
+  }
 
   try {
     const [ini, fim] = faixaMes(mes, ano);
@@ -211,10 +218,14 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
       out[id].pbm_deixou = Math.max(0, eleg - via); // elegíveis que NÃO passaram por PBM
     }
 
+    // tudo OK → guarda o snapshot em disco (serve de "último bom" quando o ERP cair depois)
+    try { erpCache.gravar('indvend', lojaId, qCache, out); } catch (_) {}
     return setC(k, out);
   } catch (e) {
     console.error(`[ERP] falha em indicadoresVendedoresLojaMes(${lojaId}):`, e.message);
-    return setC(k, out);
+    // ERP caiu no meio: serve o último snapshot salvo em vez de zerar a tela. (Joe 2026-12-17)
+    const st = erpCache.lerStale('indvend', lojaId, qCache);
+    return setC(k, st ? st.payload : out);
   }
 }
 
