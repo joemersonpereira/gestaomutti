@@ -191,7 +191,8 @@ function vendedoresDaLoja(empresaId, lojaId, mes, ano) {
            COALESCE(c.perfumista, 0) as eh_perfumista
     FROM colaboradores c
     LEFT JOIN metas m ON m.colaborador_id = c.id AND m.mes = ? AND m.ano = ? AND m.loja_id = ?
-    WHERE c.empresa_id = ? AND c.loja_id = ? AND c.funcao_id = 'func-vendedor' AND c.ativo = 1
+    WHERE c.empresa_id = ? AND c.loja_id = ? AND c.ativo = 1
+      AND (c.funcao_id = 'func-vendedor' OR m.colaborador_id IS NOT NULL)
     ORDER BY c.nome
   `).all(mes, ano, lojaId, empresaId, lojaId);
 }

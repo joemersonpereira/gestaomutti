@@ -48,7 +48,10 @@ async function auth(req, res, next) {
 
 function exigePerfil(...perfis) {
   return (req, res, next) => {
-    if (!perfis.includes(req.usuario.funcao_nome)) {
+    // O DONO passa em qualquer gate de perfil (Joe 2026-12-16: entrava como "Financeiro" e tomava 403
+    // ao editar colaborador). Mesma isenção que a trava de ponto já usa (ehDono por nome/e-mail).
+    const dono = (() => { try { return require('../lib/ownerSeed').ehDono(req.usuario); } catch (_) { return false; } })();
+    if (!dono && !perfis.includes(req.usuario.funcao_nome)) {
       return res.status(403).json({ erro: 'Sem permissão para esta ação.' });
     }
     next();

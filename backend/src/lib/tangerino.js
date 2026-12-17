@@ -101,34 +101,39 @@ async function todasBatidas({ startDate, endDate, employeeIds = [], employeeId }
   return out;
 }
 
-// Ponto ABERTO agora? (Joe 2026-12-05) — a pessoa está com um segmento de turno em aberto HOJE
-// (bateu entrada e ainda não a saída). Cada registro do Tangerino é um segmento com
-// startDateTimestamp (entrada) e endDateTimestamp (saída, AUSENTE enquanto em aberto).
-//   • aberto  = existe registro de hoje SEM endDateTimestamp
-//   • almoço  = segmento da manhã fechado e nenhum aberto → NÃO aberto
+// Ponto ABERTO hoje? (Joe 2026-12-05; revisto 2026-12-16) — "a pessoa bateu a ENTRADA hoje".
+// IMPORTANTE: o endpoint novo (payssego/punches) devolve 1 registro AGREGADO por DIA, carregando o
+// endDateTimestamp da ÚLTIMA saída. O critério antigo (registro de hoje SEM endDateTimestamp) passou a
+// reprovar quem bate o ALMOÇO e volta — o agregado do dia já tem endDateTimestamp, então "fechava" o
+// ponto de quem estava trabalhando (falso "ponto fechado"). Agora o sinal confiável é: EXISTE batida de
+// ENTRADA hoje → ponto aberto. Sem batida de entrada hoje → fechado.
+//   • aberto    = há registro de hoje com startDateTimestamp (bateu a entrada)
 //   • sem bater = nenhum registro de hoje → NÃO aberto
-// Lança erro se a API falhar (o chamador decide fail-closed). `employeeId` = colaboradores.tangerino_id.
+// Fuso FIXO da Bahia (−03:00, sem horário de verão) — não depende do fuso do container (UTC em prod,
+// que à noite rolava a data e zerava o dia). Lança erro se a API falhar (o chamador decide fail-closed).
+// `employeeId` = colaboradores.tangerino_id. v2.0 Postgres: mesma regra (entrada do dia = ponto aberto).
 async function pontoAberto(employeeId, agora = new Date()) {
   if (!habilitado()) throw new Error('Tangerino não configurado.');
   if (!employeeId) return { aberto: false, motivo: 'sem_vinculo' };
-  const hojeISO = new Date(agora.getTime() - agora.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const hojeISO = new Date(agora.getTime() - 3 * 3600000).toISOString().slice(0, 10); // data na Bahia (−3h)
+  const hojeMeiaNoite = Date.parse(hojeISO + 'T00:00:00-03:00'); // meia-noite da Bahia em epoch
   let arr;
   try {
-    arr = await batidas({ employeeId, startDate: hojeISO, endDate: hojeISO });
+    // passa epoch direto (ms aceita número) p/ a janela não depender do fuso do servidor
+    arr = await batidas({ employeeId, startDate: hojeMeiaNoite, endDate: hojeMeiaNoite + 86399999 });
   } catch (e) {
     // 404 "Cant find punches" = colaborador sem batidas → não está dentro (não é falha da API).
     if (/404|find punches/i.test(String(e.message || ''))) return { aberto: false, motivo: 'sem_batida' };
     throw e; // falha real (timeout/500/token) → o chamador bloqueia (fail-closed)
   }
-  const hojeMeiaNoite = new Date(hojeISO + 'T00:00:00').getTime();
-  // registros cujo dia de trabalho é hoje
-  const doDia = (arr || []).filter(r => {
+  // registros cujo dia de trabalho é hoje (na Bahia) e que têm batida de ENTRADA
+  const entradaHoje = (arr || []).find(r => {
+    if (!r.startDateTimestamp) return false;
     const dw = Number(r.dateWorked) || Number(r.startDateTimestamp) || 0;
     return dw >= hojeMeiaNoite && dw < hojeMeiaNoite + 86400000;
   });
-  const abertoReg = doDia.find(r => r.startDateTimestamp && !r.endDateTimestamp);
-  if (abertoReg) return { aberto: true, entrada: Number(abertoReg.startDateTimestamp) || null };
-  return { aberto: false, motivo: doDia.length ? 'fora' : 'sem_batida' };
+  if (entradaHoje) return { aberto: true, entrada: Number(entradaHoje.startDateTimestamp) || null };
+  return { aberto: false, motivo: 'sem_batida' };
 }
 
 // Todos os colaboradores (pagina).

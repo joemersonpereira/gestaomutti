@@ -24,6 +24,17 @@ const { unisEmpresa, lojasEmpresa } = require('../lib/escopoCompras');
 const ehContaAdm = nome => /\badm\b/i.test(String(nome || '')); // contas "ADM …" (e ESC) são do escritório
 const EMP = 'empresa-mutti-001';
 const soDig = s => String(s || '').replace(/\D/g, '');
+// Valor digitado pelo gerente no portal aceita vírgula decimal (padrão BR). Number("12,50")=NaN gravava
+// nulo e o valor "sumia" (Joe 2026-12-16). numBR: vírgula=decimal, ponto=milhar; tolera "R$", espaços.
+const numBR = v => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  let s = String(v).trim().replace(/[^\d.,-]/g, '');
+  if (!s) return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); // 1.500,00 -> 1500.00 ; 12,50 -> 12.50
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+};
 const GESTAO_FUNC = new Set(['func-gerente', 'func-subgerente', 'func-supervisor', 'func-coordenador', 'func-diretor']);
 // gerente = função de gestão OU marcado como conferente/chefe de setor/liderança no cadastro.
 // (hoje ninguém tem função "gerente" na base; quem confere o caixa da loja é o conferente — Joe pode marcar mais.)
@@ -450,7 +461,7 @@ router.post('/orcamento/comprovar', exigePortal, soGerente, (req, res) => {
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,plano_contas,nome,tipo_mime,dados,origem,criado_por,ref_orcamento)
     VALUES (?,?,?,?,'orcamento',?,?,?,?,?,?,?,?,?)`).run(id, EMP, lojaAtual || '', data,
-    b.descricao || 'Despesa do orçamento', b.valor != null && b.valor !== '' ? Number(b.valor) : null, b.plano_contas || null,
+    b.descricao || 'Despesa do orçamento', numBR(b.valor), b.plano_contas || null,
     b.nome || 'comprovacao.jpg', b.tipo_mime || null, String(b.dados).slice(0, 8000000), 'portal', 'portal:' + s.nome, String(b.ref_orcamento));
   res.status(201).json({ ok: true, id });
 });
@@ -471,7 +482,7 @@ router.post('/anexo', exigePortal, soGerente, (req, res) => {
   const id = uuid();
   db.prepare(`INSERT INTO tesouraria_anexo (id,empresa_id,loja_id,data,tipo,descricao,valor,nome,tipo_mime,dados,origem,criado_por)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(id, EMP, lojaAtual || '', data, b.tipo, b.descricao || null, b.valor != null && b.valor !== '' ? Number(b.valor) : null,
+    .run(id, EMP, lojaAtual || '', data, b.tipo, b.descricao || null, numBR(b.valor),
       b.nome || (b.tipo + '.jpg'), b.tipo_mime || null, String(b.dados).slice(0, 8000000), 'portal', 'portal:' + s.nome);
   res.status(201).json({ ok: true, id });
 });
