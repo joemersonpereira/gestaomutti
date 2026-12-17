@@ -4,6 +4,7 @@
 // = cliente identificado. Conta os pares (vendedor × cliente) mais repetidos no período.
 const { erpQuery, habilitado } = require('../db/erp');
 const { lojasEmpresa, unisEmpresa } = require('./escopoCompras');
+const trivioIdent = require('./trivioIdent'); // índice OFICIAL de identificação = Trivio POR LOJA (Joe 2026-12-17)
 
 // unis da empresa (todas) OU só de uma loja (escopo do gerente — ele vê só a dele). (Joe 2026-12-14)
 function unisDe(empresaId, lojaId) {
@@ -70,18 +71,34 @@ async function identificacaoVendedoresErp(empresaId, { ini, fim, lojaId = '' } =
         AND vv.datahorafechamento >= $2::date AND vv.datahorafechamento < ($3::date + 1)
         AND vv.usuarioid IS NOT NULL
       GROUP BY vv.usuarioid)
-    SELECT uv.nome vendedor, v.usuarioid::text cod, v.total::int total, v.ident::int ident,
+    SELECT uv.nome vendedor, v.usuarioid::text cod, u.pessoaid::text pessoaid,
+      v.total::int total, v.ident::int ident,
       round(v.ident*100.0/NULLIF(v.total,0),1)::float8 pct
     FROM v JOIN usuario u ON u.id=v.usuarioid JOIN pessoa uv ON uv.id=u.pessoaid
     ORDER BY v.total DESC`, [unis, i, f]);
-  const vendedores = rows.map(r => ({ vendedor: (r.vendedor || '').trim(), cod: r.cod, total: Number(r.total) || 0, ident: Number(r.ident) || 0, pct: Number(r.pct) || 0 }));
-  const total = vendedores.reduce((a, x) => a + x.total, 0);
-  const ident = vendedores.reduce((a, x) => a + x.ident, 0);
-  const pct = total ? Math.round(ident * 1000 / total) / 10 : 0;
+  const vendedores = rows.map(r => ({ vendedor: (r.vendedor || '').trim(), cod: r.cod, pessoaid: r.pessoaid ? Number(r.pessoaid) : null, total: Number(r.total) || 0, ident: Number(r.ident) || 0, pct: Number(r.pct) || 0, fonte: 'erp' }));
+  // ÍNDICE OFICIAL = Trivio POR LOJA (merchant casado por CNPJ): número idêntico ao painel do Trivio,
+  // total e por vendedor. Só quando há UMA loja (gerente, ou gestão com loja escolhida). Trivio off →
+  // mantém o cálculo do ERP (pessoaid no cupom). (Joe 2026-12-17)
+  let fonte = 'erp', snap = null;
+  if (lojaId && trivioIdent.habilitado()) {
+    try { await trivioIdent.prewarmLojaIdent(lojaId, i, f); } catch (_) {}
+    snap = trivioIdent.lojaIdentSync(lojaId, i, f);
+    if (snap) {
+      fonte = 'trivio';
+      for (const x of vendedores) {
+        const tv = x.pessoaid != null ? snap.byPessoa[x.pessoaid] : null;
+        if (tv && tv.pct != null) { x.total = tv.sold; x.ident = tv.ident; x.pct = tv.pct; x.fonte = 'trivio'; }
+      }
+    }
+  }
+  const total = snap ? snap.sold : vendedores.reduce((a, x) => a + x.total, 0);
+  const ident = snap ? snap.ident : vendedores.reduce((a, x) => a + x.ident, 0);
+  const pct = snap && snap.pct != null ? snap.pct : (total ? Math.round(ident * 1000 / total) / 10 : 0);
   // marca quem está ABAIXO da média do escopo (só quem tem volume relevante não é tratado aqui — a UI decide)
   const media = pct;
   for (const x of vendedores) x.abaixo = x.pct < media;
-  return { erp: true, ini: i, fim: f, vendedores, total, ident, pct, media };
+  return { erp: true, fonte, ini: i, fim: f, vendedores, total, ident, pct, media };
 }
 
 // Panorama completo da aba Identificação (gerente): total/% da loja + por vendedor + alerta de CPF repetido.
@@ -92,7 +109,7 @@ async function panoramaIdentificacao(empresaId, { ini, fim, lojaId = '', minVeze
     vendedorClienteRepetido(empresaId, { ini, fim, lojaId, minVezes }),
   ]);
   return {
-    erp: true, ini: vend.ini, fim: vend.fim, lojaId: lojaId || '',
+    erp: true, fonte: vend.fonte || 'erp', ini: vend.ini, fim: vend.fim, lojaId: lojaId || '',
     total: vend.total, ident: vend.ident, naoIdent: Math.max(0, vend.total - vend.ident), pct: vend.pct, media: vend.media,
     vendedores: vend.vendedores,
     minVezes: rep.minVezes || Number(minVezes) || 10,

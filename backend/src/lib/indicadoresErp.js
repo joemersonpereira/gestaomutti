@@ -33,9 +33,10 @@ async function indicadoresLojaMes(lojaId, mes, ano) {
 
   try {
     const [ini, fim] = faixaMes(mes, ano);
-    // índice de identificação pela TRIVIO (não o CPF do cupom) — pré-aquece o mês
-    await trivioIdent.prewarmIdent(mes, ano);
-    const lojaPessoas = db.prepare('SELECT erp_pessoa_id FROM colaboradores WHERE loja_id=? AND erp_pessoa_id IS NOT NULL AND ativo=1').all(lojaId).map(c => Number(c.erp_pessoa_id));
+    // índice de identificação pela TRIVIO POR LOJA (merchant casado por CNPJ) — idêntico ao painel do
+    // Trivio; não o CPF do cupom. (Joe 2026-12-17: antes era agregado do grupo, que inflava a loja.)
+    const fimMes = `${ini.slice(0, 8)}${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+    await trivioIdent.prewarmLojaIdent(lojaId, ini, fimMes);
     // 1) Nº clientes (status F) + faturamento F (para ticket) + CMV
     const base = (await erpQuery(`
       WITH b AS (
@@ -51,8 +52,8 @@ async function indicadoresLojaMes(lojaId, mes, ano) {
       FROM b`, [ini, fim, uni]))[0] || {};
     const clientes = Number(base.clientes) || 0;
     const identErp = clientes ? Math.round((Number(base.identificadas) || 0) / clientes * 1000) / 10 : null;
-    const identTrivio = trivioIdent.identAgregadoSync(lojaPessoas, mes, ano); // Trivio manda; ERP é fallback
-    const identificacao = identTrivio != null ? identTrivio : identErp;
+    const lojaTrivio = trivioIdent.lojaIdentSync(lojaId, ini, fimMes); // Trivio POR LOJA manda; ERP é fallback
+    const identificacao = lojaTrivio && lojaTrivio.pct != null ? lojaTrivio.pct : identErp;
     const cmv = base.cmv != null ? Number(base.cmv) : null;
     const ticket = clientes ? (Number(base.fat_f) || 0) / clientes : 0;
 
@@ -120,7 +121,8 @@ async function indicadoresVendedoresLojaMes(lojaId, mes, ano) {
 
   try {
     const [ini, fim] = faixaMes(mes, ano);
-    await trivioIdent.prewarmIdent(mes, ano); // identificação vem da Trivio (fallback = ERP)
+    const fimMes = `${ini.slice(0, 8)}${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+    await trivioIdent.prewarmLojaIdent(lojaId, ini, fimMes); // identificação Trivio POR LOJA (fallback = ERP)
     const pessoas = colabs.map(c => Number(c.erp_pessoa_id));
     const rows = await erpQuery(`
       WITH vs AS (
@@ -248,7 +250,9 @@ async function cmvVendedoresLojaMes(lojaId, mes, ano) {
 
 // Prewarm + acessor síncrono (mesmo padrão do vendasErp).
 async function prewarmIndicadoresVendedores(lojaId, mes, ano) {
-  await trivioIdent.prewarmIdent(mes, ano); // identificação (Trivio) pronta antes do cache do indvend
+  const [ini] = faixaMes(mes, ano);
+  const fimMes = `${ini.slice(0, 8)}${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+  await trivioIdent.prewarmLojaIdent(lojaId, ini, fimMes); // identificação Trivio POR LOJA, antes do cache
   await indicadoresVendedoresLojaMes(lojaId, mes, ano);
 }
 function indicadorVendedorSync(lojaId, mes, ano, colabId, indicador) {
@@ -258,7 +262,9 @@ function indicadorVendedorSync(lojaId, mes, ano, colabId, indicador) {
   // identificação OFICIAL vem da Trivio (lida ao vivo do cache da Trivio, por pessoaid) — o valor
   // do ERP no mapa é só fallback quando a Trivio está indisponível. Evita congelar valor velho.
   if (indicador === 'identificacao') {
-    const t = trivioIdent.identPorPessoaSync(d._pessoaid, mes, ano);
+    const ini = `${ano}-${String(mes).padStart(2, '0')}-01`;
+    const fimMes = `${ini.slice(0, 8)}${String(new Date(ano, mes, 0).getDate()).padStart(2, '0')}`;
+    const t = trivioIdent.identLojaPessoaSync(lojaId, d._pessoaid, ini, fimMes);
     if (t != null) return t;
   }
   return d[indicador] != null ? d[indicador] : undefined;

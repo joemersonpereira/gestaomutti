@@ -74,4 +74,73 @@ function identAgregadoSync(pessoaids, mes, ano) {
   return Math.round((ident / sold) * 1000) / 10;
 }
 
-module.exports = { habilitado, prewarmIdent, identPorPessoaSync, identAgregadoSync };
+// ===== Identificação Trivio POR LOJA (merchant), casada por CNPJ — Joe 2026-12-17 =====
+// O índice do Trivio é POR LOJA (merchant). Pegar o vendedor "no grupo todo" (prewarmIdent acima)
+// mistura as lojas e infla (ex.: Esplanada 85,6% no grupo × 83% só na Esplanada). Aqui chamamos o
+// endpoint do Trivio COM MerchantId (a loja, casada pelo CNPJ) → número idêntico ao painel do Trivio,
+// total e por vendedor. v2.0: guardar {loja,competência → {pct,byPessoa}} numa tabela identificacao_trivio.
+let _merchMap = null, _merchAt = 0;
+async function mapaMerchants() {
+  if (_merchMap && Date.now() - _merchAt < 6 * 3600 * 1000) return _merchMap;
+  try {
+    const r = await crm.merchants();
+    const m = {};
+    (r.lojas || []).forEach(x => { if (x.cnpj) m[x.cnpj] = x.id; }); // cnpj (só dígitos) → merchantId
+    _merchMap = m; _merchAt = Date.now();
+  } catch (_) { _merchMap = _merchMap || {}; }
+  return _merchMap;
+}
+function cnpjDaLoja(lojaId) {
+  try { const r = db.prepare('SELECT cnpj FROM lojas WHERE id=?').get(lojaId); return r && r.cnpj ? String(r.cnpj).replace(/\D/g, '') : ''; } catch (_) { return ''; }
+}
+const cacheLoja = new Map(); // `${lojaId}|${ini}|${fim}` → { at, byPessoa:{pid:{sold,ident,pct}}, pct, sold, ident, disponivel }
+function chaveLoja(lojaId, ini, fim) { return `${lojaId}|${String(ini).slice(0, 10)}|${String(fim).slice(0, 10)}`; }
+
+// Pré-aquece a identificação da LOJA no período (1 chamada Trivio com MerchantId + 1 SELECT no ERP).
+async function prewarmLojaIdent(lojaId, ini, fim) {
+  if (!habilitado() || !lojaId) return;
+  const i = String(ini).slice(0, 10), f = String(fim).slice(0, 10);
+  const k = chaveLoja(lojaId, i, f); const hit = cacheLoja.get(k);
+  if (hit && hit.disponivel && Date.now() - hit.at < TTL) return;
+  try {
+    const cnpj = cnpjDaLoja(lojaId);
+    const merchantId = cnpj ? (await mapaMerchants())[cnpj] : null;
+    if (!merchantId) { cacheLoja.set(k, { at: Date.now(), byPessoa: {}, pct: null, disponivel: false, semMerchant: true }); return; }
+    const r = await crm.identificacaoVendedores({ ini: i, fim: f, merchantId, size: 1000 });
+    const rows = (r && r.data) || [];
+    const logins = [...new Set(rows.map(x => String(x.userErpId)).filter(Boolean))];
+    const loginPessoa = {};
+    if (logins.length) {
+      const urows = await erpQuery(`SELECT login, pessoaid FROM usuario WHERE login = ANY($1::text[]) AND pessoaid IS NOT NULL`, [logins]);
+      urows.forEach(u => { loginPessoa[String(u.login)] = Number(u.pessoaid); });
+    }
+    const byPessoa = {};
+    for (const x of rows) {
+      const pid = loginPessoa[String(x.userErpId)]; if (!pid) continue;
+      const sold = Number(x.quantitySold) || 0, ident = Number(x.quantityIdentified) || 0;
+      const cur = byPessoa[pid] || { sold: 0, ident: 0 }; cur.sold += sold; cur.ident += ident; byPessoa[pid] = cur;
+    }
+    Object.values(byPessoa).forEach(v => { v.pct = v.sold ? Math.round((v.ident / v.sold) * 1000) / 10 : null; });
+    const s = r.summary || {};
+    const pct = s.totalPercentIdentified != null ? Number(s.totalPercentIdentified) : null;
+    console.log(`[trivioIdent] loja ${lojaId} ${i}..${f}: ${rows.length} vendedores (loja ${pct}%)`);
+    cacheLoja.set(k, { at: Date.now(), byPessoa, pct, sold: Number(s.totalQuantitySold) || 0, ident: Number(s.totalQuantityIdentified) || 0, disponivel: true });
+  } catch (e) {
+    console.error(`[trivioIdent] loja ${lojaId} ${i}..${f}:`, e.message);
+    cacheLoja.set(k, { at: Date.now() - TTL + 60000, byPessoa: (hit && hit.byPessoa) || {}, pct: (hit && hit.pct != null) ? hit.pct : null, disponivel: false });
+  }
+}
+// Snapshot da loja (ou null se indisponível): { pct, sold, ident, byPessoa }.
+function lojaIdentSync(lojaId, ini, fim) {
+  const hit = cacheLoja.get(chaveLoja(lojaId, ini, fim));
+  return (hit && hit.disponivel) ? hit : null;
+}
+// Identificação% (Trivio) de 1 PESSOA naquela LOJA/período, ou null.
+function identLojaPessoaSync(lojaId, pessoaid, ini, fim) {
+  const hit = lojaIdentSync(lojaId, ini, fim);
+  if (!hit || pessoaid == null) return null;
+  const v = hit.byPessoa[Number(pessoaid)];
+  return v && v.pct != null ? v.pct : null;
+}
+
+module.exports = { habilitado, prewarmIdent, identPorPessoaSync, identAgregadoSync, prewarmLojaIdent, lojaIdentSync, identLojaPessoaSync };

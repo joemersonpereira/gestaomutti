@@ -131,7 +131,7 @@ export default function Faturamento({ canal = 'todos', embutido = false } = {}) 
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
         {[...ABAS,
-          ...(gestao ? [['equipe', '🎯 Acompanhamento'], ['campanhas', '🏆 Campanhas']] : gerencia ? [['equipe', '🎯 Acompanhamento']] : []),
+          ...(gestao ? [['equipe', '🎯 Acompanhamento'], ['campanhas', '🏆 Campanhas']] : gerencia ? [['equipe', '🎯 Acompanhamento'], ['campanhas', '🏆 Campanhas']] : []),
           ...((gestao || gerencia) ? [['identif', '📍 Identificação']] : []),
           ...(online ? [['meu-setor', '🎯 Meu Setor']] : []),
         ].map(([k, l]) => <button key={k} onClick={() => setAba(k)} style={{ ...c.tab, ...(aba === k ? c.tabOn : {}) }}>{l}</button>)}
@@ -554,7 +554,7 @@ function VisaoGeral({ d, online, API, loja, dias, ini, fim, canal }) {
 
       {d.cestasExcluidas && d.cestasExcluidas.total > 0 && <div style={c.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
-          <div style={{ fontWeight: 800, fontSize: 14 }}>🗑️ Cestas excluídas <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— venda perdida (cesta descartada no PDV)</span></div>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>🗑️ Cestas excluídas <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— venda perdida (cesta descartada no PDV, no balcão ou na entrega — o motivo diz onde)</span></div>
           <div style={{ display: 'flex', gap: 5 }}>
             <button onClick={() => setCestasView('motivo')} style={{ ...c.tab, padding: '5px 11px', fontSize: 12, ...(cestasView === 'motivo' ? c.tabOn : {}) }}>por motivo</button>
             <button onClick={() => setCestasView('vendedor')} style={{ ...c.tab, padding: '5px 11px', fontSize: 12, ...(cestasView === 'vendedor' ? c.tabOn : {}) }}>por vendedor</button>
@@ -1092,7 +1092,7 @@ function IdentificacaoView({ API, usuario, loja, gestao, escopo }) {
       {d && d.cache && d.cache.stale && <div style={{ background: '#fff7ed', border: '1px solid #fed7aa', color: '#9a3412', borderRadius: 10, padding: '8px 12px', marginBottom: 10, fontSize: 12.5, fontWeight: 600 }}>📴 ERP fora agora — mostrando os <b>últimos dados salvos</b>{d.cache.atualizado_em ? ` (última conexão: ${qdoBR(d.cache.atualizado_em)})` : ''}. Quando o ERP voltar, clique em <b>🔄 Atualizar</b>.</div>}
       <div style={c.card}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ fontWeight: 800, fontSize: 14 }}>📍 Identificação <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— % de vendas com cliente identificado por vendedor + alerta de CPF repetido</span></div>
+          <div style={{ fontWeight: 800, fontSize: 14 }}>📍 Identificação {d && d.fonte === 'trivio' && <span title="Índice oficial de identificação do cliente, por loja, vindo do Trivio (mesmo número do painel do Trivio) — não o CPF digitado no cupom do ERP." style={{ marginLeft: 2, background: '#eef2ff', color: '#4338ca', border: '1px solid #c7d2fe', borderRadius: 6, padding: '1px 7px', fontSize: 10.5, fontWeight: 800 }}>índice Trivio</span>} <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 400 }}>— % de vendas com cliente identificado por vendedor + alerta de CPF repetido</span></div>
           <span style={{ marginLeft: 'auto', fontSize: 12, color: '#64748b' }}>{d && d.travadoNaLoja ? '🏪 ' + (d.loja_nome || 'sua loja') : escopo}</span>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap', marginTop: 8 }}>

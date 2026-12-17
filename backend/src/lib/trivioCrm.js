@@ -163,7 +163,7 @@ async function merchants() {
   const criterias = [{ Key: 'LegalName', Value: '', Condition: 'OR', Operator: 'EQUAL' }, { Key: 'Cnpj', Value: '', Condition: 'OR', Operator: 'EQUAL' }];
   const qs = new URLSearchParams({ criterias: JSON.stringify(criterias), orderByField: 'CreatedAt', page: JSON.stringify({ From: 0, Size: 200 }), isOrderByDesc: 'false' }).toString();
   const j = await trivioGet('/api/v1/merchants', qs);
-  const lojas = (j.data || []).filter(m => m.isActive).map(m => ({ id: m.id, nome: m.companyName || m.alias || m.legalName || m.id }));
+  const lojas = (j.data || []).filter(m => m.isActive).map(m => ({ id: m.id, nome: m.companyName || m.alias || m.legalName || m.id, cnpj: String(m.cnpj || m.Cnpj || '').replace(/\D/g, '') }));
   return { erp: true, lojas };
 }
 
