@@ -1148,13 +1148,20 @@ function EvolucaoEstoque({ API, loja, comprador }) {
   const [grupos, setGrupos] = useState([]);
   const [d, setD] = useState(null);
   const [erro, setErro] = useState('');
+  const [drill, setDrill] = useState(null); // {linha, por, dados|null, carregando, erro}
   const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
   useEffect(() => { API.get('/compras/grupos-erp').then(r => setGrupos(r.data.grupos || [])).catch(() => {}); }, [API]);
   useEffect(() => {
-    setD(null); setErro('');
+    setD(null); setErro(''); setDrill(null);
     API.get('/compras/estoque-evolucao', { params: { loja: loja || undefined, comprador: comprador || undefined, grupo: grupo || undefined, meses } })
       .then(r => { if (r.data.erro && !r.data.serie) setErro(r.data.erro); else setD(r.data); }).catch(e => setErro(e.response?.data?.erro || 'Falha.'));
   }, [API, loja, comprador, grupo, meses]);
+  const abrirDrill = (linha, por = 'produto') => {
+    setDrill({ linha, por, dados: null, carregando: true, erro: '' });
+    API.get('/compras/estoque-evolucao-drill', { params: { linha, por, loja: loja || undefined, comprador: comprador || undefined, grupo: grupo || undefined, meses } })
+      .then(r => setDrill({ linha, por, dados: r.data, carregando: false, erro: r.data.erro && !r.data.subindo ? r.data.erro : '' }))
+      .catch(e => setDrill({ linha, por, dados: null, carregando: false, erro: e.response?.data?.erro || 'Falha.' }));
+  };
 
   const box = { marginTop: 14, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px' };
   const ctrls = (
@@ -1235,29 +1242,66 @@ function EvolucaoEstoque({ API, loja, comprador }) {
 
       {/* Linhas que puxam pra cima / pra baixo */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14, marginTop: 12 }}>
-        <LinhasImpacto titulo="🔺 Puxando o estoque pra cima" itens={d.subindo} max={maxLinha} cor={CORES.verde} />
-        <LinhasImpacto titulo="🔻 Puxando o estoque pra baixo" itens={d.caindo} max={maxLinha} cor={CORES.vermelho} />
+        <LinhasImpacto titulo="🔺 Puxando o estoque pra cima" itens={d.subindo} max={maxLinha} cor={CORES.verde} onPick={abrirDrill} ativa={drill?.linha} />
+        <LinhasImpacto titulo="🔻 Puxando o estoque pra baixo" itens={d.caindo} max={maxLinha} cor={CORES.vermelho} onPick={abrirDrill} ativa={drill?.linha} />
       </div>
+      <div style={{ fontSize: 10.5, color: '#bbb', marginTop: 6 }}>💡 Clique numa linha para abrir o detalhe por produto, fornecedor e classificação nível 3.</div>
+
+      {drill && <DrillEstoque drill={drill} onTrocar={(por) => abrirDrill(drill.linha, por)} onFechar={() => setDrill(null)} />}
     </div>
   );
 }
 
-function LinhasImpacto({ titulo, itens, max, cor }) {
+// Painel de detalhe de uma linha: alterna entre produto / fornecedor / classificação nível 3.
+function DrillEstoque({ drill, onTrocar, onFechar }) {
+  const dd = drill.dados || {};
+  const maxD = Math.max(1, ...[...(dd.subindo || []), ...(dd.caindo || [])].map(l => Math.abs(l.net)));
+  const dims = [['produto', '📦 Produto'], ['fornecedor', '🏭 Fornecedor'], ['classificacao3', '🏷️ Classificação nível 3']];
+  return (
+    <div style={{ marginTop: 12, background: '#F7FBF9', border: '1px solid #DDEEE6', borderRadius: 12, padding: '12px 14px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>🔎 Detalhe de <span style={{ color: '#0E7C5A' }}>{drill.linha}</span></div>
+        <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+          {dims.map(([k, lbl]) => (
+            <button key={k} onClick={() => onTrocar(k)} style={{ border: '1px solid ' + (drill.por === k ? '#0E7C5A' : '#d9e2ec'), background: drill.por === k ? '#0E7C5A' : '#fff', color: drill.por === k ? '#fff' : '#334', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
+          ))}
+          <button onClick={onFechar} title="Fechar" style={{ border: '1px solid #e5d3d0', background: '#fff', color: '#b1493c', borderRadius: 8, padding: '4px 9px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>✕</button>
+        </div>
+      </div>
+      {drill.carregando && <div style={{ fontSize: 12, color: '#999' }}>Carregando…</div>}
+      {!drill.carregando && drill.erro && <div style={{ fontSize: 12, color: CORES.vermelho }}>⚠️ {drill.erro}</div>}
+      {!drill.carregando && !drill.erro && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14 }}>
+          <LinhasImpacto titulo="🔺 Puxando pra cima" itens={(dd.subindo || []).map(x => ({ linha: x.label, net: x.net }))} max={maxD} cor={CORES.verde} />
+          <LinhasImpacto titulo="🔻 Puxando pra baixo" itens={(dd.caindo || []).map(x => ({ linha: x.label, net: x.net }))} max={maxD} cor={CORES.vermelho} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LinhasImpacto({ titulo, itens, max, cor, onPick, ativa }) {
   return (
     <div>
       <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6, color: '#444' }}>{titulo}</div>
       {(!itens || itens.length === 0) && <div style={{ fontSize: 12, color: '#bbb' }}>—</div>}
-      {(itens || []).map((l, i) => (
-        <div key={i} style={{ marginBottom: 6 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 2 }}>
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 170 }} title={l.linha}>{l.linha}</span>
-            <b style={{ color: cor, whiteSpace: 'nowrap' }}>{l.net >= 0 ? '+' : ''}{brl(l.net)}</b>
+      {(itens || []).map((l, i) => {
+        const clicavel = !!onPick;
+        const sel = ativa && ativa === l.linha;
+        return (
+          <div key={i} onClick={clicavel ? () => onPick(l.linha) : undefined}
+            style={{ marginBottom: 6, cursor: clicavel ? 'pointer' : 'default', padding: clicavel ? '2px 4px' : 0, margin: clicavel ? '0 -4px 4px' : undefined, borderRadius: 6, background: sel ? '#EAF5F0' : 'transparent' }}
+            title={clicavel ? 'Ver por produto / fornecedor / nível 3' : l.linha}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 2 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 170 }} title={l.linha}>{clicavel && '› '}{l.linha}</span>
+              <b style={{ color: cor, whiteSpace: 'nowrap' }}>{l.net >= 0 ? '+' : ''}{brl(l.net)}</b>
+            </div>
+            <div style={{ height: 6, background: '#f1f1f1', borderRadius: 4, overflow: 'hidden' }}>
+              <div style={{ width: Math.max(3, Math.round(Math.abs(l.net) / max * 100)) + '%', height: '100%', background: cor }} />
+            </div>
           </div>
-          <div style={{ height: 6, background: '#f1f1f1', borderRadius: 4, overflow: 'hidden' }}>
-            <div style={{ width: Math.max(3, Math.round(Math.abs(l.net) / max * 100)) + '%', height: '100%', background: cor }} />
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

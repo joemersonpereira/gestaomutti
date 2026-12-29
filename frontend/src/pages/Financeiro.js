@@ -1070,12 +1070,23 @@ function FluxoCaixa({ API, loja }) {
   const [erro, setErro] = useState('');
   const [drill, setDrill] = useState(null); // {grupo, periodo}
   const [aberto, setAberto] = useState({}); // categoria -> bool
-  const [verAnteriores, setVerAnteriores] = useState(false); // por padrão abre já no período atual
-  const carregar = useCallback(() => {
-    setErro(''); setD(null);
-    API.get('/financeiro/fluxo', { params: { loja: loja || undefined, g, hist: verAnteriores ? 12 : 1, proj: 3 } })
-      .then(r => { if (r.data.erro) setErro(r.data.erro); else setD(r.data); }).catch(e => setErro(e.response?.data?.erro || 'Falha.'));
-  }, [API, loja, g, verAnteriores]);
+  const [desde, setDesde] = useState(''); // YYYY-MM; '' = só o período atual. "A partir de mês X" (Joe 2026-12-29)
+  const mesAtualStr = new Date().toISOString().slice(0, 7);
+  const histDe = (() => {
+    if (!desde) return 1;
+    const [y, m] = desde.split('-').map(Number); const now = new Date();
+    const diff = (now.getFullYear() - y) * 12 + (now.getMonth() - (m - 1));
+    return Math.min(24, Math.max(1, diff + 1)); // inclui o mês escolhido
+  })();
+  const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  const [atualizando, setAtualizando] = useState(false);
+  const carregar = useCallback((forcar) => {
+    setErro(''); if (!forcar) setD(null); if (forcar) setAtualizando(true);
+    API.get('/financeiro/fluxo', { params: { loja: loja || undefined, g, hist: histDe, proj: 3, ...(forcar ? { forcar: 1 } : {}) } })
+      .then(r => { if (r.data.erro) setErro(r.data.erro); else setD(r.data); })
+      .catch(e => setErro(e.response?.data?.erro || 'Falha.'))
+      .finally(() => setAtualizando(false));
+  }, [API, loja, g, histDe]);
   useEffect(() => { carregar(); }, [carregar]);
   const [exportando, setExportando] = useState(false);
   const exportar = async () => {
@@ -1141,8 +1152,16 @@ function FluxoCaixa({ API, loja }) {
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
         <span style={{ fontSize: 12, color: '#888' }}>Por:</span>
         {GRANS.map(([v, l]) => <button key={v} onClick={() => setG(v)} style={{ ...s.chip, ...(g === v ? s.chipOn : {}) }}>{l}</button>)}
-        <button onClick={() => setVerAnteriores(v => !v)} style={{ ...s.chip, marginLeft: 8 }} title="mostrar/ocultar os períodos passados (à esquerda)">{verAnteriores ? '✕ Ocultar anteriores' : '◄ Ver anteriores'}</button>
+        <label style={{ ...s.chip, marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'default' }} title="mostrar os meses a partir da data escolhida (padrão: só o período atual)">
+          ◄ A partir de
+          <input type="month" value={desde} max={mesAtualStr} onChange={e => setDesde(e.target.value)} style={{ border: 'none', background: 'transparent', font: 'inherit', color: '#333' }} />
+        </label>
+        {desde && <button onClick={() => setDesde('')} style={{ ...s.chip }} title="voltar a mostrar só o período atual">✕ limpar</button>}
+        <button onClick={() => carregar(1)} disabled={atualizando} style={{ ...s.chip }} title="recalcular do ERP ao vivo, ignorando a foto salva (use se um mês fechado ficou com valor errado da época em que o ERP estava fora)">{atualizando ? '🔄 Atualizando…' : '🔄 Atualizar (ignorar salvo)'}</button>
         <button onClick={exportar} disabled={exportando || !d} style={{ ...s.chip, background: '#1D6F42', color: '#fff', borderColor: '#1D6F42', opacity: (exportando || !d) ? 0.6 : 1 }}>{exportando ? 'Gerando…' : '⬇ Exportar Excel'}</button>
+        {d && d.cache && d.cache.atualizado_em && (
+          <span style={{ fontSize: 11, color: d.cache.stale ? '#8A6D3B' : '#9aa' }}>{d.cache.stale ? '📸 ERP fora — mostrando o salvo · ' : '🕒 '}última atualização: <b>{fmtAt(d.cache.atualizado_em)}</b></span>
+        )}
         <span style={{ fontSize: 11.5, color: '#aaa', marginLeft: 8 }}>Cada célula: <b>Realizado</b> (cima) × <b>prev</b> (baixo). <span style={{ color: '#2e9c4e', fontWeight: 600 }}>coluna verde = período atual</span> · <b>*</b> = previsão (futuro). Receita prev = projeção · Crediário/Despesa prev = a receber/a pagar · Realizado despesa = pago.</span>
       </div>
       {erro && <div style={{ ...s.card, color: COR.vermelho }}>⚠️ {erro}</div>}

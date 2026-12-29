@@ -91,4 +91,71 @@ async function evolucaoEstoque(empresaId, { lojaId, compradorId, grupoId, meses 
   };
 }
 
-module.exports = { evolucaoEstoque };
+// DRILL de uma LINHA (classificação que aparece na lista "puxando pra cima/baixo"): quebra a variação
+// a custo do período por PRODUTO, por FORNECEDOR/FABRICANTE ou por CLASSIFICAÇÃO NÍVEL 3. (Joe 2026-12-29)
+// linha = nome da classificação principal MAIS RASA atribuída ao produto (= o que a lista mostra).
+async function evolucaoEstoqueDrill(empresaId, { linha, por = 'produto', lojaId, compradorId, grupoId, meses } = {}) {
+  if (!habilitado()) return { erp: false };
+  if (!linha) return { erp: true, erro: 'Linha não informada.' };
+  const unis = unisEmpresa(empresaId, lojaId);
+  if (!unis.length) return { erp: true, erro: 'Nenhuma loja vinculada ao ERP.' };
+  meses = Math.min(24, Math.max(3, Number(meses) || 6));
+
+  // escopo opcional por comprador/grupo (mesma regra da evolução)
+  let escopoIds = null;
+  if (grupoId || compradorId) {
+    const filtro = grupoId ? await filtroProdutosGrupo(grupoId) : await filtroProdutosComprador(empresaId, compradorId);
+    if (!filtro) return { erp: true, linha, por, meses, subindo: [], caindo: [] };
+    const c = clausulaProdutos(filtro, 'p');
+    const r = await erpQuery(`SELECT p.id FROM produto p WHERE p.status='A' AND ${c.expr}`, c.params);
+    escopoIds = r.map(x => Number(x.id));
+    if (!escopoIds.length) return { erp: true, linha, por, meses, subindo: [], caindo: [] };
+  }
+
+  // 1) produtos cuja LINHA (principal mais rasa atribuída) = $linha (resolve a lista de ids UMA vez)
+  const semClass = linha === '(sem classificação)';
+  const condLinha = semClass
+    ? `NOT EXISTS (SELECT 1 FROM classificacaoproduto cp JOIN classificacao cl ON cl.id=cp.classificacaoid WHERE cp.produtoid=pr.id AND cl.principal=true)`
+    : `(SELECT cl.nome FROM classificacaoproduto cp JOIN classificacao cl ON cl.id=cp.classificacaoid WHERE cp.produtoid=pr.id AND cl.principal=true ORDER BY cl.profundidade ASC LIMIT 1) = $1`;
+  const pLinha = semClass ? [] : [linha];
+  const escParam = escopoIds ? ` AND pr.id = ANY($${pLinha.length + 1}::bigint[])` : '';
+  const prows = await erpQuery(
+    `SELECT pr.id FROM produto pr WHERE pr.status='A' AND ${condLinha}${escParam}`,
+    escopoIds ? [...pLinha, escopoIds] : pLinha);
+  const lineIds = prows.map(r => Number(r.id));
+  if (!lineIds.length) return { erp: true, linha, por, meses, subindo: [], caindo: [] };
+
+  // 2) label por dimensão: produto = pr.descricao; fornecedor = fabricante→pessoa.nome; nível 3 = principal mais PROFUNDA.
+  let selLabel = 'pr.descricao', joinExtra = '';
+  if (por === 'classificacao3') {
+    selLabel = `COALESCE((SELECT cl.nome FROM classificacaoproduto cp JOIN classificacao cl ON cl.id=cp.classificacaoid WHERE cp.produtoid=pr.id AND cl.principal=true ORDER BY cl.profundidade DESC LIMIT 1),'(sem nível 3)')`;
+  } else if (por === 'fornecedor' || por === 'fabricante') {
+    selLabel = `COALESCE(pf.nome,'(sem fabricante)')`;
+    joinExtra = 'LEFT JOIN fabricante fb ON fb.id=pr.fabricanteid LEFT JOIN pessoa pf ON pf.id=fb.pessoaid';
+  }
+  const rows = await erpQuery(`
+    SELECT ${selLabel} label,
+      sum(me.quantidade*COALESCE(me.custo,me.customedio,0))::float8 net,
+      sum(CASE WHEN me.quantidade>0 THEN me.quantidade*COALESCE(me.custo,me.customedio,0) ELSE 0 END)::float8 entrada,
+      sum(CASE WHEN me.quantidade<0 THEN -me.quantidade*COALESCE(me.custo,me.customedio,0) ELSE 0 END)::float8 saida
+    FROM movimentacaoestoque me
+    JOIN embalagem em ON em.id=me.embalagemid
+    JOIN produto pr ON pr.id=em.produtoid
+    ${joinExtra}
+    WHERE me.unidadenegocioid = ANY($1::bigint[])
+      AND me.datahora >= date_trunc('month', now()) - ($2 || ' months')::interval
+      AND em.produtoid = ANY($3::bigint[])
+    GROUP BY 1 HAVING abs(sum(me.quantidade*COALESCE(me.custo,me.customedio,0))) > 1
+    ORDER BY net DESC`, [unis, meses - 1, lineIds]);
+  const itens = rows.map(r => ({
+    label: (r.label || '').trim() || '(sem nome)',
+    net: Math.round(+r.net || 0), entrada: Math.round(+r.entrada || 0), saida: Math.round(+r.saida || 0),
+  }));
+  return {
+    erp: true, linha, por, meses,
+    subindo: itens.filter(i => i.net > 0).slice(0, 20),
+    caindo: itens.filter(i => i.net < 0).slice(-20).reverse(),
+  };
+}
+
+module.exports = { evolucaoEstoque, evolucaoEstoqueDrill };
