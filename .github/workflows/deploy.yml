@@ -184,6 +184,16 @@ jobs:
               echo "==> Sem GHCR_TOKEN: usando o login que o usuário $(whoami) já tem na VPS."
             fi
 
+            # ── Liberar disco ANTES do pull (deploys acumulam imagens/cache e enchem o disco
+            #    → "no space left on device" no pull). Seguro: NÃO toca em volumes (o banco
+            #    gestaomutti_db fica intacto) nem na imagem do contêiner em execução. (Joe 2026-12-29)
+            echo "==> Liberando disco (imagens/cache antigos; NÃO mexe em volumes)..."
+            df -h / | tail -1 || true
+            docker image prune -af || true
+            docker builder prune -af || true
+            docker container prune -f || true
+            df -h / | tail -1 || true
+
             echo "==> Baixando a imagem..."
             docker pull "$IMAGE"
 
