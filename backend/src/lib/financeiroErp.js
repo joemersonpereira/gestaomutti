@@ -838,4 +838,58 @@ async function evolucaoContasPagar(empresaId, { planoId, lojaId, nHist = 6, nPro
   return { erp: true, planoId: planoId ? Number(planoId) : null, nHist, nProj, atualYM, mediaPassado, atualValor, variacaoPct, serie };
 }
 
-module.exports = { dfcDespesas, lancamentosPlano, reajusteDespesas, fluxoCaixa, lancamentosGrupo, lancamentosLinha, lancamentosManuais, dre, confrontoDreDfc, representatividade, getBenchmark, setBenchmark, vendaPorColaborador, contasPagarAberto, lancamentosSemPlano, creditosDevolucao, planosContasPagar, evolucaoContasPagar };
+// Fatia 2: CONTAS A PAGAR atribuídas POR COMPRADOR (via NF que originou a conta) — "aumentou de qual comprador".
+// contapagar -> notafiscalcontapagar -> itemnotafiscal -> embalagem.produtoid -> produtos do comprador.
+// Base = valor dos itens da NF (itemnotafiscal.valortotal), que é o que gera o contas a pagar da compra.
+async function contasPagarPorComprador(empresaId, { planoId, lojaId, nHist = 6 } = {}) {
+  if (!habilitado()) return { erp: false };
+  const unis = unisEmpresa(empresaId, lojaId); if (!unis.length) return { erp: true, erro: 'Nenhuma loja vinculada ao ERP.' };
+  nHist = Math.min(18, Math.max(3, Number(nHist) || 6));
+  const { filtroProdutosComprador, clausulaProdutos } = require('./comprasErp');
+  const compradores = db.prepare(`SELECT DISTINCT c.id, c.nome FROM comprador_grupos cg JOIN colaboradores c ON c.id=cg.comprador_id WHERE cg.empresa_id=? AND c.ativo=1`).all(empresaId);
+  if (!compradores.length) return { erp: true, compradores: [], meses: [], semComprador: true };
+  // 1) resolve a lista de produtos de cada comprador (uma vez)
+  const sets = []; const todos = new Set();
+  for (const c of compradores) {
+    const filtro = await filtroProdutosComprador(empresaId, c.id); if (!filtro) continue;
+    const cl = clausulaProdutos(filtro, 'p');
+    const rows = await erpQuery(`SELECT p.id FROM produto p WHERE p.status='A' AND ${cl.expr}`, cl.params);
+    const ids = new Set(rows.map(r => Number(r.id))); if (!ids.size) continue;
+    sets.push({ id: c.id, nome: c.nome, ids }); ids.forEach(id => todos.add(id));
+  }
+  if (!todos.size) return { erp: true, compradores: [], meses: [] };
+  // 2) janela mensal (passado + mês atual) e soma por produto/mês das NFs que geraram conta a pagar
+  const h = new Date(); const y = h.getFullYear(), m = h.getMonth();
+  const iso1 = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+  const ini = iso1(new Date(y, m - nHist, 1)), fim = iso1(new Date(y, m + 1, 1));
+  const planoFiltro = planoId ? 'AND cp.planocontasid = $4' : '';
+  const pIdx = planoId ? 5 : 4;
+  const params = planoId ? [unis, ini, fim, Number(planoId), [...todos]] : [unis, ini, fim, [...todos]];
+  const rows = await erpQuery(`
+    SELECT em.produtoid, to_char(date_trunc('month', cp.datavencimento),'YYYY-MM') mes, sum(ii.valortotal)::float8 valor
+    FROM contapagar cp
+      JOIN notafiscalcontapagar ncp ON ncp.contapagarid = cp.id
+      JOIN itemnotafiscal ii ON ii.notafiscalid = ncp.notafiscalid
+      JOIN embalagem em ON em.id = ii.embalagemid
+    WHERE cp.unidadenegocioid = ANY($1::bigint[]) AND cp.status<>'C'
+      AND cp.datavencimento >= $2::date AND cp.datavencimento < $3::date ${planoFiltro}
+      AND em.produtoid = ANY($${pIdx}::bigint[])
+    GROUP BY 1,2`, params);
+  const MN = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const meses = [];
+  for (let k = -nHist; k <= 0; k++) { const dt = new Date(y, m + k, 1); meses.push({ ym: `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`, label: MN[dt.getMonth()] + '/' + String(dt.getFullYear()).slice(2) }); }
+  const prodTo = new Map(); for (const sc of sets) for (const id of sc.ids) if (!prodTo.has(id)) prodTo.set(id, sc.id);
+  const acc = {};
+  for (const r of rows) { const cid = prodTo.get(Number(r.produtoid)); if (!cid) continue; (acc[cid] = acc[cid] || {}); acc[cid][r.mes] = (acc[cid][r.mes] || 0) + (Number(r.valor) || 0); }
+  const out = sets.map(sc => {
+    const serie = meses.map(me => Math.round((acc[sc.id] || {})[me.ym] || 0));
+    const total = serie.reduce((a, b) => a + b, 0);
+    const atual = serie[serie.length - 1] || 0;
+    const ant = serie.slice(0, -1); const media = ant.length ? ant.reduce((a, b) => a + b, 0) / ant.length : 0;
+    const variacaoPct = media ? Math.round(((atual - media) / media) * 1000) / 10 : null;
+    return { id: sc.id, nome: sc.nome, serie, total, atual, media: Math.round(media), variacaoPct };
+  }).filter(c => c.total > 0).sort((a, b) => (b.variacaoPct == null ? -999 : b.variacaoPct) - (a.variacaoPct == null ? -999 : a.variacaoPct));
+  return { erp: true, planoId: planoId ? Number(planoId) : null, meses, compradores: out };
+}
+
+module.exports = { dfcDespesas, lancamentosPlano, reajusteDespesas, fluxoCaixa, lancamentosGrupo, lancamentosLinha, lancamentosManuais, dre, confrontoDreDfc, representatividade, getBenchmark, setBenchmark, vendaPorColaborador, contasPagarAberto, lancamentosSemPlano, creditosDevolucao, planosContasPagar, evolucaoContasPagar, contasPagarPorComprador };

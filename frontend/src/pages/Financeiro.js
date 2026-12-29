@@ -495,25 +495,73 @@ function EvolucaoContasPagar({ API, loja }) {
   const [plano, setPlano] = useState('');
   const [d, setD] = useState(null);
   const [erro, setErro] = useState('');
+  const [verComp, setVerComp] = useState(false);
+  const [comp, setComp] = useState(null);   // null=não carregado, {}=carregando/erro
   const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
   useEffect(() => { API.get('/financeiro/planos-contas', { params: loja ? { loja } : {} }).then(r => setPlanos(r.data.planos || [])).catch(() => {}); }, [API, loja]);
   useEffect(() => {
-    setD(null); setErro('');
+    setD(null); setErro(''); setComp(null);
     API.get('/financeiro/contas-pagar-evolucao', { params: { loja: loja || undefined, plano: plano || undefined } })
       .then(r => { if (r.data.erro && !r.data.serie) setErro(r.data.erro); else setD(r.data); })
       .catch(e => setErro(e.response?.data?.erro || 'Falha.'));
   }, [API, loja, plano]);
+  useEffect(() => {
+    if (!verComp || comp) return;
+    setComp({ carregando: 1 });
+    API.get('/financeiro/contas-pagar-por-comprador', { params: { loja: loja || undefined, plano: plano || undefined } })
+      .then(r => setComp(r.data || {})).catch(e => setComp({ erro: e.response?.data?.erro || 'Falha.' }));
+  }, [verComp, comp, API, loja, plano]);
 
   const box = { background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px', marginBottom: 14 };
   const sel = (
-    <select value={plano} onChange={e => setPlano(e.target.value)} style={{ ...s.inp, padding: '4px 6px', fontSize: 12, maxWidth: 280, marginLeft: 'auto' }}>
+    <select value={plano} onChange={e => setPlano(e.target.value)} style={{ ...s.inp, padding: '4px 6px', fontSize: 12, maxWidth: 280 }}>
       <option value="">📋 Todos os planos (total)</option>
       {planos.map(p => <option key={p.id} value={p.id}>{p.grupo && p.grupo !== 'Outros' ? p.grupo + ' · ' : ''}{p.nome}</option>)}
     </select>
   );
-  const head = (<div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}><div style={{ fontSize: 13, fontWeight: 700 }}>📈 Evolução das contas a pagar</div>{sel}</div>);
-  if (erro) return <div style={box}>{head}<div style={{ color: '#C0392B', fontSize: 12 }}>⚠️ {erro}</div></div>;
-  if (!d) return <div style={box}>{head}<div style={{ fontSize: 12, color: '#999' }}>Carregando…</div></div>;
+  const head = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+      <div style={{ fontSize: 13, fontWeight: 700 }}>📈 Evolução das contas a pagar</div>
+      <button onClick={() => setVerComp(v => !v)} style={{ marginLeft: 'auto', border: '1px solid ' + (verComp ? '#0E7C5A' : '#d9e2ec'), background: verComp ? '#0E7C5A' : '#fff', color: verComp ? '#fff' : '#334', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>👥 Por comprador</button>
+      {sel}
+    </div>
+  );
+  const tabComprador = () => {
+    if (!verComp) return null;
+    if (!comp || comp.carregando) return <div style={{ fontSize: 12, color: '#999', marginTop: 10 }}>Carregando por comprador…</div>;
+    if (comp.erro) return <div style={{ fontSize: 12, color: '#C0392B', marginTop: 10 }}>⚠️ {comp.erro}</div>;
+    if (comp.semComprador) return <div style={{ fontSize: 12, color: '#999', marginTop: 10 }}>Nenhum comprador com grupos vinculados. Vincule na aba ⚙️ Grupos por comprador (Compras).</div>;
+    const lista = comp.compradores || [];
+    if (!lista.length) return <div style={{ fontSize: 12, color: '#999', marginTop: 10 }}>Sem contas a pagar atribuíveis a comprador neste plano/período (planos de despesa que não vêm de NF de compra não têm comprador).</div>;
+    const thc = { textAlign: 'right', padding: '5px 8px', fontSize: 10.5, color: '#64748b', fontWeight: 700, textTransform: 'uppercase', borderBottom: '1px solid #e5e7eb', whiteSpace: 'nowrap' };
+    const tdc = { padding: '5px 8px', fontSize: 12, borderBottom: '1px solid #f3f4f6', textAlign: 'right', whiteSpace: 'nowrap' };
+    return (
+      <div style={{ marginTop: 12, overflowX: 'auto' }}>
+        <div style={{ fontSize: 11.5, color: '#475569', fontWeight: 700, marginBottom: 4 }}>👥 Contas a pagar por comprador — ordenado por quem mais variou (mês atual × média dos anteriores)</div>
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 520 }}>
+          <thead><tr>
+            <th style={{ ...thc, textAlign: 'left' }}>Comprador</th>
+            {(comp.meses || []).map(me => <th key={me.ym} style={thc}>{me.label}</th>)}
+            <th style={thc}>Variação</th>
+          </tr></thead>
+          <tbody>
+            {lista.map(c => (
+              <tr key={c.id}>
+                <td style={{ ...tdc, textAlign: 'left', fontWeight: 600 }}>{c.nome}</td>
+                {c.serie.map((v, i) => <td key={i} style={{ ...tdc, color: i === c.serie.length - 1 ? '#111' : '#64748b' }}>{brl(v)}</td>)}
+                <td style={{ ...tdc, fontWeight: 700, color: c.variacaoPct == null ? '#999' : c.variacaoPct >= 0 ? '#C0392B' : '#1E874B' }}>
+                  {c.variacaoPct == null ? '—' : (c.variacaoPct >= 0 ? '▲ +' : '▼ ') + c.variacaoPct + '%'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div style={{ fontSize: 10.5, color: '#999', marginTop: 4 }}>Base: valor dos itens da NF que originou cada conta a pagar (via vínculo NF↔conta), atribuído ao comprador dono do produto. ▲ vermelho = subiu · ▼ verde = caiu.</div>
+      </div>
+    );
+  };
+  if (erro) return <div style={box}>{head}<div style={{ color: '#C0392B', fontSize: 12 }}>⚠️ {erro}</div>{tabComprador()}</div>;
+  if (!d) return <div style={box}>{head}<div style={{ fontSize: 12, color: '#999' }}>Carregando…</div>{tabComprador()}</div>;
 
   const serie = d.serie || [];
   const W = 1180, H = 210, padL = 8, padR = 8, padT = 16, padB = 36;
@@ -556,6 +604,7 @@ function EvolucaoContasPagar({ API, loja }) {
         </svg>
       </div>
       <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Barras cheias = meses realizados; tracejadas = a vencer (por data de vencimento). Filtre por plano de contas no seletor. 📉 verde = caiu · 📈 vermelho = subiu.</div>
+      {tabComprador()}
     </div>
   );
 }
