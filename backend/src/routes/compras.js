@@ -368,7 +368,7 @@ router.get('/ruptura-export', async (req, res) => {
 
 // ── Evolução do estoque: cresceu/diminuiu + qual linha impacta (gráfico) ──
 router.get('/estoque-evolucao', compCache, async (req, res) => {
-  try { res.json(await evolucaoEstoque(req.usuario.empresa_id, { lojaId: req.query.loja || undefined, compradorId: req.query.comprador || undefined, meses: Number(req.query.meses) || 6 })); }
+  try { res.json(await evolucaoEstoque(req.usuario.empresa_id, { lojaId: req.query.loja || undefined, compradorId: req.query.comprador || undefined, grupoId: req.query.grupo || undefined, meses: Number(req.query.meses) || 6 })); }
   catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
 });
 

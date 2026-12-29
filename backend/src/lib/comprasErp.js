@@ -61,6 +61,21 @@ async function filtroProdutosComprador(empresaId, compradorId) {
   return f;
 }
 
+// Mesmo filtro de produtos, mas para UM grupo de compra avulso (sem passar por comprador). Joe 2026-12-29.
+// Retorna { fabricantes, produtos, classificacoes, fornecedores, excluir } ou null se o grupo não tem itens.
+async function filtroProdutosGrupo(grupoId) {
+  if (!grupoId || !habilitado()) return null;
+  const f = { fabricantes: [], produtos: [], classificacoes: [], fornecedores: [], excluir: [] };
+  const itens = await erpQuery(`SELECT produtoid, fabricanteid, classificacaoid, desconsiderar FROM grupocompraitem WHERE grupocompraid = $1`, [Number(grupoId)]);
+  for (const it of itens) {
+    if (it.desconsiderar && it.produtoid) { f.excluir.push(Number(it.produtoid)); continue; }
+    if (it.produtoid) f.produtos.push(Number(it.produtoid));
+    else if (it.fabricanteid) f.fabricantes.push(Number(it.fabricanteid));
+    else if (it.classificacaoid) f.classificacoes.push(Number(it.classificacaoid));
+  }
+  return (f.produtos.length || f.fabricantes.length || f.classificacoes.length) ? f : null;
+}
+
 // Monta uma cláusula SQL (e params) que seleciona os produtoids do comprador. Base p/ indicadores.
 // Retorna { where, params } para usar como: WHERE produto.id IN (SELECT ... ) — aqui devolvemos a
 // expressão booleana sobre um alias de produto `p`.
@@ -224,4 +239,4 @@ async function itensPedidoTransferencia(pedidoId) {
   return { erp: true, itens: rows.map(r => ({ id: Number(r.id), descricao: r.descricao, ean: r.ean || null, qtd: Number(r.qtd) || 0, valor: Number(r.valor) || 0 })), total: rows.reduce((a, r) => a + (Number(r.valor) || 0), 0) };
 }
 
-module.exports = { listarGruposCompra, listarClassificacoes, filtroProdutosComprador, clausulaProdutos, transferenciasPendentes, itensTransferencia, pedidosTransferenciaPendentes, itensPedidoTransferencia };
+module.exports = { listarGruposCompra, listarClassificacoes, filtroProdutosComprador, filtroProdutosGrupo, clausulaProdutos, transferenciasPendentes, itensTransferencia, pedidosTransferenciaPendentes, itensPedidoTransferencia };

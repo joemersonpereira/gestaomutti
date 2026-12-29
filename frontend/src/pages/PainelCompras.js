@@ -1144,17 +1144,32 @@ function MetasInline({ API, gestao, chaves, onSaved, comprador, compradorNome })
 // Painel de evolução do estoque: gráfico de nível (cresceu/diminuiu) + variação mensal + linhas que impactam.
 function EvolucaoEstoque({ API, loja, comprador }) {
   const [meses, setMeses] = useState(6);
+  const [grupo, setGrupo] = useState('');
+  const [grupos, setGrupos] = useState([]);
   const [d, setD] = useState(null);
   const [erro, setErro] = useState('');
+  const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  useEffect(() => { API.get('/compras/grupos-erp').then(r => setGrupos(r.data.grupos || [])).catch(() => {}); }, [API]);
   useEffect(() => {
     setD(null); setErro('');
-    API.get('/compras/estoque-evolucao', { params: { loja: loja || undefined, comprador: comprador || undefined, meses } })
-      .then(r => { if (r.data.erro) setErro(r.data.erro); else setD(r.data); }).catch(e => setErro(e.response?.data?.erro || 'Falha.'));
-  }, [API, loja, comprador, meses]);
+    API.get('/compras/estoque-evolucao', { params: { loja: loja || undefined, comprador: comprador || undefined, grupo: grupo || undefined, meses } })
+      .then(r => { if (r.data.erro && !r.data.serie) setErro(r.data.erro); else setD(r.data); }).catch(e => setErro(e.response?.data?.erro || 'Falha.'));
+  }, [API, loja, comprador, grupo, meses]);
 
   const box = { marginTop: 14, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px' };
-  if (erro) return <div style={box}><div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>📊 Evolução do estoque</div><div style={{ color: CORES.vermelho, fontSize: 12 }}>⚠️ {erro}</div></div>;
-  if (!d) return <div style={box}><div style={{ fontSize: 13, fontWeight: 700 }}>📊 Evolução do estoque</div><div style={{ fontSize: 12, color: '#999', marginTop: 6 }}>Carregando…</div></div>;
+  const ctrls = (
+    <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+      <select value={grupo} onChange={e => setGrupo(e.target.value)} title="Filtrar o gráfico por grupo de compra" style={{ ...s.inp, padding: '4px 6px', fontSize: 12, maxWidth: 200 }}>
+        <option value="">🗂️ Todos os grupos</option>
+        {grupos.map(g => <option key={g.id} value={g.id}>{g.nome}</option>)}
+      </select>
+      <select value={meses} onChange={e => setMeses(Number(e.target.value))} style={{ ...s.inp, padding: '4px 6px', fontSize: 12 }}>
+        {[3, 6, 12].map(m => <option key={m} value={m}>{m} meses</option>)}
+      </select>
+    </div>
+  );
+  if (erro) return <div style={box}><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><div style={{ fontSize: 13, fontWeight: 700 }}>📊 Evolução do estoque</div>{ctrls}</div><div style={{ color: CORES.vermelho, fontSize: 12, marginTop: 6 }}>⚠️ {erro}</div></div>;
+  if (!d) return <div style={box}><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}><div style={{ fontSize: 13, fontWeight: 700 }}>📊 Evolução do estoque</div>{ctrls}</div><div style={{ fontSize: 12, color: '#999', marginTop: 6 }}>Carregando…</div></div>;
 
   const serie = d.serie || [];
   const cresceu = d.netPeriodo >= 0;
@@ -1185,10 +1200,13 @@ function EvolucaoEstoque({ API, loja, comprador }) {
           {d.variacaoPct != null && <span style={{ color: corTend }}> ({cresceu ? '+' : ''}{d.variacaoPct}%)</span>}
           <span style={{ color: '#999' }}> em {d.meses} meses · hoje <b>{brl(d.valorAtual)}</b></span>
         </div>
-        <select value={meses} onChange={e => setMeses(Number(e.target.value))} style={{ ...s.inp, padding: '4px 6px', fontSize: 12, marginLeft: 'auto' }}>
-          {[3, 6, 12].map(m => <option key={m} value={m}>{m} meses</option>)}
-        </select>
+        {ctrls}
       </div>
+      {d.cache && d.cache.atualizado_em && (
+        <div style={{ fontSize: 10.5, color: d.cache.stale ? '#8A6D3B' : '#9aa', marginTop: -4, marginBottom: 6 }}>
+          {d.cache.stale ? '📸 ERP fora — mostrando o salvo · ' : '🕒 '}última atualização: <b>{fmtAt(d.cache.atualizado_em)}</b>
+        </div>
+      )}
 
       <div style={{ overflowX: 'auto' }}>
         <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 380, height: 'auto', display: 'block' }}>
