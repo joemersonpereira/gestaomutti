@@ -489,6 +489,77 @@ const CP_CONFIG = {
     ],
   },
 };
+// Evolução mensal das contas a pagar (passado realizado + a vencer), filtrável por plano de contas. Joe 2026-12-29.
+function EvolucaoContasPagar({ API, loja }) {
+  const [planos, setPlanos] = useState([]);
+  const [plano, setPlano] = useState('');
+  const [d, setD] = useState(null);
+  const [erro, setErro] = useState('');
+  const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  useEffect(() => { API.get('/financeiro/planos-contas', { params: loja ? { loja } : {} }).then(r => setPlanos(r.data.planos || [])).catch(() => {}); }, [API, loja]);
+  useEffect(() => {
+    setD(null); setErro('');
+    API.get('/financeiro/contas-pagar-evolucao', { params: { loja: loja || undefined, plano: plano || undefined } })
+      .then(r => { if (r.data.erro && !r.data.serie) setErro(r.data.erro); else setD(r.data); })
+      .catch(e => setErro(e.response?.data?.erro || 'Falha.'));
+  }, [API, loja, plano]);
+
+  const box = { background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px', marginBottom: 14 };
+  const sel = (
+    <select value={plano} onChange={e => setPlano(e.target.value)} style={{ ...s.inp, padding: '4px 6px', fontSize: 12, maxWidth: 280, marginLeft: 'auto' }}>
+      <option value="">📋 Todos os planos (total)</option>
+      {planos.map(p => <option key={p.id} value={p.id}>{p.grupo && p.grupo !== 'Outros' ? p.grupo + ' · ' : ''}{p.nome}</option>)}
+    </select>
+  );
+  const head = (<div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}><div style={{ fontSize: 13, fontWeight: 700 }}>📈 Evolução das contas a pagar</div>{sel}</div>);
+  if (erro) return <div style={box}>{head}<div style={{ color: '#C0392B', fontSize: 12 }}>⚠️ {erro}</div></div>;
+  if (!d) return <div style={box}>{head}<div style={{ fontSize: 12, color: '#999' }}>Carregando…</div></div>;
+
+  const serie = d.serie || [];
+  const W = 1180, H = 210, padL = 8, padR = 8, padT = 16, padB = 36;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const maxV = Math.max(1, ...serie.map(x => x.valor));
+  const bw = serie.length ? iw / serie.length : iw;
+  const xC = i => padL + bw * i + bw / 2;
+  const zeroY = padT + ih;
+  const barH = v => (v / maxV) * ih;
+  const cresceu = d.variacaoPct != null && d.variacaoPct >= 0;
+  const corTend = cresceu ? '#C0392B' : '#1E874B'; // pagar MAIS = vermelho (ruim); menos = verde
+
+  return (
+    <div style={box}>
+      {head}
+      <div style={{ fontSize: 12.5, marginBottom: 6 }}>
+        Mês atual <b>{brl(d.atualValor)}</b>
+        {d.variacaoPct != null && <span style={{ color: corTend }}> ({cresceu ? '+' : ''}{d.variacaoPct}% vs média dos meses anteriores · {brl(d.mediaPassado)})</span>}
+      </div>
+      {d.cache && d.cache.atualizado_em && (
+        <div style={{ fontSize: 10.5, color: d.cache.stale ? '#8A6D3B' : '#9aa', marginBottom: 6 }}>
+          {d.cache.stale ? '📸 ERP fora — mostrando o salvo · ' : '🕒 '}última atualização: <b>{fmtAt(d.cache.atualizado_em)}</b>
+        </div>
+      )}
+      <div style={{ overflowX: 'auto' }}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 420, height: 'auto', display: 'block' }}>
+          <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#eee" />
+          {serie.map((p, i) => {
+            const hh = barH(p.valor);
+            return (
+              <g key={i}>
+                <rect x={xC(i) - bw * 0.3} y={zeroY - hh} width={bw * 0.6} height={hh} rx={2}
+                  fill={p.futuro ? '#E2E8F0' : '#9FB7D6'} stroke={p.futuro ? '#94A3B8' : '#6E93C0'} strokeDasharray={p.futuro ? '3 2' : '0'} />
+                <text x={xC(i)} y={zeroY - hh - 4} textAnchor="middle" fontSize={10} fill="#555">{Math.round(p.valor / 1000)}k</text>
+                <text x={xC(i)} y={H - 18} textAnchor="middle" fontSize={11} fill={p.futuro ? '#94A3B8' : '#555'}>{p.mesLabel}</text>
+                {p.futuro && <text x={xC(i)} y={H - 5} textAnchor="middle" fontSize={9} fill="#94A3B8">a vencer</text>}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Barras cheias = meses realizados; tracejadas = a vencer (por data de vencimento). Filtre por plano de contas no seletor. 📉 verde = caiu · 📈 vermelho = subiu.</div>
+    </div>
+  );
+}
+
 function ContasPagarSecao({ API, loja, tipo }) {
   const cfg = CP_CONFIG[tipo] || CP_CONFIG.aberto;
   const [d, setD] = useState(null);
@@ -496,6 +567,8 @@ function ContasPagarSecao({ API, loja, tipo }) {
   const th = { textAlign: 'left', padding: '7px 8px', background: '#f8fafc', color: '#475569', fontWeight: 600, fontSize: 11, textTransform: 'uppercase', borderBottom: '1px solid #e5e7eb', whiteSpace: 'nowrap' };
   const td = { padding: '6px 8px', borderBottom: '1px solid #f1f5f9' };
   return (
+    <>
+    {tipo === 'aberto' && <EvolucaoContasPagar API={API} loja={loja} />}
     <div style={s.card}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6, flexWrap: 'wrap', gap: 8 }}>
         <div style={{ fontSize: 15, fontWeight: 700 }}>{cfg.titulo}</div>
@@ -514,6 +587,7 @@ function ContasPagarSecao({ API, loja, tipo }) {
         </div>
       )}
     </div>
+    </>
   );
 }
 

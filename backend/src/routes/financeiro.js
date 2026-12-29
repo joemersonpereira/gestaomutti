@@ -4,7 +4,7 @@ const router = express.Router();
 const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
 const { lojasEmpresa } = require('../lib/escopoCompras');
-const { dfcDespesas, lancamentosPlano, reajusteDespesas, fluxoCaixa, lancamentosGrupo, lancamentosLinha, lancamentosManuais, dre, confrontoDreDfc, representatividade, setBenchmark, vendaPorColaborador, contasPagarAberto, lancamentosSemPlano, creditosDevolucao } = require('../lib/financeiroErp');
+const { dfcDespesas, lancamentosPlano, reajusteDespesas, fluxoCaixa, lancamentosGrupo, lancamentosLinha, lancamentosManuais, dre, confrontoDreDfc, representatividade, setBenchmark, vendaPorColaborador, contasPagarAberto, lancamentosSemPlano, creditosDevolucao, planosContasPagar, evolucaoContasPagar } = require('../lib/financeiroErp');
 const { getOrcamento, salvar: salvarOrc, gerar: gerarOrc, distribuirGrupo, getRateio, setRateio, ratear } = require('../lib/orcamentoFinanceiro');
 const dfcImport = require('../lib/dfcImport');
 
@@ -264,6 +264,14 @@ router.get('/lancamentos-sem-plano', async (req, res) => {
 });
 router.get('/creditos-devolucao', async (req, res) => {
   try { res.json(await creditosDevolucao(req.usuario.empresa_id, { lojaId: req.query.loja })); } catch (e) { res.status(502).json({ erro: 'ERP: ' + e.message }); }
+});
+// Contas a pagar: planos p/ o seletor + evolução mensal (passado + a vencer) por plano.
+router.get('/planos-contas', async (req, res) => {
+  try { res.json(await planosContasPagar(req.usuario.empresa_id, { lojaId: req.query.loja || undefined })); } catch (e) { res.status(502).json({ erro: 'ERP: ' + e.message }); }
+});
+router.get('/contas-pagar-evolucao', async (req, res) => {
+  try { res.json(await evolucaoContasPagar(req.usuario.empresa_id, { planoId: req.query.plano || undefined, lojaId: req.query.loja || undefined, nHist: Number(req.query.hist) || 6, nProj: Number(req.query.proj) || 3 })); }
+  catch (e) { res.status(502).json({ erro: 'ERP: ' + e.message }); }
 });
 
 // Comparativo de LOJAS (Eficiência de loja): faturamento × colaboradores, CMV%, margem, resultado líquido.

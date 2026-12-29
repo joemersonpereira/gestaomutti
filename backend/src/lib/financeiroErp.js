@@ -784,4 +784,58 @@ async function creditosDevolucao(empresaId, { lojaId, limite = 600 } = {}) {
   return { erp: true, itens, total, qtd: rows.length };
 }
 
-module.exports = { dfcDespesas, lancamentosPlano, reajusteDespesas, fluxoCaixa, lancamentosGrupo, lancamentosLinha, lancamentosManuais, dre, confrontoDreDfc, representatividade, getBenchmark, setBenchmark, vendaPorColaborador, contasPagarAberto, lancamentosSemPlano, creditosDevolucao };
+// Planos de contas que aparecem em contapagar (p/ o seletor da evolução). Joe 2026-12-29.
+async function planosContasPagar(empresaId, { lojaId } = {}) {
+  if (!habilitado()) return { erp: true, planos: [] };
+  const unis = unisEmpresa(empresaId, lojaId); if (!unis.length) return { erp: true, planos: [] };
+  const rows = await erpQuery(`
+    SELECT pl.id, pl.nome, split_part(pl.caminho,' > ',2) grupo
+    FROM planocontas pl
+    WHERE EXISTS (SELECT 1 FROM contapagar cp WHERE cp.planocontasid = pl.id
+                    AND cp.unidadenegocioid = ANY($1::bigint[]) AND cp.status<>'C')
+    ORDER BY grupo NULLS LAST, pl.nome`, [unis]);
+  return { erp: true, planos: rows.map(r => ({ id: Number(r.id), nome: r.nome, grupo: r.grupo || 'Outros' })) };
+}
+
+// Evolução mensal das CONTAS A PAGAR (por datavencimento), passado + a vencer, filtrável por plano.
+// Mês < atual = realizado; mês atual em diante = a vencer (previsto). Joe 2026-12-29.
+async function evolucaoContasPagar(empresaId, { planoId, lojaId, nHist = 6, nProj = 3 } = {}) {
+  if (!habilitado()) return { erp: false };
+  const unis = unisEmpresa(empresaId, lojaId); if (!unis.length) return { erp: true, erro: 'Nenhuma loja vinculada ao ERP.' };
+  nHist = Math.min(18, Math.max(3, Number(nHist) || 6));
+  nProj = Math.min(12, Math.max(0, Number(nProj) || 3));
+  const h = new Date(); const y = h.getFullYear(), m = h.getMonth();
+  const iso1 = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+  const ini = iso1(new Date(y, m - nHist, 1)), fim = iso1(new Date(y, m + nProj + 1, 1));
+  const atualYM = `${y}-${String(m + 1).padStart(2, '0')}`;
+  const planoFiltro = planoId ? 'AND cp.planocontasid = $4' : '';
+  const params = planoId ? [unis, ini, fim, Number(planoId)] : [unis, ini, fim];
+  const rows = await erpQuery(`
+    SELECT to_char(date_trunc('month', cp.datavencimento),'YYYY-MM') mes,
+      sum(cp.valor)::float8 valor,
+      sum(cp.valor) FILTER (WHERE cp.pgtocontapagarid IS NOT NULL)::float8 pago,
+      sum(cp.valor) FILTER (WHERE cp.pgtocontapagarid IS NULL)::float8 aberto
+    FROM contapagar cp
+    WHERE cp.unidadenegocioid = ANY($1::bigint[]) AND cp.status<>'C'
+      AND cp.datavencimento >= $2::date AND cp.datavencimento < $3::date ${planoFiltro}
+    GROUP BY 1 ORDER BY 1`, params);
+  const porMes = new Map(rows.map(r => [r.mes, r]));
+  const MN = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const serie = [];
+  for (let k = -nHist; k <= nProj; k++) {
+    const dt = new Date(y, m + k, 1);
+    const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    const r = porMes.get(ym) || {};
+    serie.push({ mes: ym, mesLabel: MN[dt.getMonth()] + '/' + String(dt.getFullYear()).slice(2),
+      valor: Math.round(Number(r.valor) || 0), pago: Math.round(Number(r.pago) || 0), aberto: Math.round(Number(r.aberto) || 0),
+      futuro: ym >= atualYM });
+  }
+  const passados = serie.filter(sp => sp.mes < atualYM);
+  const mediaPassado = passados.length ? Math.round(passados.reduce((a, sp) => a + sp.valor, 0) / passados.length) : 0;
+  const atual = serie.find(sp => sp.mes === atualYM);
+  const atualValor = atual ? atual.valor : 0;
+  const variacaoPct = mediaPassado ? Math.round(((atualValor - mediaPassado) / mediaPassado) * 1000) / 10 : null;
+  return { erp: true, planoId: planoId ? Number(planoId) : null, nHist, nProj, atualYM, mediaPassado, atualValor, variacaoPct, serie };
+}
+
+module.exports = { dfcDespesas, lancamentosPlano, reajusteDespesas, fluxoCaixa, lancamentosGrupo, lancamentosLinha, lancamentosManuais, dre, confrontoDreDfc, representatividade, getBenchmark, setBenchmark, vendaPorColaborador, contasPagarAberto, lancamentosSemPlano, creditosDevolucao, planosContasPagar, evolucaoContasPagar };
