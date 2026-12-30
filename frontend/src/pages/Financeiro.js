@@ -519,10 +519,22 @@ function EvolucaoContasPagar({ API, loja }) {
       {planos.map(p => <option key={p.id} value={p.id}>{p.grupo && p.grupo !== 'Outros' ? p.grupo + ' · ' : ''}{p.nome}</option>)}
     </select>
   );
+  const recarregar = () => {
+    setD(null); setErro('');
+    API.get('/financeiro/contas-pagar-evolucao', { params: { loja: loja || undefined, plano: plano || undefined, forcar: 1 } })
+      .then(r => { if (r.data.erro && !r.data.serie) setErro(r.data.erro); else setD(r.data); })
+      .catch(e => setErro(e.response?.data?.erro || 'Falha.'));
+    if (verComp) {
+      setComp({ carregando: 1 });
+      API.get('/financeiro/contas-pagar-por-comprador', { params: { loja: loja || undefined, plano: plano || undefined, forcar: 1 } })
+        .then(r => setComp(r.data || {})).catch(e => setComp({ erro: e.response?.data?.erro || 'Falha.' }));
+    }
+  };
   const head = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
       <div style={{ fontSize: 13, fontWeight: 700 }}>📈 Evolução das contas a pagar</div>
-      <button onClick={() => setVerComp(v => !v)} style={{ marginLeft: 'auto', border: '1px solid ' + (verComp ? '#0E7C5A' : '#d9e2ec'), background: verComp ? '#0E7C5A' : '#fff', color: verComp ? '#fff' : '#334', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>👥 Por comprador</button>
+      <button onClick={recarregar} title="Ignora o salvo e puxa de novo do ERP (atualiza meses fechados que ficaram no cache)" style={{ marginLeft: 'auto', border: '1px solid #d9e2ec', background: '#fff', color: '#334', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>🔄 Atualizar (ignorar salvo)</button>
+      <button onClick={() => setVerComp(v => !v)} style={{ border: '1px solid ' + (verComp ? '#0E7C5A' : '#d9e2ec'), background: verComp ? '#0E7C5A' : '#fff', color: verComp ? '#fff' : '#334', borderRadius: 8, padding: '4px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>👥 Por comprador</button>
       {sel}
     </div>
   );
@@ -556,7 +568,7 @@ function EvolucaoContasPagar({ API, loja }) {
             ))}
           </tbody>
         </table>
-        <div style={{ fontSize: 10.5, color: '#999', marginTop: 4 }}>Base: valor dos itens da NF que originou cada conta a pagar (via vínculo NF↔conta), atribuído ao comprador dono do produto. ▲ vermelho = subiu · ▼ verde = caiu.</div>
+        <div style={{ fontSize: 10.5, color: '#999', marginTop: 4 }}>Base: valor REAL de cada conta a pagar (por vencimento), rateado entre os compradores pela fatia de cada um nos itens da NF — a soma dos compradores nunca passa do total do mês. ▲ vermelho = subiu · ▼ verde = caiu.</div>
       </div>
     );
   };

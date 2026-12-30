@@ -1252,17 +1252,8 @@ function EvolucaoEstoque({ API, loja, comprador }) {
       </div>
       <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Linha azul = valor do estoque a custo ao fim de cada mês. Barras = variação do mês (verde entrou mais do que saiu, vermelho saiu mais).</div>
 
-      {/* Linhas que puxam pra cima / pra baixo */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14, marginTop: 12 }}>
-        <LinhasImpacto titulo="🔺 Puxando o estoque pra cima" itens={d.subindo} max={maxLinha} cor={CORES.verde} onPick={abrirDrill} ativa={drill?.linha} />
-        <LinhasImpacto titulo="🔻 Puxando o estoque pra baixo" itens={d.caindo} max={maxLinha} cor={CORES.vermelho} onPick={abrirDrill} ativa={drill?.linha} />
-      </div>
-      <div style={{ fontSize: 10.5, color: '#bbb', marginTop: 6 }}>💡 Clique numa linha para abrir o detalhe por produto, fornecedor e classificação nível 3.</div>
-
-      {drill && <DrillEstoque drill={drill} onTrocar={(por) => abrirDrill(drill.linha, por)} onFechar={() => setDrill(null)} />}
-
-      {/* Evolução por curva ABCD */}
-      <div style={{ marginTop: 14, borderTop: '1px dashed #e5e5e5', paddingTop: 10 }}>
+      {/* Evolução por curva ABCD — logo abaixo do gráfico principal */}
+      <div style={{ marginTop: 12, borderTop: '1px dashed #e5e5e5', paddingTop: 10 }}>
         <button onClick={() => setVerCurva(v => !v)} style={{ ...s.btn, background: verCurva ? CORES.verde : '#fff', color: verCurva ? '#fff' : '#333', border: '1px solid ' + (verCurva ? CORES.verde : '#ccc'), fontSize: 12, padding: '5px 10px', cursor: 'pointer' }}>
           📈 Evolução por curva (ABCD) {verCurva ? '▲' : '▼'}
         </button>
@@ -1270,47 +1261,70 @@ function EvolucaoEstoque({ API, loja, comprador }) {
         {verCurva && curvaD?.erro && <div style={{ fontSize: 12, color: CORES.vermelho, marginTop: 8 }}>{curvaD.erro}</div>}
         {verCurva && curvaD?.dados?.curvas && <CurvaChart d={curvaD.dados} />}
       </div>
+
+      {/* Linhas que puxam pra cima / pra baixo */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14, marginTop: 14 }}>
+        <LinhasImpacto titulo="🔺 Puxando o estoque pra cima" itens={d.subindo} max={maxLinha} cor={CORES.verde} onPick={abrirDrill} ativa={drill?.linha} />
+        <LinhasImpacto titulo="🔻 Puxando o estoque pra baixo" itens={d.caindo} max={maxLinha} cor={CORES.vermelho} onPick={abrirDrill} ativa={drill?.linha} />
+      </div>
+      <div style={{ fontSize: 10.5, color: '#bbb', marginTop: 6 }}>💡 Clique numa linha para abrir o detalhe por produto, fornecedor e classificação nível 3.</div>
+
+      {drill && <DrillEstoque drill={drill} onTrocar={(por) => abrirDrill(drill.linha, por)} onFechar={() => setDrill(null)} />}
     </div>
   );
 }
 
-// Evolução do nível de estoque (a custo) por curva ABCD — 4 linhas (A/B/C/D) mês a mês.
+// Composição do estoque (a custo) por curva ABCD — barras empilhadas, mês a mês.
 function CurvaChart({ d }) {
-  const curvas = (d.curvas || []).filter(c => c.valorAtual > 0 || c.serie.some(p => p.nivelFim > 0));
-  const labels = (d.curvas[0]?.serie || []).map(p => p.mesLabel);
-  const fmtK = v => v >= 1e6 ? 'R$ ' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? 'R$ ' + Math.round(v / 1e3) + 'k' : 'R$ ' + Math.round(v);
-  const W = 560, H = 190, pL = 56, pR = 12, pT = 12, pB = 22;
-  const todos = curvas.flatMap(c => c.serie.map(p => p.nivelFim));
-  const max = Math.max(1, ...todos), min = Math.min(0, ...todos);
+  const ordem = ['A', 'B', 'C', 'D'];
+  const curvas = ordem.map(k => (d.curvas || []).find(c => c.curva === k)).filter(Boolean);
+  const labels = (curvas[0]?.serie || []).map(p => p.mesLabel);
   const n = labels.length;
-  const x = i => pL + (n <= 1 ? 0 : (i * (W - pL - pR)) / (n - 1));
-  const y = v => pT + (H - pT - pB) * (1 - (v - min) / (max - min || 1));
+  const fmtK = v => (v < 0 ? '-' : '') + (Math.abs(v) >= 1e6 ? 'R$ ' + (Math.abs(v) / 1e6).toFixed(1) + 'M' : Math.abs(v) >= 1e3 ? 'R$ ' + Math.round(Math.abs(v) / 1e3) + 'k' : 'R$ ' + Math.round(Math.abs(v)));
   const NOME = { A: 'A — giro alto', B: 'B — médio', C: 'C — baixo', D: 'D — parado (sem giro 90d)' };
+  // total empilhado por mês (nível de cada curva ao fim do mês)
+  const totMes = i => curvas.reduce((s, c) => s + Math.max(0, c.serie[i]?.nivelFim || 0), 0);
+  const maxTot = Math.max(1, ...labels.map((_, i) => totMes(i)));
+  const W = 580, H = 220, pL = 52, pR = 10, pT = 14, pB = 24;
+  const bandW = (W - pL - pR) / Math.max(1, n);
+  const barW = Math.min(46, bandW * 0.64);
+  const yTop = H - pB; const hArea = yTop - pT;
+  const hVal = v => (v / maxTot) * hArea;
+  const totAtual = curvas.reduce((s, c) => s + c.valorAtual, 0);
   return (
     <div style={{ marginTop: 10 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginBottom: 8, alignItems: 'center' }}>
         {curvas.map(c => (
           <div key={c.curva} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
             <span style={{ width: 11, height: 11, borderRadius: 3, background: c.cor, display: 'inline-block' }} />
             <b style={{ color: c.cor }}>{c.curva}</b>
-            <span style={{ color: '#666' }}>{fmtK(c.valorAtual)}</span>
-            <span style={{ color: c.net >= 0 ? CORES.verde : CORES.vermelho, fontSize: 10.5 }}>({c.net >= 0 ? '+' : ''}{fmtK(c.net)})</span>
+            <span style={{ color: '#555' }}>{fmtK(c.valorAtual)}</span>
+            <span style={{ color: '#aaa', fontSize: 10 }}>{totAtual > 0 ? Math.round(c.valorAtual / totAtual * 100) + '%' : ''}</span>
           </div>
         ))}
+        <span style={{ marginLeft: 'auto', fontSize: 11.5, color: '#333' }}>Total hoje: <b>{fmtK(totAtual)}</b></span>
       </div>
       <div style={{ overflowX: 'auto' }}>
-        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 420, maxWidth: W, height: 'auto' }}>
-          {[0, 0.5, 1].map((t, i) => { const v = min + (max - min) * t; const yy = y(v); return (<g key={i}><line x1={pL} y1={yy} x2={W - pR} y2={yy} stroke="#eee" /><text x={pL - 6} y={yy + 3} textAnchor="end" fontSize="9" fill="#aaa">{fmtK(v)}</text></g>); })}
-          {labels.map((lb, i) => (<text key={i} x={x(i)} y={H - 7} textAnchor="middle" fontSize="9" fill="#aaa">{lb}</text>))}
-          {curvas.map(c => (
-            <g key={c.curva}>
-              <polyline fill="none" stroke={c.cor} strokeWidth="2" points={c.serie.map((p, i) => `${x(i)},${y(p.nivelFim)}`).join(' ')} />
-              {c.serie.map((p, i) => <circle key={i} cx={x(i)} cy={y(p.nivelFim)} r="2.5" fill={c.cor} />)}
-            </g>
-          ))}
+        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 440, maxWidth: W, height: 'auto' }}>
+          {[0, 0.5, 1].map((t, i) => { const yy = pT + hArea * (1 - t); return (<g key={i}><line x1={pL} y1={yy} x2={W - pR} y2={yy} stroke="#eee" /><text x={pL - 6} y={yy + 3} textAnchor="end" fontSize="9" fill="#bbb">{fmtK(maxTot * t)}</text></g>); })}
+          {labels.map((lb, i) => {
+            const cx = pL + bandW * i + bandW / 2;
+            let yCursor = yTop;
+            return (
+              <g key={i}>
+                {curvas.map(c => {
+                  const v = Math.max(0, c.serie[i]?.nivelFim || 0);
+                  const h = hVal(v); yCursor -= h;
+                  return h > 0.4 ? <rect key={c.curva} x={cx - barW / 2} y={yCursor} width={barW} height={h} fill={c.cor} opacity={i === n - 1 ? 1 : 0.82}><title>{`${lb} · Curva ${c.curva}: ${fmtK(v)}`}</title></rect> : null;
+                })}
+                <text x={cx} y={yTop - hVal(totMes(i)) - 4} textAnchor="middle" fontSize="8.5" fill="#888">{fmtK(totMes(i))}</text>
+                <text x={cx} y={H - 8} textAnchor="middle" fontSize="9" fill="#aaa">{lb}</text>
+              </g>
+            );
+          })}
         </svg>
       </div>
-      <div style={{ fontSize: 10.5, color: '#999', marginTop: 4 }}>Nível do estoque a custo em cada curva, ao fim de cada mês. Curva pela venda dos últimos 90 dias (A≤80% / B≤95% / C; D = em estoque sem giro). {curvas.map(c => NOME[c.curva]).join(' · ')}</div>
+      <div style={{ fontSize: 10.5, color: '#999', marginTop: 4 }}>Estoque a custo em cada mês, empilhado por curva (barra = total do mês). Curva pela venda dos últimos 90 dias (A≤80% / B≤95% / C; D = em estoque sem giro). {curvas.map(c => NOME[c.curva]).join(' · ')}</div>
     </div>
   );
 }

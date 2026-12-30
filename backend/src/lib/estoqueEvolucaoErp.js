@@ -222,8 +222,9 @@ async function evolucaoPorCurva(empresaId, { lojaId, compradorId, classifId, mes
   const porCurva = { A: vazio(), B: vazio(), C: vazio(), D: vazio() };
   for (const r of rows) {
     const c = porCurva[r.curva]; if (!c) continue;
+    // No UNION ALL a 4ª coluna herda o nome do 1º SELECT ('valor') tanto p/ estoque quanto p/ variação.
     if (r.tipo === 'stk') c.valorAtual = Math.round(Number(r.valor) || 0);
-    else if (r.mes) c.netPorMes[r.mes] = Math.round(Number(r.net) || 0);
+    else if (r.mes) c.netPorMes[r.mes] = Math.round(Number(r.valor) || 0);
   }
   // reconstrói o nível de cada curva mês a mês (igual ao gráfico total): nível(atual)=valorAtual; anteriores = subtrai as variações posteriores.
   const CORCURVA = { A: '#1E874B', B: '#B8860B', C: '#C0392B', D: '#8A8F98' };
