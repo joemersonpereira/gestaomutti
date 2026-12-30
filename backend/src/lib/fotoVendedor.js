@@ -49,10 +49,21 @@ function realizadoInd(empresaId, colaboradorId, indicador, mes, ano) {
     .get(empresaId, colaboradorId, indicador, mes, ano).v;
 }
 
+// Indicadores DESLIGADOS para um colaborador (Joe 2026-12-30, item 7). Ausência = todos ativos.
+// Só a gestão de pessoas edita; vale no Acompanhamento/premiação E no Portal (mesmo caminho).
+function indicadoresExcluidos(empresaId, colaboradorId) {
+  try {
+    const rows = db.prepare('SELECT indicador FROM vendedor_indicador_excluido WHERE empresa_id=? AND colaborador_id=?').all(empresaId, colaboradorId);
+    return new Set(rows.map(r => r.indicador));
+  } catch (_) { return new Set(); }
+}
+
 // Ratios (0–1) por indicador a partir de realizado÷meta (avaliação proporcional automática)
 function ratiosIndicadores(empresaId, lojaId, colaboradorId, mes, ano) {
   const overrides = {};
+  const excl = indicadoresExcluidos(empresaId, colaboradorId);
   for (const c of pesosVendedor(empresaId)) {
+    if (excl.has(c.indicador)) continue; // indicador desligado p/ esta pessoa: não conta nem trava
     // Conduta (Joe 2026-12-08): começa em 100 e o supervisor lança ocorrências que
     // baixam a nota; meta fixa 100, sem meta cadastrada. Entra na trava dos 5%.
     if (c.indicador === 'conduta') {
@@ -213,6 +224,6 @@ function metaLojaDoPeriodo(empresaId, lojaId, mes, ano) {
 }
 
 module.exports = {
-  pesosVendedor, metaColaboradorInd, realizadoInd, ratiosIndicadores,
+  pesosVendedor, metaColaboradorInd, realizadoInd, ratiosIndicadores, indicadoresExcluidos,
   faixasVitaminas, fotoVendedor, ocultarValores, vendedoresDaLoja, metaLojaDoPeriodo,
 };

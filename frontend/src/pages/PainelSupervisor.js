@@ -20,6 +20,7 @@ export default function PainelSupervisor() {
   const [d, setD] = useState(null);
   const [carreg, setCarreg] = useState(false);
   const [aberta, setAberta] = useState(null);
+  const [pilarDrill, setPilarDrill] = useState(null); // { loja_id, pilar_id } — drill de indicadores do pilar (item 4)
   const [aba, setAba] = useState('rede');
   const carregar = useCallback(() => {
     setCarreg(true);
@@ -93,10 +94,36 @@ export default function PainelSupervisor() {
               </div>
             </div>
             <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-              {l.pilares.map(p => (
-                <span key={p.id} style={{ fontSize: 10, padding: '2px 8px', borderRadius: 6, background: '#f5f5f5', color: corNota(p.nota) }}>{p.nome}: {p.nota ?? '—'}</span>
-              ))}
+              {l.pilares.map(p => {
+                const temInd = (p.indicadores || []).length > 0;
+                const aberto = pilarDrill && pilarDrill.loja_id === l.loja_id && pilarDrill.pilar_id === p.id;
+                return (
+                  <span key={p.id} onClick={temInd ? (e) => { e.stopPropagation(); setPilarDrill(aberto ? null : { loja_id: l.loja_id, pilar_id: p.id }); } : undefined}
+                    title={temInd ? 'Clique para ver os indicadores que compõem este pilar' : undefined}
+                    style={{ fontSize: 10, padding: '2px 8px', borderRadius: 6, background: aberto ? '#e8f3ec' : '#f5f5f5', color: corNota(p.nota), cursor: temInd ? 'pointer' : 'default', border: aberto ? '1px solid #1E874B' : '1px solid transparent' }}>
+                    {p.nome}: {p.nota ?? '—'}{temInd ? (aberto ? ' ▲' : ' ▾') : ''}
+                  </span>
+                );
+              })}
             </div>
+            {pilarDrill && pilarDrill.loja_id === l.loja_id && (() => {
+              const p = l.pilares.find(x => x.id === pilarDrill.pilar_id);
+              if (!p) return null;
+              return (
+                <div style={{ marginTop: 8, background: '#FBFCFD', border: '1px solid #eef2f0', borderRadius: 8, padding: '8px 10px' }}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#334', marginBottom: 6 }}>{p.nome} — o que compõe a nota</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    {(p.indicadores || []).map(ind => (
+                      <div key={ind.indicador} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5 }}>
+                        <span style={{ color: '#555' }}>{ind.label}{ind.min != null ? <span style={{ color: '#bbb', fontSize: 10 }}> (aceitável {ind.min})</span> : null}</span>
+                        <span style={{ fontWeight: 700, color: corNota(ind.nota) }}>{ind.nota == null ? '— sem dado' : ind.nota}{ind.ok === false ? ' ⚠️' : ''}</span>
+                      </div>
+                    ))}
+                    {!(p.indicadores || []).length && <div style={{ fontSize: 11, color: '#999' }}>Sem indicadores com dado neste pilar.</div>}
+                  </div>
+                </div>
+              );
+            })()}
             {aberto && (
               <div style={{ marginTop: 12, borderTop: '1px solid #f0f0f0', paddingTop: 4, background: '#FBFCFD', borderRadius: 10, margin: '12px -6px -6px', padding: '4px 6px 6px' }}>
                 <PainelGerente lojaIdInicial={l.loja_id} embutido />
@@ -118,8 +145,49 @@ function KPI({ n, label, cor }) {
   </div>;
 }
 
+// Toggle de indicadores por vendedor (Joe 2026-12-30, item 7): só a gestão de pessoas liga/desliga
+// quais indicadores valem para a pessoa; reflete no Acompanhamento/premiação e no Portal (meus alvos).
+function IndicadoresVendedor({ API, colaboradorId }) {
+  const [d, setD] = useState(null);
+  const [salvando, setSalvando] = useState(false);
+  const [msg, setMsg] = useState('');
+  useEffect(() => { API.get('/vendas/indicadores-ativos/' + colaboradorId).then(r => setD(r.data)).catch(() => setD({ indicadores: [], pode_editar: false })); }, [API, colaboradorId]);
+  const toggle = (ind) => setD(x => ({ ...x, indicadores: x.indicadores.map(i => i.indicador === ind ? { ...i, ativo: !i.ativo } : i) }));
+  const salvar = () => {
+    setSalvando(true); setMsg('');
+    const ativos = d.indicadores.filter(i => i.ativo).map(i => i.indicador);
+    API.post('/vendas/indicadores-ativos/' + colaboradorId, { ativos })
+      .then(() => setMsg('✓ salvo — vale no acompanhamento e no portal'))
+      .catch(e => setMsg(e.response?.data?.erro || 'Falha ao salvar.'))
+      .finally(() => setSalvando(false));
+  };
+  if (!d) return <div style={{ fontSize: 11.5, color: '#999', padding: '6px 8px' }}>Carregando indicadores…</div>;
+  return (
+    <div style={{ padding: '8px 10px', background: '#FBFCFD', border: '1px solid #eef2f0', borderRadius: 8 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: '#334', marginBottom: 6 }}>Quais indicadores valem para esta pessoa</div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {d.indicadores.map(i => (
+          <button key={i.indicador} onClick={() => toggle(i.indicador)} disabled={!d.pode_editar}
+            style={{ fontSize: 11.5, padding: '4px 10px', borderRadius: 14, cursor: d.pode_editar ? 'pointer' : 'default',
+              border: '1px solid ' + (i.ativo ? '#1E874B' : '#d9d9d9'), background: i.ativo ? '#1E874B' : '#fff', color: i.ativo ? '#fff' : '#999', fontWeight: 600 }}>
+            {i.ativo ? '✓ ' : '✕ '}{i.label}
+          </button>
+        ))}
+      </div>
+      {d.pode_editar && <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 10 }}>
+        <button onClick={salvar} disabled={salvando} style={{ fontSize: 12, fontWeight: 700, padding: '5px 14px', borderRadius: 8, border: 'none', background: '#0E7C5A', color: '#fff', cursor: 'pointer' }}>{salvando ? 'Salvando…' : 'Salvar'}</button>
+        {msg && <span style={{ fontSize: 11.5, color: msg.startsWith('✓') ? '#1E874B' : '#C0392B' }}>{msg}</span>}
+      </div>}
+      {!d.pode_editar && <div style={{ fontSize: 10.5, color: '#bbb', marginTop: 6 }}>Só a gestão de pessoas pode alterar.</div>}
+    </div>
+  );
+}
+
 // 🎯 Acompanhamento de metas da rede (loja × vendedor), destacando quem está ABAIXO.
 function AbaMetas({ API, mes, ano, brl }) {
+  const { usuario } = useAuth();
+  const podeInd = !!(usuario && usuario.gestao_pessoas);
+  const [indVend, setIndVend] = useState(null); // colaborador com o painel de indicadores aberto
   const [d, setD] = useState(null);
   const [erro, setErro] = useState(false);
   const [aberta, setAberta] = useState(null);
@@ -156,16 +224,22 @@ function AbaMetas({ API, mes, ano, brl }) {
             {aberto && l.com_meta > 0 && (
               <div style={{ marginTop: 10, overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
-                  <thead><tr style={{ color: '#7a8a8c' }}>{['Vendedor', 'Vendido', 'Meta', 'Super', '%', 'Status'].map((h, i) => <th key={h} style={{ padding: '4px 8px', textAlign: i ? 'right' : 'left', fontWeight: 700 }}>{h}</th>)}</tr></thead>
+                  <thead><tr style={{ color: '#7a8a8c' }}>{['Vendedor', 'Vendido', 'Meta', 'Super', '%', 'Status'].map((h, i) => <th key={h} style={{ padding: '4px 8px', textAlign: i ? 'right' : 'left', fontWeight: 700 }}>{h}</th>)}{podeInd && <th style={{ padding: '4px 8px', textAlign: 'right', fontWeight: 700 }}>Indicadores</th>}</tr></thead>
                   <tbody>{l.vendedores.map(v => (
-                    <tr key={v.colaborador_id} style={{ borderTop: '1px solid #f1f3f5', background: v.status === 'abaixo' ? '#fdf3f2' : 'transparent' }}>
+                    <React.Fragment key={v.colaborador_id}>
+                    <tr style={{ borderTop: '1px solid #f1f3f5', background: v.status === 'abaixo' ? '#fdf3f2' : 'transparent' }}>
                       <td style={{ padding: '4px 8px', fontWeight: 600 }}>{v.nome}</td>
                       <td style={{ padding: '4px 8px', textAlign: 'right', fontWeight: 700 }}>{un(v.vendido, v.unidade)}</td>
                       <td style={{ padding: '4px 8px', textAlign: 'right', color: '#64748b' }}>{un(v.meta, v.unidade)}</td>
                       <td style={{ padding: '4px 8px', textAlign: 'right', color: '#64748b' }}>{un(v.super, v.unidade)}</td>
                       <td style={{ padding: '4px 8px', textAlign: 'right', fontWeight: 700, color: v.status === 'abaixo' ? '#C0392B' : v.status === 'super' ? '#7c3aed' : v.status === 'meta' ? '#1E874B' : '#cbd5e1' }}>{v.pct != null ? v.pct + '%' : '—'}</td>
                       <td style={{ padding: '4px 8px', textAlign: 'right' }}>{badge(v.status)}</td>
-                    </tr>))}</tbody>
+                      {podeInd && <td style={{ padding: '4px 8px', textAlign: 'right' }}><button onClick={() => setIndVend(indVend === v.colaborador_id ? null : v.colaborador_id)} style={{ fontSize: 11, padding: '3px 8px', borderRadius: 6, border: '1px solid #cdd7d4', background: indVend === v.colaborador_id ? '#e8f3ec' : '#fff', color: '#334', cursor: 'pointer', whiteSpace: 'nowrap' }}>🎯 {indVend === v.colaborador_id ? 'fechar' : 'ajustar'}</button></td>}
+                    </tr>
+                    {podeInd && indVend === v.colaborador_id && (
+                      <tr><td colSpan={7} style={{ padding: '2px 8px 8px' }}><IndicadoresVendedor API={API} colaboradorId={v.colaborador_id} /></td></tr>
+                    )}
+                    </React.Fragment>))}</tbody>
                 </table>
               </div>
             )}
@@ -226,17 +300,19 @@ function GradeDiaria({ API, mes, ano, tipo, titulo, legenda, icoOk, icoRuim, rot
             <th style={{ padding: '4px 8px', textAlign: 'right', minWidth: 54 }}>{rotuloPct}</th>
           </tr></thead>
           <tbody>{d.lojas.map(l => {
-            let bons = 0, marcados = 0;
+            // Dia não marcado (até hoje) vale como NÃO FEITO: o denominador são os dias DECORRIDOS,
+            // não só os clicados (Joe 2026-12-30, item 2). Assim "100%" só quando tudo foi feito.
+            let bons = 0, decorridos = 0;
             const cells = diasArr.map(dia => {
               const data = `${ano}-${pad(mes)}-${pad(dia)}`;
               const v = valorDe(l.id, data);
-              if (v !== undefined) { marcados++; if (v >= 100) bons++; }
               const futuro = data > hojeISO;
+              if (!futuro) { decorridos++; if (v >= 100) bons++; }
               const ic = v === undefined ? '·' : v >= 100 ? icoOk : icoRuim;
               const cor = v === undefined ? '#cbd5e1' : v >= 100 ? '#1E874B' : '#C0392B';
               return <td key={dia} onClick={() => ciclar(l.id, data)} style={{ ...cel, color: cor, fontWeight: v !== undefined ? 800 : 400, cursor: futuro ? 'default' : 'pointer', opacity: futuro ? 0.35 : 1, background: v === 0 ? '#fdf3f2' : v >= 100 ? '#f1f9f5' : 'transparent' }}>{ic}</td>;
             });
-            const pct = marcados ? Math.round(bons / marcados * 100) : null;
+            const pct = decorridos ? Math.round(bons / decorridos * 100) : null;
             return <tr key={l.id} style={{ borderTop: '1px solid #f1f3f5' }}>
               <td style={{ position: 'sticky', left: 0, background: '#fff', padding: '4px 8px', fontWeight: 600, whiteSpace: 'nowrap' }}>{l.nome}</td>
               {cells}

@@ -587,7 +587,9 @@ router.get('/supervisor', async (req, res) => {
       loja_id: l.id, loja: l.nome, nota_geral: r.nota_geral, premio_pct: r.premio_pct,
       indicadores_abaixo: abaixoInds.length,
       criticos: abaixoInds.sort((a, b) => (a.nota ?? 0) - (b.nota ?? 0)),
-      pilares: r.pilares.map(p => ({ id: p.id, nome: p.nome, nota: p.nota })),
+      // indicadores por pilar p/ o DRILL na aba Rede (Joe 2026-12-30, item 4): clicar no pilar e ver o que impacta.
+      pilares: r.pilares.map(p => ({ id: p.id, nome: p.nome, nota: p.nota, sem_dado: p.sem_dado,
+        indicadores: (p.indicadores || []).map(i => ({ indicador: i.indicador || i.id, label: i.label || i.nome, nota: i.nota, ok: i.ok, min: i.min })) })),
       vendido, meta, super_meta: superM,
       pct: meta ? Math.round(vendido / meta * 100) : null,
     };

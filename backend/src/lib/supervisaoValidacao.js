@@ -96,13 +96,37 @@ function marcasDoMes(empresaId, { mes, ano, tipo }) {
     WHERE empresa_id=? AND tipo=? AND data>=? AND data<=?`).all(empresaId, tipo, primeiroDia(mes, ano), ultimoDia(mes, ano));
 }
 
+// Validadores DIÁRIOS: dia não marcado vale como NÃO FEITO (Joe 2026-12-30, item 2). Entra no
+// denominador → "100%" só quando todos os dias esperados foram efetivamente feitos.
+const DIARIOS = new Set(['checklist', 'tarefas']);
+// Dias esperados da loja no mês: dias decorridos (mês atual: até hoje; passado: mês inteiro; futuro: 0)
+// menos os dias não úteis cadastrados (feriados/fechados).
+function diasEsperados(empresaId, lojaId, mes, ano) {
+  const h = new Date();
+  const ultimo = new Date(ano, mes, 0).getDate();
+  let ate;
+  if (h.getFullYear() === ano && (h.getMonth() + 1) === mes) ate = h.getDate();       // mês atual → até hoje
+  else if (ano < h.getFullYear() || (ano === h.getFullYear() && mes < h.getMonth() + 1)) ate = ultimo; // passado → mês todo
+  else return 0;                                                                        // futuro
+  const naoUteis = db.prepare(`SELECT COUNT(*) n FROM dias_nao_uteis WHERE empresa_id=? AND loja_id=? AND data>=? AND data<=?`)
+    .get(empresaId, lojaId, primeiroDia(mes, ano), `${ano}-${pad(mes)}-${pad(ate)}`).n;
+  return Math.max(0, ate - naoUteis);
+}
 // Nota por indicador (0–100) de UMA loja no mês, a partir das validações. {} se não houver marca.
 function notaLojaMes(empresaId, lojaId, mes, ano) {
   const ini = primeiroDia(mes, ano), fim = ultimoDia(mes, ano);
   const out = {};
   for (const tipo of TIPOS) {
-    const r = db.prepare(`SELECT AVG(valor) m, COUNT(*) n FROM sup_validacao WHERE empresa_id=? AND loja_id=? AND tipo=? AND data>=? AND data<=?`).get(empresaId, lojaId, tipo, ini, fim);
-    if (r && r.n) out[TIPO_INDICADOR[tipo]] = Math.round(r.m);
+    if (DIARIOS.has(tipo)) {
+      const esperados = diasEsperados(empresaId, lojaId, mes, ano);
+      if (!esperados) continue;
+      // soma dos dias feitos ÷ dias esperados (dias sem marca contam como 0 = não feito).
+      const s = db.prepare(`SELECT COALESCE(SUM(valor),0) s, COUNT(*) n FROM sup_validacao WHERE empresa_id=? AND loja_id=? AND tipo=? AND data>=? AND data<=?`).get(empresaId, lojaId, tipo, ini, fim);
+      if (s && s.n) out[TIPO_INDICADOR[tipo]] = Math.max(0, Math.min(100, Math.round(s.s / esperados)));
+    } else {
+      const r = db.prepare(`SELECT AVG(valor) m, COUNT(*) n FROM sup_validacao WHERE empresa_id=? AND loja_id=? AND tipo=? AND data>=? AND data<=?`).get(empresaId, lojaId, tipo, ini, fim);
+      if (r && r.n) out[TIPO_INDICADOR[tipo]] = Math.round(r.m);
+    }
   }
   return out;
 }

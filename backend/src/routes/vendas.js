@@ -158,7 +158,9 @@ async function montarMeuPremio(empresa_id, userId, loja_id, mes, ano) {
   const total = r2(premiacaoValor + vitaminasValor + uvValor + gruposValor);
 
   // Indicadores detalhados (realizado ÷ meta → nota) — os que impactam a premiação.
-  const indicadores = pesosVendedor(empresa_id).map(c => {
+  // Indicadores DESLIGADOS p/ esta pessoa (gestão de pessoas) não aparecem nem contam (item 7).
+  const _excl = require('../lib/fotoVendedor').indicadoresExcluidos(empresa_id, userId);
+  const indicadores = pesosVendedor(empresa_id).filter(c => !_excl.has(c.indicador)).map(c => {
     // Conduta: meta implícita 100 — a nota é a própria conduta (100 − deduções lançadas).
     if (c.indicador === 'conduta') {
       const real = realizadoInd(empresa_id, userId, c.indicador, mes, ano);
@@ -654,6 +656,36 @@ router.get('/indicadores/:colaboradorId', (req, res) => {
     })),
     nota: calc.calcNotaIndicadores(avaliacoes, pesos),
   });
+});
+
+// ── Liga/desliga de indicador POR colaborador (Joe 2026-12-30, itens 7/8) ─────
+// Só a GESTÃO DE PESSOAS (dono + allowlist, ex. Weleson) decide; vale no Acompanhamento e no Portal.
+const { exigeGestaoPessoas } = require('../lib/gestaoPessoas');
+// GET: lista os indicadores do vendedor com o flag "ativo" (ligado) por colaborador.
+router.get('/indicadores-ativos/:colaboradorId', (req, res) => {
+  const { empresa_id } = req.usuario;
+  const pesos = pesosVendedor(empresa_id);
+  const excl = new Set(db.prepare('SELECT indicador FROM vendedor_indicador_excluido WHERE empresa_id=? AND colaborador_id=?')
+    .all(empresa_id, req.params.colaboradorId).map(r => r.indicador));
+  res.json({
+    pode_editar: !!req.usuario.gestao_pessoas || require('../lib/gestaoPessoas').ehGestaoPessoas(req.usuario),
+    indicadores: pesos.map(p => ({ indicador: p.indicador, label: p.label, ativo: !excl.has(p.indicador) })),
+  });
+});
+// POST: grava o conjunto de indicadores ATIVOS (ligados) do colaborador; o resto fica excluído.
+router.post('/indicadores-ativos/:colaboradorId', exigeGestaoPessoas, (req, res) => {
+  const { empresa_id, id: quem } = req.usuario;
+  const vend = db.prepare('SELECT id FROM colaboradores WHERE id=? AND empresa_id=?').get(req.params.colaboradorId, empresa_id);
+  if (!vend) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
+  const validas = new Set(pesosVendedor(empresa_id).map(p => p.indicador));
+  const ativos = new Set((Array.isArray(req.body.ativos) ? req.body.ativos : []).filter(i => validas.has(i)));
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM vendedor_indicador_excluido WHERE empresa_id=? AND colaborador_id=?').run(empresa_id, req.params.colaboradorId);
+    const ins = db.prepare('INSERT OR IGNORE INTO vendedor_indicador_excluido (empresa_id, colaborador_id, indicador, excluido_por) VALUES (?,?,?,?)');
+    for (const ind of validas) if (!ativos.has(ind)) ins.run(empresa_id, req.params.colaboradorId, ind, quem);
+  });
+  tx();
+  res.json({ ok: true, ativos: [...ativos], desligados: [...validas].filter(i => !ativos.has(i)) });
 });
 
 // POST /vendas/indicadores/:colaboradorId — gerente/supervisor avalia
