@@ -1292,8 +1292,8 @@ function EvolucaoEstoque({ API, loja, comprador }) {
 
       {/* Linhas que puxam pra cima / pra baixo */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14, marginTop: 14 }}>
-        <LinhasImpacto titulo="🔺 Puxando o estoque pra cima" itens={d.subindo} max={maxLinha} cor={CORES.verde} onPick={abrirDrill} ativa={drill?.linha} />
-        <LinhasImpacto titulo="🔻 Puxando o estoque pra baixo" itens={d.caindo} max={maxLinha} cor={CORES.vermelho} onPick={abrirDrill} ativa={drill?.linha} />
+        <LinhasImpacto titulo="🔺 Puxando o estoque pra cima" itens={d.subindo} max={maxLinha} cor={SOBE} onPick={abrirDrill} ativa={drill?.linha} />
+        <LinhasImpacto titulo="🔻 Puxando o estoque pra baixo" itens={d.caindo} max={maxLinha} cor={CAI} onPick={abrirDrill} ativa={drill?.linha} />
       </div>
       <div style={{ fontSize: 10.5, color: '#bbb', marginTop: 6 }}>💡 Clique numa linha para abrir o detalhe por produto, fornecedor e classificação nível 3.</div>
 
@@ -1423,8 +1423,8 @@ function DrillEstoque({ drill, onTrocar, onFechar }) {
       {!drill.carregando && drill.erro && <div style={{ fontSize: 12, color: CORES.vermelho }}>⚠️ {drill.erro}</div>}
       {!drill.carregando && !drill.erro && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 14 }}>
-          <LinhasImpacto titulo="🔺 Puxando pra cima" itens={(dd.subindo || []).map(x => ({ linha: x.label, net: x.net }))} max={maxD} cor={CORES.verde} />
-          <LinhasImpacto titulo="🔻 Puxando pra baixo" itens={(dd.caindo || []).map(x => ({ linha: x.label, net: x.net }))} max={maxD} cor={CORES.vermelho} />
+          <LinhasImpacto titulo="🔺 Puxando pra cima" itens={(dd.subindo || []).map(x => ({ linha: x.label, net: x.net }))} max={maxD} cor={SOBE} />
+          <LinhasImpacto titulo="🔻 Puxando pra baixo" itens={(dd.caindo || []).map(x => ({ linha: x.label, net: x.net }))} max={maxD} cor={CAI} />
         </div>
       )}
     </div>
@@ -1445,7 +1445,7 @@ function LinhasImpacto({ titulo, itens, max, cor, onPick, ativa }) {
             title={clicavel ? 'Ver por produto / fornecedor / nível 3' : l.linha}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginBottom: 2 }}>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 170 }} title={l.linha}>{clicavel && '› '}{l.linha}</span>
-              <b style={{ color: cor, whiteSpace: 'nowrap' }}>{l.net >= 0 ? '+' : ''}{brl(l.net)}</b>
+              <b style={{ color: cor, whiteSpace: 'nowrap' }}>{seta(l.net)} {l.net >= 0 ? '+' : ''}{brl(l.net)}</b>
             </div>
             <div style={{ height: 6, background: '#f1f1f1', borderRadius: 4, overflow: 'hidden' }}>
               <div style={{ width: Math.max(3, Math.round(Math.abs(l.net) / max * 100)) + '%', height: '100%', background: cor }} />

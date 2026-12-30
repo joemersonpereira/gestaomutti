@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { estiloSerie } from '../components/graficoAcessivel';
 
 const COR = { verde: '#1E874B', amarelo: '#B7791F', vermelho: '#C0392B', neutro: '#334' };
 const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -99,11 +100,12 @@ function NumerosDia({ API }) {
   const valorEstoque = ls.reduce((a, l) => a + (l.valor_estoque || 0), 0);
   // Valor de estoque em cada curva ABC (ponderado pelo estoque de cada loja). D = sem venda (parado).
   const abcVal = k => ls.reduce((a, l) => a + (l.valor_estoque || 0) * (l['abc_' + k + '_pct'] || 0) / 100, 0);
+  // cores da paleta SEGURA p/ daltônico (iguais à Evolução por curva): A azul · B laranja · C roxo · D cinza
   const CURVAS = [
-    { k: 'a', nome: 'A', cor: '#0E7C5A', desc: 'giro alto' },
-    { k: 'b', nome: 'B', cor: '#2E8B9E', desc: 'giro médio' },
-    { k: 'c', nome: 'C', cor: '#B7791F', desc: 'giro baixo' },
-    { k: 'd', nome: 'D', cor: '#B23A48', desc: 'sem venda (parado)' },
+    { k: 'a', nome: 'A', cor: estiloSerie(0).cor, desc: 'giro alto' },
+    { k: 'b', nome: 'B', cor: estiloSerie(1).cor, desc: 'giro médio' },
+    { k: 'c', nome: 'C', cor: estiloSerie(2).cor, desc: 'giro baixo' },
+    { k: 'd', nome: 'D', cor: estiloSerie(3, { neutra: true }).cor, desc: 'sem venda (parado)' },
   ].map(c => ({ ...c, valor: abcVal(c.k) }));
   const totAbc = CURVAS.reduce((a, c) => a + c.valor, 0) || 1;
   const Card = ({ lab, val, cor, sub }) => (
@@ -130,7 +132,7 @@ function NumerosDia({ API }) {
         </div>
         {est === null ? <div style={{ fontSize: 12, color: '#999' }}>carregando…</div> : !ls.length ? <div style={{ fontSize: 12, color: '#aaa' }}>Sem dados de estoque.</div> : <>
           <div style={{ display: 'flex', height: 18, borderRadius: 6, overflow: 'hidden', border: '1px solid #eef1f4' }}>
-            {CURVAS.map(c => { const w = c.valor / totAbc * 100; return w > 0 ? <div key={c.k} title={`Curva ${c.nome} (${c.desc}): ${brl(c.valor)} · ${Math.round(w * 10) / 10}%`} style={{ width: w + '%', background: c.cor }} /> : null; })}
+            {CURVAS.map(c => { const w = c.valor / totAbc * 100; return w > 0 ? <div key={c.k} title={`Curva ${c.nome} (${c.desc}): ${brl(c.valor)} · ${Math.round(w * 10) / 10}%`} style={{ width: w + '%', background: c.cor, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 10, fontWeight: 800 }}>{w >= 7 ? c.nome : ''}</div> : null; })}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10, marginTop: 8 }}>
             {CURVAS.map(c => { const w = Math.round(c.valor / totAbc * 1000) / 10; return (

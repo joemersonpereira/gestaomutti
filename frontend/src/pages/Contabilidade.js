@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import MultiLojaSelect from '../components/MultiLojaSelect';
 import ScrollX from '../components/ScrollX';
+import { estiloSerie } from '../components/graficoAcessivel';
 
 // Módulo Contabilidade — Fatia 1: Créditos a recuperar.
 // Crédito de devolução com fornecedor (ERP) e os abatimentos no contas a pagar, mostrando a NF
@@ -45,10 +46,11 @@ const statusCor = st => ({
 
 // Donut simples (conic-gradient) + legenda. segments = [{label, valor, cor}].
 function Donut({ segments, size = 150, onPick, ativo }) {
-  const segs = (segments || []).filter(s => Number(s.valor) > 0);
+  // paleta SEGURA p/ daltônico + símbolo na legenda (não depende de cor)
+  const segs = (segments || []).filter(s => Number(s.valor) > 0).map((s, i) => ({ ...s, est: estiloSerie(i) }));
   const total = segs.reduce((a, s) => a + Number(s.valor), 0);
   let acc = 0;
-  const stops = total > 0 ? segs.map(s => { const from = acc / total * 360; acc += Number(s.valor); const to = acc / total * 360; return `${s.cor} ${from}deg ${to}deg`; }).join(', ') : '#eef2f0 0deg 360deg';
+  const stops = total > 0 ? segs.map(s => { const from = acc / total * 360; acc += Number(s.valor); const to = acc / total * 360; return `${s.est.cor} ${from}deg ${to}deg`; }).join(', ') : '#eef2f0 0deg 360deg';
   return (
     <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
       <div style={{ width: size, height: size, borderRadius: '50%', background: `conic-gradient(${stops})`, position: 'relative', flexShrink: 0 }}>
@@ -61,7 +63,8 @@ function Donut({ segments, size = 150, onPick, ativo }) {
         {segs.map((s, i) => (
           <div key={i} onClick={() => onPick && s.bucket && onPick(s)} title={onPick && s.bucket ? 'Ver o que está dentro' : ''}
             style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, padding: '3px 6px', borderRadius: 6, cursor: onPick && s.bucket ? 'pointer' : 'default', background: ativo === s.bucket ? '#eef2f0' : 'transparent' }}>
-            <span style={{ width: 11, height: 11, borderRadius: 3, background: s.cor, flexShrink: 0 }} />
+            <span style={{ width: 14, textAlign: 'center', color: s.est.cor, flexShrink: 0, fontWeight: 700, fontSize: 11 }}>{s.est.simbolo}</span>
+            <span style={{ width: 11, height: 11, borderRadius: 3, background: s.est.cor, flexShrink: 0 }} />
             <span style={{ flex: 1 }}>{s.label}{onPick && s.bucket ? <span style={{ color: '#cbd5e1' }}> ›</span> : null}</span>
             <span style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{(Number(s.valor)).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</span>
             <span style={{ color: '#94a3b8', width: 44, textAlign: 'right' }}>{total > 0 ? Math.round(Number(s.valor) / total * 100) : 0}%</span>

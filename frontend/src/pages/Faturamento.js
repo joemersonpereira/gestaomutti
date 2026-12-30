@@ -4,6 +4,8 @@ import Banner from '../components/Banner';
 import MeuSetorArea from './MeuSetorArea';
 import MinhaAreaLateral from '../components/MinhaAreaLateral';
 import { useOrdenavel, ThOrd } from '../components/Ordenavel';
+import { MarcaForma, SOBE } from '../components/graficoAcessivel';
+const COR_VENDA = SOBE, COR_CMV = '#E69F00'; // paleta segura p/ daltônico (azul × laranja)
 
 const brl = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const brl0 = v => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
@@ -808,13 +810,13 @@ function Comparativo({ API, loja, canal }) {
           {hp != null && serie[hp] && <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0d6b5e', marginLeft: 8 }}>▸ {ymLabel(serie[hp].mes)}: {brl0(serie[hp].v)} · CMV {serie[hp].cmv ?? '—'}% · sobra {brl0(serie[hp].sobrou)}</span>}</div>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ flex: '1 1 340px', minWidth: 300 }}>
-            <div style={{ display: 'flex', gap: 14, fontSize: 11, marginBottom: 4, fontWeight: 600 }}><span style={{ color: '#0d6b5e' }}>● Venda</span><span style={{ color: '#B7791F' }}>● CMV</span></div>
+            <div style={{ display: 'flex', gap: 14, fontSize: 11, marginBottom: 4, fontWeight: 600 }}><span style={{ color: COR_VENDA }}>● Venda (linha cheia)</span><span style={{ color: COR_CMV }}>■ CMV (tracejada)</span></div>
             <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 130 }} preserveAspectRatio="none" onMouseLeave={() => setHp(null)}>
-              <polyline fill="none" stroke="#0d6b5e" strokeWidth="2" points={serie.map((s, i) => `${xC(i)},${yC(s.v)}`).join(' ')} />
-              <polyline fill="none" stroke="#B7791F" strokeWidth="1.6" strokeDasharray="4 3" points={serie.filter(s => s.cmv != null).map((s, i) => `${xC(serie.indexOf(s))},${yCmv(s.cmv)}`).join(' ')} />
+              <polyline fill="none" stroke={COR_VENDA} strokeWidth="2" points={serie.map((s, i) => `${xC(i)},${yC(s.v)}`).join(' ')} />
+              <polyline fill="none" stroke={COR_CMV} strokeWidth="1.8" strokeDasharray="5 3" points={serie.filter(s => s.cmv != null).map((s, i) => `${xC(serie.indexOf(s))},${yCmv(s.cmv)}`).join(' ')} />
               {serie.map((s, i) => <g key={s.mes}>
-                <circle cx={xC(i)} cy={yC(s.v)} r={hp === i ? 5 : 2.5} fill="#0d6b5e" />
-                {s.cmv != null && <circle cx={xC(i)} cy={yCmv(s.cmv)} r={hp === i ? 4 : 2} fill="#B7791F" />}
+                <circle cx={xC(i)} cy={yC(s.v)} r={hp === i ? 5 : 2.8} fill={COR_VENDA} />
+                {s.cmv != null && <MarcaForma shape="square" cx={xC(i)} cy={yCmv(s.cmv)} r={hp === i ? 4 : 2.6} fill={COR_CMV} />}
                 <rect x={xC(i) - (W / serie.length) / 2} y="0" width={W / serie.length} height={H} fill="transparent" style={{ cursor: 'pointer' }} onMouseEnter={() => setHp(i)} onClick={() => setHp(i)} />
               </g>)}
             </svg>

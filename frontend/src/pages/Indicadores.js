@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import Banner from '../components/Banner';
+import { estiloSerie } from '../components/graficoAcessivel';
 
 export default function Indicadores() {
   const { API } = useAuth();
@@ -81,10 +82,10 @@ export default function Indicadores() {
 
         {criterios.length === 0 && <div style={{ fontSize: 12, color: '#999', marginBottom: 8 }}>Nenhum critério ainda. Adicione abaixo.</div>}
 
-        {criterios.map(c => (
+        {criterios.map((c, i) => (
           <div key={c.id} style={s.crit}>
             <div style={{ flex: 1 }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{c.label}</div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}><span style={{ color: estiloSerie(i).cor, fontWeight: 800, marginRight: 4 }}>{estiloSerie(i).simbolo}</span>{c.label}</div>
               {c.fonte && <div style={{ fontSize: 10, color: '#185FA5', marginTop: 2 }}>📊 Fonte: {c.fonte}</div>}
             </div>
             <div style={{ textAlign: 'center' }}>
@@ -102,9 +103,12 @@ export default function Indicadores() {
         ))}
 
         <div style={s.barra}>
-          {criterios.map((c, i) => (
-            <div key={c.id} style={{ width: `${Number(pesosEdit[c.id]) || 0}%`, background: CORES[i % CORES.length], height: '100%' }} title={`${c.label}: ${pesosEdit[c.id]}%`} />
-          ))}
+          {criterios.map((c, i) => {
+            const pct = Number(pesosEdit[c.id]) || 0;
+            return (
+              <div key={c.id} style={{ width: `${pct}%`, background: estiloSerie(i).cor, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 10, fontWeight: 700, overflow: 'hidden' }} title={`${c.label}: ${pesosEdit[c.id]}%`}>{pct >= 8 ? estiloSerie(i).simbolo : ''}</div>
+            );
+          })}
         </div>
         {criterios.length > 0 && (
           <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>

@@ -5,6 +5,7 @@ import { useOrdenavel, ThOrd } from '../components/Ordenavel';
 import MultiLojaSelect from '../components/MultiLojaSelect';
 import MeuSetorArea from './MeuSetorArea';
 import MinhaAreaLateral from '../components/MinhaAreaLateral';
+import { estiloSerie, MarcaForma, SOBE, CAI } from '../components/graficoAcessivel';
 
 const brl = n => 'R$ ' + (Number(n) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
 const dataBR = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—';
@@ -31,18 +32,21 @@ function GraficoLinhas({ series, meses, altura = 190 }) {
         {min < 0 && max > 0 && <line x1={padL} y1={y(0)} x2={W - padR} y2={y(0)} stroke="#cbd5e1" strokeDasharray="3 3" />}
         {M.map((m, i) => <text key={i} x={x(i)} y={H - 7} textAnchor="middle" fontSize="9" fill="#94a3b8">{m}</text>)}
         {(series || []).map((s, si) => {
+          // Com 2+ séries, distingue por cor SEGURA + traço + forma (daltônico). 1 série: mantém a cor dada.
+          const multi = (series || []).length > 1;
+          const e = multi ? estiloSerie(si) : { cor: s.cor || '#185FA5', dash: 'none', shape: 'circle' };
           const pts = s.valores.map((v, i) => (typeof v === 'number' && !Number.isNaN(v)) ? `${x(i)},${y(v)}` : null).filter(Boolean).join(' ');
           const dy = si % 2 === 0 ? -7 : 13; // alterna rótulo acima/abaixo quando há 2+ linhas
           return <g key={si}>
-            <polyline points={pts} fill="none" stroke={s.cor} strokeWidth="2.2" />
+            <polyline points={pts} fill="none" stroke={e.cor} strokeWidth="2.2" strokeDasharray={e.dash === 'none' ? undefined : e.dash} />
             {s.valores.map((v, i) => (typeof v === 'number' && !Number.isNaN(v)) ? <g key={i}>
-              <circle cx={x(i)} cy={y(v)} r="2.6" fill={s.cor} />
-              <text x={x(i)} y={y(v) + dy} textAnchor="middle" fontSize="8.5" fontWeight="700" fill={s.cor}>{fmtK(v)}</text>
+              <MarcaForma shape={e.shape} cx={x(i)} cy={y(v)} r={3} fill={e.cor} />
+              <text x={x(i)} y={y(v) + dy} textAnchor="middle" fontSize="8.5" fontWeight="700" fill={e.cor}>{fmtK(v)}</text>
             </g> : null)}
           </g>;
         })}
       </svg>
-      {(series || []).length > 1 && <div style={{ display: 'flex', gap: 16, marginTop: 4, fontSize: 11.5, flexWrap: 'wrap' }}>{series.map((s, i) => <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 5 }}><span style={{ width: 14, height: 3, background: s.cor, display: 'inline-block', borderRadius: 2 }} />{s.nome}</span>)}</div>}
+      {(series || []).length > 1 && <div style={{ display: 'flex', gap: 16, marginTop: 4, fontSize: 11.5, flexWrap: 'wrap' }}>{series.map((s, i) => { const e = estiloSerie(i); return <span key={i} style={{ display: 'flex', alignItems: 'center', gap: 5 }}><svg width="30" height="12"><line x1="1" y1="6" x2="29" y2="6" stroke={e.cor} strokeWidth="2.2" strokeDasharray={e.dash === 'none' ? undefined : e.dash} /><MarcaForma shape={e.shape} cx={15} cy={6} r={3.5} fill={e.cor} /></svg>{s.nome}</span>; })}</div>}
     </div>
   );
 }
@@ -160,29 +164,40 @@ const fmtComp = (fmt, v) => {
   if (fmt === 'pct') return (Math.round(Number(v) * 10) / 10) + '%';
   return Number(v).toLocaleString('pt-BR');
 };
-// Donut SVG (sem lib): fatias [{label, valor, cor}]. Mostra % na legenda; hover no arco mostra o valor.
+// Donut SVG (sem lib): fatias [{label, valor, cor}]. Paleta SEGURA + SÍMBOLO (●■▲◆…) na fatia e na
+// legenda, pra distinguir sem depender de cor (daltônico). Mostra % na legenda; hover mostra o valor.
 function Donut({ fatias, titulo }) {
   const tot = fatias.reduce((a, f) => a + Math.max(0, f.valor), 0) || 1;
-  const R = 70, r = 42, cx = 80, cy = 80; let ang = -Math.PI / 2;
-  const arco = (frac) => {
-    const a0 = ang, a1 = ang + frac * 2 * Math.PI; ang = a1;
+  const R = 70, r = 42, cx = 80, cy = 80;
+  // pré-calcula ângulos/estilo por fatia
+  let acc = -Math.PI / 2;
+  const segs = fatias.map((f, i) => {
+    const frac = Math.max(0, f.valor) / tot;
+    const a0 = acc, a1 = acc + frac * 2 * Math.PI, amid = (a0 + a1) / 2; acc = a1;
+    return { ...f, i, frac, a0, a1, amid, est: estiloSerie(i) };
+  });
+  const pathDe = (a0, a1, frac) => {
     const x0 = cx + R * Math.cos(a0), y0 = cy + R * Math.sin(a0), x1 = cx + R * Math.cos(a1), y1 = cy + R * Math.sin(a1);
     const xi1 = cx + r * Math.cos(a1), yi1 = cy + r * Math.sin(a1), xi0 = cx + r * Math.cos(a0), yi0 = cy + r * Math.sin(a0);
     const big = frac > 0.5 ? 1 : 0;
     return `M${x0},${y0} A${R},${R} 0 ${big} 1 ${x1},${y1} L${xi1},${yi1} A${r},${r} 0 ${big} 0 ${xi0},${yi0} Z`;
   };
+  const rm = (R + r) / 2;
   return (
     <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
       <svg width="160" height="160" viewBox="0 0 160 160">
-        {fatias.filter(f => f.valor > 0).map((f, i) => <path key={i} d={arco(f.valor / tot)} fill={f.cor}><title>{f.label}: {'R$ ' + Math.round(f.valor).toLocaleString('pt-BR')} ({Math.round(f.valor / tot * 100)}%)</title></path>)}
+        {segs.filter(f => f.valor > 0).map(f => <path key={f.i} d={pathDe(f.a0, f.a1, f.frac)} fill={f.est.cor}><title>{f.label}: {'R$ ' + Math.round(f.valor).toLocaleString('pt-BR')} ({Math.round(f.frac * 100)}%)</title></path>)}
+        {/* símbolo da fatia em cima do arco (só quando cabe) */}
+        {segs.filter(f => f.frac >= 0.07).map(f => <text key={'s' + f.i} x={cx + rm * Math.cos(f.amid)} y={cy + rm * Math.sin(f.amid) + 3.5} textAnchor="middle" fontSize="10" fill="#fff" fontWeight="700">{f.est.simbolo}</text>)}
         <text x={cx} y={cy - 2} textAnchor="middle" fontSize="12" fontWeight="700" fill="#334">{titulo}</text>
         <text x={cx} y={cy + 14} textAnchor="middle" fontSize="10" fill="#94a3b8">tabela 100%</text>
       </svg>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        {fatias.map((f, i) => <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-          <span style={{ width: 11, height: 11, borderRadius: 3, background: f.cor, flexShrink: 0 }} />
+        {segs.map(f => <div key={f.i} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+          <span style={{ width: 15, textAlign: 'center', color: f.est.cor, flexShrink: 0, fontWeight: 700 }}>{f.est.simbolo}</span>
+          <span style={{ width: 11, height: 11, borderRadius: 3, background: f.est.cor, flexShrink: 0 }} />
           <span style={{ color: '#475569' }}>{f.label}</span>
-          <b style={{ marginLeft: 'auto', color: '#334' }}>{Math.round(f.valor / tot * 100)}%</b>
+          <b style={{ marginLeft: 'auto', color: '#334' }}>{Math.round(f.frac * 100)}%</b>
         </div>)}
       </div>
     </div>
@@ -1327,13 +1342,13 @@ function AcompanhamentoOrcamento({ API, loja, lojas, setLoja }) {
   const maxAbs = Math.max(1, ...grupos.map(x => Math.abs(x.desvio)));
   const periodoLbl = selMes === 'ano' ? `no ano até ${MESAB[mesesN - 1]}` : `em ${MESAB[selMes]}/${String(ano).slice(2)}`;
   const nomeLoja = loja ? (lojas.find(l => l.id === loja)?.nome || '') : 'Rede (todas as lojas)';
-  const linhaDesvio = (x, sub) => { const estourou = x.desvio > 0; const cor = estourou ? COR.vermelho : COR.verde; const w = Math.min(100, Math.abs(x.desvio) / maxAbs * 100); const expansivel = !sub && x.filhos && x.filhos.length > 0; const aberto = open[x.chave];
+  const linhaDesvio = (x, sub) => { const estourou = x.desvio > 0; const cor = estourou ? CAI : SOBE; const w = Math.min(100, Math.abs(x.desvio) / maxAbs * 100); const expansivel = !sub && x.filhos && x.filhos.length > 0; const aberto = open[x.chave];
     const jKey = x.chave + '|' + mesNum; const jus = !sub ? justifs[jKey] : null; const editando = !sub && editJ === x.chave;
     return (
       <React.Fragment key={(sub ? 's-' : '') + (x.chave || x.nome)}>
         <tr onClick={expansivel ? () => setOpen(o => ({ ...o, [x.chave]: !o[x.chave] })) : undefined} style={{ borderTop: '1px solid #f4f6f8', cursor: expansivel ? 'pointer' : 'default', background: sub ? '#fbfcfd' : '#fff' }}>
           <td style={{ padding: sub ? '3px 8px 3px 26px' : '5px 8px', fontWeight: sub ? 400 : 600, color: sub ? '#64748b' : '#334', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 260 }} title={x.nome}>
-            {expansivel ? <span style={{ color: '#94a3b8', marginRight: 4 }}>{aberto ? '▾' : '▸'}</span> : sub ? '• ' : ''}{estourou ? '🔴' : '🟢'} {x.nome}
+            {expansivel ? <span style={{ color: '#94a3b8', marginRight: 4 }}>{aberto ? '▾' : '▸'}</span> : sub ? '• ' : ''}<span style={{ color: cor, fontWeight: 700 }}>{estourou ? '⚠ ' : '✓ '}</span>{x.nome}
             {!sub && <button onClick={e => { e.stopPropagation(); setEditJ(editando ? null : x.chave); setJtxt(jus ? jus.texto : ''); }} title={jus ? 'Ver/editar justificativa' : 'Justificar este desvio'} style={{ marginLeft: 6, border: 'none', background: 'none', cursor: 'pointer', fontSize: 12, opacity: jus ? 1 : 0.5 }}>{jus ? '💬' : '💬＋'}</button>}
           </td>
           <td style={{ padding: '3px 8px', textAlign: 'right', color: '#64748b', fontVariantNumeric: 'tabular-nums' }}>{brl(x.orc)}</td>
@@ -1393,7 +1408,7 @@ function AcompanhamentoOrcamento({ API, loja, lojas, setLoja }) {
               <tbody>{grupos.map(g => linhaDesvio(g, false))}</tbody>
             </table>
           </div>
-          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}>🔴 estourou · 🟢 dentro do orçado · {selMes === 'ano' ? 'acumulado do ano' : 'só o mês selecionado'}. <b>Clique num grupo</b> para abrir os subplanos e ver de onde vem o estouro.</div>
+          <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 8 }}><span style={{ color: CAI, fontWeight: 700 }}>⚠ estourou</span> · <span style={{ color: SOBE, fontWeight: 700 }}>✓ dentro do orçado</span> · {selMes === 'ano' ? 'acumulado do ano' : 'só o mês selecionado'}. <b>Clique num grupo</b> para abrir os subplanos e ver de onde vem o estouro.</div>
         </div>
       )}
     </div>
