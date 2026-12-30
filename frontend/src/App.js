@@ -216,10 +216,13 @@ export const MODULOS_META = MODULOS.filter(m => !REMOVIDOS.has(m.id)).map(m => (
 const ACESSO_NUCLEO = new Set(['comunidade', 'tarefas', 'minhasmetas', 'meurh']);
 // podeVer aplica o override configurável (Cadastros › Acessos) sobre o padrão do código,
 // com travas: Diretor Geral vê tudo; Gestor Geral nunca perde Parâmetros/Acessos.
-function podeVer(m, funcao, overrides) {
+// Menus de "gestão de pessoas" (dono + allowlist, ex. Weleson): liberados mesmo fora do cargo. (Joe 2026-12-30)
+const MENUS_GESTAO_PESSOAS = new Set(['cadastros']);
+function podeVer(m, funcao, overrides, gestaoPessoas) {
   const f = String(funcao || '').trim();                 // tolera espaço/variação escondida no nome do cargo
   if (f === 'Diretor Geral') return true;
   if (f === 'Gestor Geral' && (m.id === 'parametros' || m.id === 'acessos')) return true;
+  if (gestaoPessoas && MENUS_GESTAO_PESSOAS.has(m.id)) return true;
   const ov = overrides && overrides[m.id];
   if (ov === true) return true;
   if (ov === false && !ACESSO_NUCLEO.has(m.id)) return false;
@@ -260,7 +263,7 @@ function AppInner() {
     if (usuario && API) API.get('/acessos/meus').then(r => setAcessos(r.data.overrides || {})).catch(() => setAcessos({}));
   }, [usuario, API]);
 
-  const visiveis = usuario ? MODULOS.filter(m => !REMOVIDOS.has(m.id) && podeVer(m, usuario.funcao, acessos)) : [];
+  const visiveis = usuario ? MODULOS.filter(m => !REMOVIDOS.has(m.id) && podeVer(m, usuario.funcao, acessos, usuario.gestao_pessoas)) : [];
   const [paginaAtual, setPaginaAtual] = useState('painel-compras');
   const [isMobile, setIsMobile] = useState(typeof window !== 'undefined' && window.innerWidth < 768);
   const [menuOpen, setMenuOpen] = useState(false);

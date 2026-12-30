@@ -61,17 +61,22 @@ router.post('/vincular-cpf', exigePerfil(...GESTAO), async (req, res) => {
     tcolabs.forEach(t => { const cpf = so(t.cpf); if (cpf) porCpf.set(cpf, t); });
     const mutti = db.prepare('SELECT id, cpf, tangerino_id FROM colaboradores WHERE empresa_id=? AND ativo=1').all(req.usuario.empresa_id);
     const upd = db.prepare('UPDATE colaboradores SET tangerino_id=?, tangerino_nome=? WHERE id=?');
-    let vinculados = 0; const semMatch = [];
+    const forcar = req.body && (req.body.forcar === 1 || req.body.forcar === true || req.body.forcar === '1');
+    let vinculados = 0, corrigidos = 0; const semMatch = [];
     const tx = db.transaction(() => {
       for (const c of mutti) {
-        if (c.tangerino_id) continue; // não sobrescreve vínculo manual/existente
         const t = porCpf.get(so(c.cpf));
+        if (c.tangerino_id && !forcar) continue; // sem forçar: não sobrescreve vínculo existente
+        if (c.tangerino_id && forcar) { // forçar: corrige id ERRADO pelo CPF (Joe 2026-12-30, item 6)
+          if (t && String(t.id) !== String(c.tangerino_id)) { upd.run(String(t.id), t.name || null, c.id); corrigidos++; }
+          continue;
+        }
         if (t) { upd.run(String(t.id), t.name || null, c.id); vinculados++; }
         else if (!so(c.cpf)) semMatch.push(c.id);
       }
     });
     tx();
-    res.json({ ok: true, vinculados, tangerinoTotal: tcolabs.length, semCpf: semMatch.length });
+    res.json({ ok: true, vinculados, corrigidos, tangerinoTotal: tcolabs.length, semCpf: semMatch.length });
   } catch (e) { res.status(502).json({ erro: e.message }); }
 });
 

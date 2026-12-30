@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const bcrypt = require('bcryptjs');
 const db = require('../db/connection');
 const { auth, exigePerfil } = require('../middleware/auth');
+const { exigeGestaoPessoas, ehGestaoPessoas } = require('../lib/gestaoPessoas');
 const { gerarTarefa } = require('./tarefas');
 const syncErp = require('../lib/syncColaboradoresErp');
 const { GRUPO_KEYS } = require('../lib/gruposVenda');
@@ -104,7 +105,7 @@ router.post('/sync-alpha/importar', exigePerfil('Gestor Geral', 'Diretor Geral',
 });
 
 // POST /colaboradores — cadastrar novo
-router.post('/', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) => {
+router.post('/', exigeGestaoPessoas, (req, res) => {
   const { nome, email, cpf, funcao_id, loja_id, departamento, salario, admissao, chefe_setor } = req.body;
   if (!nome || !email || !funcao_id || !loja_id) {
     return res.status(400).json({ erro: 'Nome, e-mail, função e loja obrigatórios.' });
@@ -161,7 +162,7 @@ router.post('/', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) 
 });
 
 // PATCH /colaboradores/:id — edita informações do colaborador
-router.patch('/:id', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) => {
+router.patch('/:id', exigeGestaoPessoas, (req, res) => {
   const c = db.prepare('SELECT * FROM colaboradores WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
   if (!c) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
   const { nome, email, cpf, funcao_id, loja_id, departamento, salario, admissao, nascimento } = req.body;
@@ -203,7 +204,7 @@ router.patch('/:id', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, r
 });
 
 // PATCH /colaboradores/:id/resetar-senha — volta para a senha padrão (troca no próximo acesso)
-router.patch('/:id/resetar-senha', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) => {
+router.patch('/:id/resetar-senha', exigeGestaoPessoas, (req, res) => {
   const c = db.prepare('SELECT id FROM colaboradores WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
   if (!c) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
   const senhaPadrao = '12345';
@@ -213,7 +214,7 @@ router.patch('/:id/resetar-senha', exigePerfil('Gestor Geral', 'Diretor Geral', 
 });
 
 // PATCH /colaboradores/:id/chefe-setor — marca/desmarca chefe do setor
-router.patch('/:id/chefe-setor', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) => {
+router.patch('/:id/chefe-setor', exigeGestaoPessoas, (req, res) => {
   const r = db.prepare('UPDATE colaboradores SET chefe_setor = ? WHERE id = ? AND empresa_id = ?')
     .run(req.body.chefe_setor ? 1 : 0, req.params.id, req.usuario.empresa_id);
   if (!r.changes) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
@@ -221,7 +222,7 @@ router.patch('/:id/chefe-setor', exigePerfil('Gestor Geral', 'Diretor Geral', 'R
 });
 
 // PATCH /colaboradores/:id/ativar
-router.patch('/:id/ativar', exigePerfil('Gestor Geral', 'Diretor Geral', 'RH'), (req, res) => {
+router.patch('/:id/ativar', exigeGestaoPessoas, (req, res) => {
   const { ativo } = req.body;
   db.prepare('UPDATE colaboradores SET ativo = ? WHERE id = ? AND empresa_id = ?')
     .run(ativo ? 1 : 0, req.params.id, req.usuario.empresa_id);
@@ -695,7 +696,7 @@ router.get('/:id/perfil', (req, res) => {
 router.patch('/:id/perfil', (req, res) => {
   const c = db.prepare('SELECT id FROM colaboradores WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
   if (!c) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
-  const ehRHgestao = ['RH', 'Gestor Geral', 'Diretor Geral'].includes(req.usuario.funcao_nome);
+  const ehRHgestao = ['RH', 'Gestor Geral', 'Diretor Geral'].includes(req.usuario.funcao_nome) || ehGestaoPessoas(req.usuario);
   if (req.usuario.id !== c.id && !ehRHgestao) return res.status(403).json({ erro: 'Sem permissão.' });
   CAMPOS_PERFIL.forEach(campo => {
     if (req.body[campo] !== undefined) db.prepare(`UPDATE colaboradores SET ${campo}=? WHERE id=?`).run((campo === 'bio' ? String(req.body[campo] || '').slice(0, 500) : req.body[campo]) || null, c.id);
@@ -806,7 +807,7 @@ async function registrarConsentimentoLgpd(emp, colab, ip, registradoPor) {
 router.post('/:id/lgpd', async (req, res) => {
   const c = db.prepare('SELECT * FROM colaboradores WHERE id=? AND empresa_id=?').get(req.params.id, req.usuario.empresa_id);
   if (!c) return res.status(404).json({ erro: 'Colaborador não encontrado.' });
-  const ehRHgestao = ['RH', 'Gestor Geral', 'Diretor Geral'].includes(req.usuario.funcao_nome);
+  const ehRHgestao = ['RH', 'Gestor Geral', 'Diretor Geral'].includes(req.usuario.funcao_nome) || ehGestaoPessoas(req.usuario);
   if (req.usuario.id !== c.id && !ehRHgestao) return res.status(403).json({ erro: 'Sem permissão.' });
   try { const criou = await registrarConsentimentoLgpd(req.usuario.empresa_id, c, req.ip, req.usuario.nome); res.json({ ok: true, criou }); }
   catch (e) { res.status(500).json({ erro: e.message }); }

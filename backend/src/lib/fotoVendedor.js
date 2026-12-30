@@ -31,7 +31,13 @@ function realizadoInd(empresaId, colaboradorId, indicador, mes, ano) {
   if (indicador === 'conduta') return conduta.nota(empresaId, colaboradorId, mes, ano);
   if (indicadoresErp.INDICADORES_ERP.has(indicador)) {
     const col = db.prepare('SELECT loja_id FROM colaboradores WHERE id=?').get(colaboradorId);
-    const v = col && indicadoresErp.indicadorVendedorSync(col.loja_id, mes, ano, colaboradorId, indicador);
+    let v = col && indicadoresErp.indicadorVendedorSync(col.loja_id, mes, ano, colaboradorId, indicador);
+    // Perdão PBM (Joe 2026-12-30): o valor EXIBIDO (Supervisão e Portal CPF) também tem que refletir
+    // o perdão — itens perdoados contam como passados → aderência sobe (p/ 100% se tudo foi perdoado).
+    if (indicador === 'pbm' && col) {
+      const aj = indicadoresErp.pbmAderenciaAjustadaSync(empresaId, col.loja_id, mes, ano, colaboradorId);
+      if (aj && aj.perdoados > 0 && aj.aderencia_ajustada != null) v = aj.aderencia_ajustada;
+    }
     if (v !== undefined && v !== null && v !== false) return v;
   }
   // PDV+ (Taxa de Conversão de sugestões) vem AUTOMÁTICO da Trivio (cache pré-aquecido pela rota)

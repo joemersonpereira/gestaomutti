@@ -68,6 +68,9 @@ router.post('/login', async (req, res) => {
       empresa_id: colab.empresa_id,
       senha_provisoria: colab.senha_provisoria === 1,
       dois_fatores_ativo: colab.dois_fatores_ativo === 1,
+      // Gestão de pessoas (Joe 2026-12-30): dono + allowlist (ex. Weleson) — edita colaborador e
+      // decide quais indicadores valem por colaborador no Acompanhamento. Front usa p/ liberar menu/opções.
+      gestao_pessoas: (() => { try { return require('../lib/gestaoPessoas').ehGestaoPessoas(colab); } catch (_) { return false; } })(),
     }
   });
 });
@@ -111,6 +114,7 @@ router.get('/me', auth, (req, res) => {
     loja_id: req.usuario.loja_id,
     empresa_id: req.usuario.empresa_id,
     senha_provisoria: req.usuario.senha_provisoria === 1,
+    gestao_pessoas: (() => { try { return require('../lib/gestaoPessoas').ehGestaoPessoas(req.usuario); } catch (_) { return false; } })(),
   }});
 });
 

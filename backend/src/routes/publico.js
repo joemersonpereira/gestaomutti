@@ -822,10 +822,35 @@ function pontoIsentoPub(cpf) {
   try { const r = db.prepare("SELECT valor FROM tesouraria_config WHERE empresa_id=? AND chave='portal_ponto_isento_cpfs'").get(EMP); return !!(r && String(r.valor || '').split(',').map(soDig).includes(cpf)); }
   catch (e) { return false; }
 }
+// Auto-vínculo por CPF (Joe 2026-12-30, item 6): os NOVATOS entram no app sem tangerino_id e tomam
+// "não vinculado"/"ponto fechado" mesmo com o ponto aberto. Em vez de depender do RH rodar o vínculo,
+// o gate resolve o tangerino_id pelo CPF na hora (lista do Tangerino em cache 10min) e PERSISTE.
+let _tangPorCpf = { ts: 0, mapa: null };
+async function tangMapaPorCpf() {
+  if (_tangPorCpf.mapa && Date.now() - _tangPorCpf.ts < 600000) return _tangPorCpf.mapa;
+  const mapa = new Map();
+  try { (await tangColab.todosColaboradores()).forEach(t => { const cpf = soDig(t.cpf); if (cpf) mapa.set(cpf, t); }); }
+  catch (e) { return _tangPorCpf.mapa || mapa; } // em falha, usa o cache anterior se houver
+  _tangPorCpf = { ts: Date.now(), mapa };
+  return mapa;
+}
+async function resolverTangerinoPorCpf(colab) {
+  const cpf = soDig(colab.cpf);
+  if (!cpf) return null;
+  const mapa = await tangMapaPorCpf();
+  const t = mapa.get(cpf);
+  if (!t) return null;
+  try { db.prepare('UPDATE colaboradores SET tangerino_id=?, tangerino_nome=COALESCE(tangerino_nome,?) WHERE id=?').run(String(t.id), t.name || null, colab.id); } catch (_) { /* segue com o id em memória */ }
+  colab.tangerino_id = String(t.id);
+  return colab.tangerino_id;
+}
 async function gatePontoColab(colab) { // colab={id,cpf,tangerino_id} → null se liberado, {erro} se bloqueado
   if (!travaPontoPubLigada() || pontoIsentoPub(soDig(colab.cpf))) return null;
   if (!tangColab.habilitado()) return { erro: 'Controle de ponto indisponível no momento. Tente novamente em instantes.' };
-  if (!colab.tangerino_id) return { erro: 'Seu cadastro não está vinculado ao ponto. Procure o RH.' };
+  if (!colab.tangerino_id) {
+    const tid = await resolverTangerinoPorCpf(colab); // novato: tenta casar pelo CPF e persistir
+    if (!tid) return { erro: 'Seu cadastro não está vinculado ao ponto. Procure o RH.' };
+  }
   try {
     const c = pontoCacheColab.get(colab.id);
     let r; if (c && Date.now() - c.ts < 150000) r = c.r; else { r = await tangColab.pontoAberto(colab.tangerino_id); pontoCacheColab.set(colab.id, { r, ts: Date.now() }); }
