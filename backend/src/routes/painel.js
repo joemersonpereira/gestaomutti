@@ -592,6 +592,7 @@ router.get('/supervisor', async (req, res) => {
         indicadores: (p.indicadores || []).map(i => ({ indicador: i.indicador || i.id, label: i.label || i.nome, nota: i.nota, ok: i.ok, min: i.min })) })),
       vendido, meta, super_meta: superM,
       pct: meta ? Math.round(vendido / meta * 100) : null,
+      pct_super: superM ? Math.round(vendido / superM * 100) : null,
     };
   });
   resultado.sort((a, b) => b.nota_geral - a.nota_geral);

@@ -86,6 +86,10 @@ export default function PainelSupervisor() {
               <div>
                 <div style={{ fontSize: 15, fontWeight: 700 }}>{i === 0 ? '🥇 ' : ''}{l.loja}</div>
                 {l.vendido > 0 && <div style={{ fontSize: 13, fontWeight: 700, color: l.pct == null ? '#334' : l.pct >= 100 ? '#1E874B' : l.pct >= 90 ? '#BA7517' : '#C0392B' }}>💰 {brl(l.vendido)} <span style={{ fontSize: 11, fontWeight: 600, color: '#999' }}>vendido{l.pct != null ? ` · ${l.pct}% da meta` : ''}</span></div>}
+                {l.meta > 0 && <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 1 }}>
+                  🎯 meta {brl(l.meta)} <b style={{ color: l.pct >= 100 ? '#1E874B' : l.pct >= 90 ? '#BA7517' : '#C0392B' }}>{l.pct}%</b>
+                  {l.super_meta > 0 && <> · 🚀 super {brl(l.super_meta)} <b style={{ color: l.pct_super >= 100 ? '#1E874B' : '#94a3b8' }}>{l.pct_super}%</b></>}
+                </div>}
                 <div style={{ fontSize: 11.5, color: '#999' }}>premiação {l.premio_pct}% {l.indicadores_abaixo > 0 ? `· ${l.indicadores_abaixo} indicador(es) abaixo` : '· tudo ok'}</div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
