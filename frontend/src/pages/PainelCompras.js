@@ -1275,51 +1275,108 @@ function EvolucaoEstoque({ API, loja, comprador }) {
 }
 
 // Evolução do nível de estoque (a custo) por curva ABCD — uma linha por curva, no estilo do gráfico principal.
+// Marcador por FORMA (não só cor) — ajuda quem é daltônico a distinguir as curvas.
+function MarcaForma({ shape, cx, cy, r, fill, stroke }) {
+  const common = { fill, stroke: stroke || '#fff', strokeWidth: 1.2 };
+  if (shape === 'square') return <rect x={cx - r} y={cy - r} width={r * 2} height={r * 2} {...common} />;
+  if (shape === 'triangle') return <polygon points={`${cx},${cy - r * 1.15} ${cx - r},${cy + r * 0.85} ${cx + r},${cy + r * 0.85}`} {...common} />;
+  if (shape === 'diamond') return <polygon points={`${cx},${cy - r * 1.25} ${cx + r * 1.1},${cy} ${cx},${cy + r * 1.25} ${cx - r * 1.1},${cy}`} {...common} />;
+  return <circle cx={cx} cy={cy} r={r} {...common} />;
+}
+
 function CurvaChart({ d }) {
   const ordem = ['A', 'B', 'C', 'D'];
   const curvas = ordem.map(k => (d.curvas || []).find(c => c.curva === k)).filter(Boolean);
   const labels = (curvas[0]?.serie || []).map(p => p.mesLabel);
   const n = labels.length;
+  const [sel, setSel] = useState(null); // ponto clicado: { curva, i }
+  // Estilo não-colorido por curva: traço + forma + letra. Assim dá pra ler sem enxergar a cor.
+  const ESTILO = {
+    A: { dash: 'none', shape: 'circle', nome: 'A — giro alto' },
+    B: { dash: '9 5', shape: 'square', nome: 'B — médio' },
+    C: { dash: '2 5', shape: 'triangle', nome: 'C — baixo' },
+    D: { dash: '11 4 2 4', shape: 'diamond', nome: 'D — parado (sem giro 90d)' },
+  };
+  const formaTxt = { circle: '●', square: '■', triangle: '▲', diamond: '◆' };
   const kk = v => Math.round(v / 1000) + 'k';
   const fmtK = v => (v < 0 ? '-' : '') + (Math.abs(v) >= 1e6 ? 'R$ ' + (Math.abs(v) / 1e6).toFixed(1) + 'M' : Math.abs(v) >= 1e3 ? 'R$ ' + Math.round(Math.abs(v) / 1e3) + 'k' : 'R$ ' + Math.round(Math.abs(v)));
-  const NOME = { A: 'A — giro alto', B: 'B — médio', C: 'C — baixo', D: 'D — parado (sem giro 90d)' };
   const todos = curvas.flatMap(c => c.serie.map(p => p.nivelFim));
   const max = Math.max(1, ...todos);
-  const W = 1180, H = 240, pL = 10, pR = 10, pT = 22, pB = 30;
+  const W = 1180, H = 250, pL = 10, pR = 40, pT = 24, pB = 30;
   const xC = i => pL + (n <= 1 ? (W - pL - pR) / 2 : (i * (W - pL - pR)) / (n - 1));
   const y = v => pT + (H - pT - pB) * (1 - v / max);
   const totAtual = curvas.reduce((s, c) => s + c.valorAtual, 0);
+  // Detalhe do ponto clicado: valor do mês + variação vs mês anterior.
+  const curvaSel = sel && curvas.find(c => c.curva === sel.curva);
+  const pSel = curvaSel && curvaSel.serie[sel.i];
+  const pAnt = curvaSel && sel.i > 0 ? curvaSel.serie[sel.i - 1] : null;
+  const varSel = pSel && pAnt ? pSel.nivelFim - pAnt.nivelFim : null;
+  const pctSel = pSel && pAnt && pAnt.nivelFim ? Math.round((pSel.nivelFim - pAnt.nivelFim) / pAnt.nivelFim * 100) : null;
   return (
     <div style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginBottom: 6, alignItems: 'center' }}>
         {curvas.map(c => (
           <div key={c.curva} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-            <span style={{ width: 16, height: 3, borderRadius: 2, background: c.cor, display: 'inline-block' }} />
+            {/* amostra do TRAÇO + FORMA reais da curva (não é só a cor) */}
+            <svg width="34" height="12" style={{ display: 'block' }}>
+              <line x1="1" y1="6" x2="33" y2="6" stroke={c.cor} strokeWidth="2.5" strokeDasharray={ESTILO[c.curva].dash === 'none' ? undefined : ESTILO[c.curva].dash} />
+              <MarcaForma shape={ESTILO[c.curva].shape} cx={17} cy={6} r={4} fill={c.cor} />
+            </svg>
             <b style={{ color: c.cor }}>{c.curva}</b>
             <span style={{ color: '#555' }}>{fmtK(c.valorAtual)}</span>
             <span style={{ color: '#aaa', fontSize: 10.5 }}>{totAtual > 0 ? Math.round(c.valorAtual / totAtual * 100) + '%' : ''}</span>
-            <span style={{ color: c.net >= 0 ? CORES.verde : CORES.vermelho, fontSize: 10.5 }}>({c.net >= 0 ? '+' : ''}{fmtK(c.net)})</span>
+            <span style={{ color: c.net >= 0 ? CORES.verde : CORES.vermelho, fontSize: 10.5 }}>({c.net >= 0 ? '▲' : '▼'} {fmtK(Math.abs(c.net))})</span>
           </div>
         ))}
         <span style={{ marginLeft: 'auto', fontSize: 12, color: '#333' }}>Total hoje: <b>{fmtK(totAtual)}</b></span>
       </div>
+      {/* Faixa de detalhe do ponto clicado */}
+      <div style={{ minHeight: 30, marginBottom: 4 }}>
+        {pSel ? (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, background: '#F3F8F6', border: '1px solid #DDEEE6', borderRadius: 8, padding: '5px 12px', fontSize: 12.5 }}>
+            <b style={{ color: curvaSel.cor }}>{formaTxt[ESTILO[sel.curva].shape]} Curva {sel.curva}</b>
+            <span style={{ color: '#555' }}>{pSel.mesLabel}: <b>{fmtK(pSel.nivelFim)}</b></span>
+            {varSel != null ? (
+              <span style={{ color: varSel >= 0 ? CORES.verde : CORES.vermelho, fontWeight: 700 }}>
+                {varSel >= 0 ? '▲ subiu' : '▼ caiu'} {fmtK(Math.abs(varSel))}{pctSel != null ? ` (${pctSel >= 0 ? '+' : ''}${pctSel}%)` : ''} vs {pAnt.mesLabel}
+              </span>
+            ) : <span style={{ color: '#999' }}>primeiro mês do período (sem comparação)</span>}
+            <button onClick={() => setSel(null)} style={{ border: 'none', background: 'transparent', color: '#b1493c', cursor: 'pointer', fontSize: 13, fontWeight: 700, lineHeight: 1 }} title="limpar">✕</button>
+          </div>
+        ) : (
+          <div style={{ fontSize: 11, color: '#aaa' }}>👆 Clique em qualquer ponto da linha para ver o valor do mês e quanto subiu ou caiu.</div>
+        )}
+      </div>
       <div style={{ overflowX: 'auto' }}>
         <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto' }}>
-          {curvas.map(c => (
-            <g key={c.curva}>
-              <polyline fill="none" stroke={c.cor} strokeWidth="2.5" points={c.serie.map((p, i) => `${xC(i)},${y(p.nivelFim)}`).join(' ')} />
-              {c.serie.map((p, i) => (
-                <g key={i}>
-                  <circle cx={xC(i)} cy={y(p.nivelFim)} r="3.5" fill={c.cor} />
-                  <text x={xC(i)} y={y(p.nivelFim) - 7} textAnchor="middle" fontSize="11" fontWeight="600" fill={c.cor}>{kk(p.nivelFim)}</text>
-                </g>
-              ))}
-            </g>
-          ))}
+          {curvas.map(c => {
+            const e = ESTILO[c.curva];
+            const ult = c.serie.length - 1;
+            return (
+              <g key={c.curva}>
+                <polyline fill="none" stroke={c.cor} strokeWidth="2.5" strokeDasharray={e.dash === 'none' ? undefined : e.dash} points={c.serie.map((p, i) => `${xC(i)},${y(p.nivelFim)}`).join(' ')} />
+                {/* letra da curva na ponta da linha */}
+                {ult >= 0 && <text x={xC(ult) + 10} y={y(c.serie[ult].nivelFim) + 4} fontSize="14" fontWeight="800" fill={c.cor}>{c.curva}</text>}
+                {c.serie.map((p, i) => {
+                  const ativo = sel && sel.curva === c.curva && sel.i === i;
+                  return (
+                    <g key={i} style={{ cursor: 'pointer' }} onClick={() => setSel(ativo ? null : { curva: c.curva, i })}>
+                      {/* halo de seleção */}
+                      {ativo && <circle cx={xC(i)} cy={y(p.nivelFim)} r="9" fill="none" stroke={c.cor} strokeWidth="2" />}
+                      <MarcaForma shape={e.shape} cx={xC(i)} cy={y(p.nivelFim)} r={ativo ? 5.5 : 4} fill={c.cor} />
+                      <text x={xC(i)} y={y(p.nivelFim) - 9} textAnchor="middle" fontSize="11" fontWeight={ativo ? 800 : 600} fill={c.cor}>{kk(p.nivelFim)}</text>
+                      {/* área de clique maior (invisível) */}
+                      <circle cx={xC(i)} cy={y(p.nivelFim)} r="13" fill="transparent" />
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })}
           {labels.map((lb, i) => <text key={i} x={xC(i)} y={H - 10} textAnchor="middle" fontSize="12" fill="#888">{lb}</text>)}
         </svg>
       </div>
-      <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Cada linha = nível do estoque a custo da curva ao fim de cada mês. Curva pela venda dos últimos 90 dias (A≤80% / B≤95% / C; D = em estoque sem giro). {curvas.map(c => NOME[c.curva]).join(' · ')}</div>
+      <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Cada linha = nível do estoque a custo da curva ao fim de cada mês — o <b>traço</b> e a <b>forma</b> do ponto identificam a curva (● A contínua · ■ B tracejada · ▲ C pontilhada · ◆ D traço-ponto). Curva pela venda dos últimos 90 dias (A≤80% / B≤95% / C; D = em estoque sem giro). {curvas.map(c => ESTILO[c.curva].nome).join(' · ')}</div>
     </div>
   );
 }
