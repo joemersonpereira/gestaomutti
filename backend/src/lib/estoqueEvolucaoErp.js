@@ -170,4 +170,72 @@ async function evolucaoEstoqueDrill(empresaId, { linha, por = 'produto', lojaId,
   };
 }
 
-module.exports = { evolucaoEstoque, evolucaoEstoqueDrill };
+// EVOLUÇÃO POR CURVA ABCD (Joe 2026-12-30): nível de estoque a custo de cada curva mês a mês.
+// Curva = mesma régua da tela (90 dias de venda: A≤80% / B≤95% / C; D = em estoque sem giro em 90 dias).
+// Classificação RELATIVA ao escopo (comprador/classificação) selecionado.
+async function evolucaoPorCurva(empresaId, { lojaId, compradorId, classifId, meses } = {}) {
+  if (!habilitado()) return { erp: false };
+  const unis = unisEmpresa(empresaId, lojaId);
+  if (!unis.length) return { erp: true, erro: 'Nenhuma loja vinculada ao ERP.' };
+  meses = Math.min(24, Math.max(3, Number(meses) || 6));
+  const esc = await resolverEscopo(empresaId, { compradorId, classifId });
+  if (esc.erro) return { erp: true, erro: esc.erro };
+  if (esc.vazio) return { erp: true, curvas: [], meses: [] };
+  const prodIds = esc.prodIds;
+  const fProd = prodIds ? ' AND em.produtoid = ANY($3::bigint[])' : '';
+  const params = prodIds ? [unis, meses - 1, prodIds] : [unis, meses - 1];
+
+  // Uma query: atribui a curva a cada produto (ranking de venda 90d no escopo) e devolve, por curva,
+  // o estoque ATUAL a custo e a variação mensal (entrada−saída). D = tudo que tem estoque/movimento mas
+  // não girou em 90 dias (COALESCE p/ 'D').
+  const rows = await erpQuery(`
+    WITH v90 AS (
+      SELECT em.produtoid, sum(iv.valortotal) venda
+      FROM itemvenda iv JOIN venda vv ON vv.id=iv.vendaid JOIN embalagem em ON em.id=iv.embalagemid
+      WHERE vv.status='F' AND vv.unidadenegocioid = ANY($1::bigint[]) AND vv.datahorafechamento >= now()-interval '90 days'${fProd}
+      GROUP BY em.produtoid HAVING sum(iv.valortotal) > 0),
+    rk AS (SELECT produtoid, sum(venda) OVER (ORDER BY venda DESC ROWS UNBOUNDED PRECEDING)/NULLIF(sum(venda) OVER (),0) acum FROM v90),
+    cv AS (SELECT produtoid, CASE WHEN acum<=0.8 THEN 'A' WHEN acum<=0.95 THEN 'B' ELSE 'C' END curva FROM rk),
+    stk AS (
+      SELECT COALESCE(cv.curva,'D') curva, sum(es.estoque*cpc.customedio)::float8 valor
+      FROM estoque es JOIN embalagem em ON em.id=es.embalagemid
+        JOIN custoproduto cpc ON cpc.produtoid=em.produtoid AND cpc.unidadenegocioid=es.unidadenegocioid
+        LEFT JOIN cv ON cv.produtoid=em.produtoid
+      WHERE es.unidadenegocioid = ANY($1::bigint[]) AND es.estoque>0${fProd}
+      GROUP BY 1),
+    mov AS (
+      SELECT COALESCE(cv.curva,'D') curva, to_char(date_trunc('month', me.datahora),'YYYY-MM') mes,
+             sum(me.quantidade*COALESCE(me.custo,me.customedio,0))::float8 net
+      FROM movimentacaoestoque me JOIN embalagem em ON em.id=me.embalagemid
+        LEFT JOIN cv ON cv.produtoid=em.produtoid
+      WHERE me.unidadenegocioid = ANY($1::bigint[]) AND me.datahora >= date_trunc('month', now()) - ($2 || ' months')::interval${fProd}
+      GROUP BY 1,2)
+    SELECT 'stk' tipo, curva, NULL::text mes, valor FROM stk
+    UNION ALL
+    SELECT 'mov' tipo, curva, mes, net FROM mov`, params);
+
+  const MN = MESNOMES;
+  const h = new Date(); const y = h.getFullYear(), m = h.getMonth();
+  const mesesArr = [];
+  for (let k = -(meses - 1); k <= 0; k++) { const dt = new Date(y, m + k, 1); mesesArr.push({ ym: `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`, label: MN[dt.getMonth()] + '/' + String(dt.getFullYear()).slice(2) }); }
+  const vazio = () => ({ valorAtual: 0, netPorMes: {} });
+  const porCurva = { A: vazio(), B: vazio(), C: vazio(), D: vazio() };
+  for (const r of rows) {
+    const c = porCurva[r.curva]; if (!c) continue;
+    if (r.tipo === 'stk') c.valorAtual = Math.round(Number(r.valor) || 0);
+    else if (r.mes) c.netPorMes[r.mes] = Math.round(Number(r.net) || 0);
+  }
+  // reconstrói o nível de cada curva mês a mês (igual ao gráfico total): nível(atual)=valorAtual; anteriores = subtrai as variações posteriores.
+  const CORCURVA = { A: '#1E874B', B: '#B8860B', C: '#C0392B', D: '#8A8F98' };
+  const curvas = ['A', 'B', 'C', 'D'].map(cv => {
+    const c = porCurva[cv];
+    const serie = mesesArr.map(me => ({ mes: me.ym, mesLabel: me.label, net: c.netPorMes[me.ym] || 0 }));
+    let acc = c.valorAtual;
+    for (let i = serie.length - 1; i >= 0; i--) { serie[i].nivelFim = Math.round(acc); acc -= serie[i].net; }
+    const net = serie.reduce((a, x) => a + x.net, 0);
+    return { curva: cv, cor: CORCURVA[cv], valorAtual: c.valorAtual, net, serie };
+  });
+  return { erp: true, meses, mesesLabels: mesesArr, curvas };
+}
+
+module.exports = { evolucaoEstoque, evolucaoEstoqueDrill, evolucaoPorCurva };

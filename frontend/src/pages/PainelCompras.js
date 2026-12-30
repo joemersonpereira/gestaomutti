@@ -1149,6 +1149,8 @@ function EvolucaoEstoque({ API, loja, comprador }) {
   const [d, setD] = useState(null);
   const [erro, setErro] = useState('');
   const [drill, setDrill] = useState(null); // {linha, por, dados|null, carregando, erro}
+  const [verCurva, setVerCurva] = useState(false);
+  const [curvaD, setCurvaD] = useState(null); // {carregando}|{dados}|{erro}
   const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
   // Grupos de verdade p/ filtrar: classificação NÍVEL 2 do ERP (CONVENIENCIA, GENERICO, PERFUMARIA…) — não o grupocompra ("PEDIDO X").
   useEffect(() => { API.get('/compras/classificacoes-erp').then(r => setClassifs((r.data.classificacoes || []).filter(c => c.principal))).catch(() => {}); }, [API]);
@@ -1163,6 +1165,15 @@ function EvolucaoEstoque({ API, loja, comprador }) {
       .then(r => setDrill({ linha, por, dados: r.data, carregando: false, erro: r.data.erro && !r.data.subindo ? r.data.erro : '' }))
       .catch(e => setDrill({ linha, por, dados: null, carregando: false, erro: e.response?.data?.erro || 'Falha.' }));
   };
+  // Evolução por curva ABCD — carga sob demanda; invalida ao trocar filtro.
+  useEffect(() => { setCurvaD(null); }, [loja, comprador, classif, meses]);
+  useEffect(() => {
+    if (!verCurva || curvaD) return;
+    setCurvaD({ carregando: true });
+    API.get('/compras/estoque-evolucao-curva', { params: { loja: loja || undefined, comprador: comprador || undefined, classif: classif || undefined, meses } })
+      .then(r => setCurvaD({ dados: r.data, erro: r.data.erro && !r.data.curvas ? r.data.erro : '' }))
+      .catch(e => setCurvaD({ erro: e.response?.data?.erro || 'Falha.' }));
+  }, [verCurva, curvaD, API, loja, comprador, classif, meses]);
 
   const box = { marginTop: 14, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px' };
   const ctrls = (
@@ -1249,6 +1260,57 @@ function EvolucaoEstoque({ API, loja, comprador }) {
       <div style={{ fontSize: 10.5, color: '#bbb', marginTop: 6 }}>💡 Clique numa linha para abrir o detalhe por produto, fornecedor e classificação nível 3.</div>
 
       {drill && <DrillEstoque drill={drill} onTrocar={(por) => abrirDrill(drill.linha, por)} onFechar={() => setDrill(null)} />}
+
+      {/* Evolução por curva ABCD */}
+      <div style={{ marginTop: 14, borderTop: '1px dashed #e5e5e5', paddingTop: 10 }}>
+        <button onClick={() => setVerCurva(v => !v)} style={{ ...s.btn, background: verCurva ? CORES.verde : '#fff', color: verCurva ? '#fff' : '#333', border: '1px solid ' + (verCurva ? CORES.verde : '#ccc'), fontSize: 12, padding: '5px 10px', cursor: 'pointer' }}>
+          📈 Evolução por curva (ABCD) {verCurva ? '▲' : '▼'}
+        </button>
+        {verCurva && curvaD?.carregando && <div style={{ fontSize: 12, color: '#999', marginTop: 8 }}>Carregando curvas…</div>}
+        {verCurva && curvaD?.erro && <div style={{ fontSize: 12, color: CORES.vermelho, marginTop: 8 }}>{curvaD.erro}</div>}
+        {verCurva && curvaD?.dados?.curvas && <CurvaChart d={curvaD.dados} />}
+      </div>
+    </div>
+  );
+}
+
+// Evolução do nível de estoque (a custo) por curva ABCD — 4 linhas (A/B/C/D) mês a mês.
+function CurvaChart({ d }) {
+  const curvas = (d.curvas || []).filter(c => c.valorAtual > 0 || c.serie.some(p => p.nivelFim > 0));
+  const labels = (d.curvas[0]?.serie || []).map(p => p.mesLabel);
+  const fmtK = v => v >= 1e6 ? 'R$ ' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? 'R$ ' + Math.round(v / 1e3) + 'k' : 'R$ ' + Math.round(v);
+  const W = 560, H = 190, pL = 56, pR = 12, pT = 12, pB = 22;
+  const todos = curvas.flatMap(c => c.serie.map(p => p.nivelFim));
+  const max = Math.max(1, ...todos), min = Math.min(0, ...todos);
+  const n = labels.length;
+  const x = i => pL + (n <= 1 ? 0 : (i * (W - pL - pR)) / (n - 1));
+  const y = v => pT + (H - pT - pB) * (1 - (v - min) / (max - min || 1));
+  const NOME = { A: 'A — giro alto', B: 'B — médio', C: 'C — baixo', D: 'D — parado (sem giro 90d)' };
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 8 }}>
+        {curvas.map(c => (
+          <div key={c.curva} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+            <span style={{ width: 11, height: 11, borderRadius: 3, background: c.cor, display: 'inline-block' }} />
+            <b style={{ color: c.cor }}>{c.curva}</b>
+            <span style={{ color: '#666' }}>{fmtK(c.valorAtual)}</span>
+            <span style={{ color: c.net >= 0 ? CORES.verde : CORES.vermelho, fontSize: 10.5 }}>({c.net >= 0 ? '+' : ''}{fmtK(c.net)})</span>
+          </div>
+        ))}
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 420, maxWidth: W, height: 'auto' }}>
+          {[0, 0.5, 1].map((t, i) => { const v = min + (max - min) * t; const yy = y(v); return (<g key={i}><line x1={pL} y1={yy} x2={W - pR} y2={yy} stroke="#eee" /><text x={pL - 6} y={yy + 3} textAnchor="end" fontSize="9" fill="#aaa">{fmtK(v)}</text></g>); })}
+          {labels.map((lb, i) => (<text key={i} x={x(i)} y={H - 7} textAnchor="middle" fontSize="9" fill="#aaa">{lb}</text>))}
+          {curvas.map(c => (
+            <g key={c.curva}>
+              <polyline fill="none" stroke={c.cor} strokeWidth="2" points={c.serie.map((p, i) => `${x(i)},${y(p.nivelFim)}`).join(' ')} />
+              {c.serie.map((p, i) => <circle key={i} cx={x(i)} cy={y(p.nivelFim)} r="2.5" fill={c.cor} />)}
+            </g>
+          ))}
+        </svg>
+      </div>
+      <div style={{ fontSize: 10.5, color: '#999', marginTop: 4 }}>Nível do estoque a custo em cada curva, ao fim de cada mês. Curva pela venda dos últimos 90 dias (A≤80% / B≤95% / C; D = em estoque sem giro). {curvas.map(c => NOME[c.curva]).join(' · ')}</div>
     </div>
   );
 }

@@ -12,7 +12,7 @@ const { orcamentoCompra, getConfig } = require('../lib/orcamentoCompraErp'); // 
 const { sincronizarAlertas, itensAlerta } = require('../lib/alertasCompra');
 const { getMetas, setMeta, metaVals } = require('../lib/metasCompra');
 const { indicadoresEstoque, cmvCompradorSugestao, rupturaAnalise, rupturaProdutos } = require('../lib/indicadoresCompraErp');
-const { evolucaoEstoque, evolucaoEstoqueDrill } = require('../lib/estoqueEvolucaoErp');
+const { evolucaoEstoque, evolucaoEstoqueDrill, evolucaoPorCurva } = require('../lib/estoqueEvolucaoErp');
 const { lojasEmpresa, unisEmpresa } = require('../lib/escopoCompras');
 const { faltasComprador } = require('../lib/faltasCompra');
 const { analiseVencidos, clientesProduto } = require('../lib/vencidosErp');
@@ -374,6 +374,11 @@ router.get('/estoque-evolucao', compCache, async (req, res) => {
 // Drill de uma linha da evolução: por produto / fornecedor / classificação nível 3.
 router.get('/estoque-evolucao-drill', compCache, async (req, res) => {
   try { res.json(await evolucaoEstoqueDrill(req.usuario.empresa_id, { linha: req.query.linha, por: req.query.por || 'produto', lojaId: req.query.loja || undefined, compradorId: req.query.comprador || undefined, classifId: req.query.classif || undefined, meses: Number(req.query.meses) || 6 })); }
+  catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
+});
+// Evolução do estoque por CURVA ABCD (nível de cada curva mês a mês).
+router.get('/estoque-evolucao-curva', compCache, async (req, res) => {
+  try { res.json(await evolucaoPorCurva(req.usuario.empresa_id, { lojaId: req.query.loja || undefined, compradorId: req.query.comprador || undefined, classifId: req.query.classif || undefined, meses: Number(req.query.meses) || 6 })); }
   catch (e) { res.status(502).json({ erro: 'ERP indisponível: ' + e.message }); }
 });
 
