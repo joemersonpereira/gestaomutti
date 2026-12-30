@@ -1144,21 +1144,22 @@ function MetasInline({ API, gestao, chaves, onSaved, comprador, compradorNome })
 // Painel de evolução do estoque: gráfico de nível (cresceu/diminuiu) + variação mensal + linhas que impactam.
 function EvolucaoEstoque({ API, loja, comprador }) {
   const [meses, setMeses] = useState(6);
-  const [grupo, setGrupo] = useState('');
-  const [grupos, setGrupos] = useState([]);
+  const [classif, setClassif] = useState('');
+  const [classifs, setClassifs] = useState([]);
   const [d, setD] = useState(null);
   const [erro, setErro] = useState('');
   const [drill, setDrill] = useState(null); // {linha, por, dados|null, carregando, erro}
   const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
-  useEffect(() => { API.get('/compras/grupos-erp').then(r => setGrupos(r.data.grupos || [])).catch(() => {}); }, [API]);
+  // Grupos de verdade p/ filtrar: classificação NÍVEL 2 do ERP (CONVENIENCIA, GENERICO, PERFUMARIA…) — não o grupocompra ("PEDIDO X").
+  useEffect(() => { API.get('/compras/classificacoes-erp').then(r => setClassifs((r.data.classificacoes || []).filter(c => c.principal))).catch(() => {}); }, [API]);
   useEffect(() => {
     setD(null); setErro(''); setDrill(null);
-    API.get('/compras/estoque-evolucao', { params: { loja: loja || undefined, comprador: comprador || undefined, grupo: grupo || undefined, meses } })
+    API.get('/compras/estoque-evolucao', { params: { loja: loja || undefined, comprador: comprador || undefined, classif: classif || undefined, meses } })
       .then(r => { if (r.data.erro && !r.data.serie) setErro(r.data.erro); else setD(r.data); }).catch(e => setErro(e.response?.data?.erro || 'Falha.'));
-  }, [API, loja, comprador, grupo, meses]);
+  }, [API, loja, comprador, classif, meses]);
   const abrirDrill = (linha, por = 'produto') => {
     setDrill({ linha, por, dados: null, carregando: true, erro: '' });
-    API.get('/compras/estoque-evolucao-drill', { params: { linha, por, loja: loja || undefined, comprador: comprador || undefined, grupo: grupo || undefined, meses } })
+    API.get('/compras/estoque-evolucao-drill', { params: { linha, por, loja: loja || undefined, comprador: comprador || undefined, classif: classif || undefined, meses } })
       .then(r => setDrill({ linha, por, dados: r.data, carregando: false, erro: r.data.erro && !r.data.subindo ? r.data.erro : '' }))
       .catch(e => setDrill({ linha, por, dados: null, carregando: false, erro: e.response?.data?.erro || 'Falha.' }));
   };
@@ -1166,9 +1167,9 @@ function EvolucaoEstoque({ API, loja, comprador }) {
   const box = { marginTop: 14, background: '#fff', border: '1px solid #eee', borderRadius: 12, padding: '12px 14px' };
   const ctrls = (
     <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
-      <select value={grupo} onChange={e => setGrupo(e.target.value)} title="Filtrar o gráfico por grupo de compra" style={{ ...s.inp, padding: '4px 6px', fontSize: 12, maxWidth: 200 }}>
+      <select value={classif} onChange={e => setClassif(e.target.value)} title="Filtrar o gráfico por grupo (classificação nível 2)" style={{ ...s.inp, padding: '4px 6px', fontSize: 12, maxWidth: 220 }}>
         <option value="">🗂️ Todos os grupos</option>
-        {grupos.map(g => <option key={g.id} value={g.id}>{g.nome}</option>)}
+        {classifs.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
       </select>
       <select value={meses} onChange={e => setMeses(Number(e.target.value))} style={{ ...s.inp, padding: '4px 6px', fontSize: 12 }}>
         {[3, 6, 12].map(m => <option key={m} value={m}>{m} meses</option>)}

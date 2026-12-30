@@ -3,30 +3,48 @@
 // O nível de estoque é reconstruído do valor atual descontando as variações futuras.
 const { erpQuery, habilitado } = require('../db/erp');
 const { unisEmpresa } = require('./escopoCompras');
-const { filtroProdutosComprador, filtroProdutosGrupo, clausulaProdutos } = require('./comprasErp');
+const { filtroProdutosComprador, clausulaProdutos } = require('./comprasErp');
 
 const MESNOMES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
-async function evolucaoEstoque(empresaId, { lojaId, compradorId, grupoId, meses } = {}) {
+// Resolve o ESCOPO de produtos: por COMPRADOR e/ou por CLASSIFICAÇÃO (nível 2 do ERP — CONVENIENCIA,
+// GENERICO, PERFUMARIA…). Quando os dois vêm juntos, faz a INTERSEÇÃO. Retorna { prodIds }:
+// null = rede inteira (sem filtro); [] = escopo vazio (vazio:true). (Joe 2026-12-30: grupo = classificação, não grupocompra)
+async function resolverEscopo(empresaId, { compradorId, classifId }) {
+  let compIds = null, classIds = null;
+  if (compradorId) {
+    const filtro = await filtroProdutosComprador(empresaId, compradorId);
+    if (!filtro) return { erro: 'Comprador sem grupos/classificações vinculados.' };
+    const c = clausulaProdutos(filtro, 'p');
+    const rows = await erpQuery(`SELECT p.id FROM produto p WHERE p.status='A' AND ${c.expr}`, c.params);
+    compIds = rows.map(r => Number(r.id));
+  }
+  if (classifId) {
+    const rows = await erpQuery(`SELECT p.id FROM produto p WHERE p.status='A' AND EXISTS (
+        SELECT 1 FROM classificacaoproduto cp JOIN classificacao cl ON cl.id=cp.classificacaoid
+        WHERE cp.produtoid=p.id AND cl.caminho LIKE (SELECT caminho FROM classificacao WHERE id=$1) || '%')`,
+      [Number(classifId)]);
+    classIds = rows.map(r => Number(r.id));
+  }
+  let prodIds = null;
+  if (compIds && classIds) { const s = new Set(classIds); prodIds = compIds.filter(id => s.has(id)); }
+  else prodIds = compIds || classIds;
+  if (prodIds && !prodIds.length) return { prodIds: [], vazio: true };
+  return { prodIds };
+}
+
+async function evolucaoEstoque(empresaId, { lojaId, compradorId, classifId, meses } = {}) {
   if (!habilitado()) return { erp: false };
   const unis = unisEmpresa(empresaId, lojaId);
   if (!unis.length) return { erp: true, erro: 'Nenhuma loja vinculada ao ERP.' };
   meses = Math.min(24, Math.max(3, Number(meses) || 6));
 
-  // Escopo opcional por COMPRADOR ou por GRUPO de compra. Resolve a lista de produtoids UMA vez
-  // (padrão dos outros libs de compras) e filtra por em.produtoid — assim NÃO colide o $1 do filtro
-  // com o $1 de `unis` (era o bug "bind supplies 2 parameters, but prepared statement requires 1").
-  let prodIds = null; // null = sem filtro (rede inteira)
-  if (grupoId || compradorId) {
-    const filtro = grupoId ? await filtroProdutosGrupo(grupoId) : await filtroProdutosComprador(empresaId, compradorId);
-    if (!filtro) return grupoId
-      ? { erp: true, semGrupo: true, erro: 'Grupo de compra sem itens vinculados.' }
-      : { erp: true, semComprador: true, erro: 'Comprador sem grupos/classificações vinculados.' };
-    const c = clausulaProdutos(filtro, 'p');
-    const rows = await erpQuery(`SELECT p.id FROM produto p WHERE p.status='A' AND ${c.expr}`, c.params);
-    prodIds = rows.map(r => Number(r.id));
-    if (!prodIds.length) return { erp: true, semProdutos: true, erro: 'Nenhum produto no escopo selecionado.' };
-  }
+  // Escopo opcional por COMPRADOR e/ou CLASSIFICAÇÃO (interseção). Resolve a lista de produtoids UMA vez
+  // (padrão dos outros libs) e filtra por em.produtoid — assim NÃO colide o $1 do filtro com o $1 de `unis`.
+  const esc = await resolverEscopo(empresaId, { compradorId, classifId });
+  if (esc.erro) return { erp: true, semComprador: true, erro: esc.erro };
+  if (esc.vazio) return { erp: true, semProdutos: true, erro: 'Nenhum produto no escopo selecionado.' };
+  const prodIds = esc.prodIds; // null = rede inteira
   const fEstoque = prodIds ? ' AND em.produtoid = ANY($2::bigint[])' : '';
   const joinMov = prodIds ? 'JOIN embalagem em ON em.id=me.embalagemid' : '';
   const fMov = prodIds ? ' AND em.produtoid = ANY($3::bigint[])' : '';
@@ -94,23 +112,17 @@ async function evolucaoEstoque(empresaId, { lojaId, compradorId, grupoId, meses 
 // DRILL de uma LINHA (classificação que aparece na lista "puxando pra cima/baixo"): quebra a variação
 // a custo do período por PRODUTO, por FORNECEDOR/FABRICANTE ou por CLASSIFICAÇÃO NÍVEL 3. (Joe 2026-12-29)
 // linha = nome da classificação principal MAIS RASA atribuída ao produto (= o que a lista mostra).
-async function evolucaoEstoqueDrill(empresaId, { linha, por = 'produto', lojaId, compradorId, grupoId, meses } = {}) {
+async function evolucaoEstoqueDrill(empresaId, { linha, por = 'produto', lojaId, compradorId, classifId, meses } = {}) {
   if (!habilitado()) return { erp: false };
   if (!linha) return { erp: true, erro: 'Linha não informada.' };
   const unis = unisEmpresa(empresaId, lojaId);
   if (!unis.length) return { erp: true, erro: 'Nenhuma loja vinculada ao ERP.' };
   meses = Math.min(24, Math.max(3, Number(meses) || 6));
 
-  // escopo opcional por comprador/grupo (mesma regra da evolução)
-  let escopoIds = null;
-  if (grupoId || compradorId) {
-    const filtro = grupoId ? await filtroProdutosGrupo(grupoId) : await filtroProdutosComprador(empresaId, compradorId);
-    if (!filtro) return { erp: true, linha, por, meses, subindo: [], caindo: [] };
-    const c = clausulaProdutos(filtro, 'p');
-    const r = await erpQuery(`SELECT p.id FROM produto p WHERE p.status='A' AND ${c.expr}`, c.params);
-    escopoIds = r.map(x => Number(x.id));
-    if (!escopoIds.length) return { erp: true, linha, por, meses, subindo: [], caindo: [] };
-  }
+  // escopo opcional por comprador/classificação (mesma regra da evolução)
+  const esc = await resolverEscopo(empresaId, { compradorId, classifId });
+  if (esc.erro || esc.vazio) return { erp: true, linha, por, meses, subindo: [], caindo: [] };
+  const escopoIds = esc.prodIds;
 
   // 1) produtos cuja LINHA (principal mais rasa atribuída) = $linha (resolve a lista de ids UMA vez)
   const semClass = linha === '(sem classificação)';

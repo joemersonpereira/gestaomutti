@@ -865,15 +865,31 @@ async function contasPagarPorComprador(empresaId, { planoId, lojaId, nHist = 6 }
   const planoFiltro = planoId ? 'AND cp.planocontasid = $4' : '';
   const pIdx = planoId ? 5 : 4;
   const params = planoId ? [unis, ini, fim, Number(planoId), [...todos]] : [unis, ini, fim, [...todos]];
+  // RATEIO CORRETO (Joe 2026-12-30): uma NF costuma ter VÁRIAS parcelas (contas a pagar) — ~1,39/NF.
+  // Somar os itens da NF por parcela contava em DOBRO → valor inflado. Agora: pega o VALOR REAL de cada
+  // conta a pagar (cp.valor) e rateia entre os compradores pela fatia de cada um no total de itens da NF.
+  // Soma por comprador = valor real das contas a pagar daquele comprador, por mês de vencimento.
   const rows = await erpQuery(`
-    SELECT em.produtoid, to_char(date_trunc('month', cp.datavencimento),'YYYY-MM') mes, sum(ii.valortotal)::float8 valor
-    FROM contapagar cp
+    WITH cap AS (
+      SELECT cp.id, cp.valor::float8 valor,
+             to_char(date_trunc('month', cp.datavencimento),'YYYY-MM') mes, ncp.notafiscalid nfid
+      FROM contapagar cp
       JOIN notafiscalcontapagar ncp ON ncp.contapagarid = cp.id
-      JOIN itemnotafiscal ii ON ii.notafiscalid = ncp.notafiscalid
-      JOIN embalagem em ON em.id = ii.embalagemid
-    WHERE cp.unidadenegocioid = ANY($1::bigint[]) AND cp.status<>'C'
-      AND cp.datavencimento >= $2::date AND cp.datavencimento < $3::date ${planoFiltro}
-      AND em.produtoid = ANY($${pIdx}::bigint[])
+      WHERE cp.unidadenegocioid = ANY($1::bigint[]) AND cp.status<>'C'
+        AND cp.datavencimento >= $2::date AND cp.datavencimento < $3::date ${planoFiltro}
+    ),
+    nft AS (  -- total de itens por NF (denominador do rateio: TODOS os itens da NF)
+      SELECT ii.notafiscalid nfid, sum(ii.valortotal)::float8 tot
+      FROM itemnotafiscal ii WHERE ii.notafiscalid IN (SELECT DISTINCT nfid FROM cap) GROUP BY 1
+    ),
+    nfp AS (  -- valor por (NF, produto) só dos produtos de algum comprador (numerador do rateio)
+      SELECT ii.notafiscalid nfid, em.produtoid, sum(ii.valortotal)::float8 val
+      FROM itemnotafiscal ii JOIN embalagem em ON em.id = ii.embalagemid
+      WHERE ii.notafiscalid IN (SELECT DISTINCT nfid FROM cap) AND em.produtoid = ANY($${pIdx}::bigint[])
+      GROUP BY 1,2
+    )
+    SELECT c.mes, nfp.produtoid, sum(c.valor * nfp.val / NULLIF(nft.tot,0))::float8 valor
+    FROM cap c JOIN nfp ON nfp.nfid = c.nfid JOIN nft ON nft.nfid = c.nfid
     GROUP BY 1,2`, params);
   const MN = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   const meses = [];
