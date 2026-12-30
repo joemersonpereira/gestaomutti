@@ -5,6 +5,7 @@ import { useOrdenavel, ThOrd } from '../components/Ordenavel';
 import AlertaItensInline from './AlertaItensInline';
 import SetorObservacoes from '../components/SetorObservacoes';
 import MultiLojaSelect from '../components/MultiLojaSelect';
+import { estiloSerie, MarcaForma, HachuraDefs, SOBE, CAI, seta } from '../components/graficoAcessivel';
 
 const brl = n => 'R$ ' + (Number(n) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
 const dataBR = d => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—';
@@ -1151,6 +1152,7 @@ function EvolucaoEstoque({ API, loja, comprador }) {
   const [drill, setDrill] = useState(null); // {linha, por, dados|null, carregando, erro}
   const [verCurva, setVerCurva] = useState(false);
   const [curvaD, setCurvaD] = useState(null); // {carregando}|{dados}|{erro}
+  const [selPt, setSelPt] = useState(null); // índice do ponto clicado no gráfico principal
   const fmtAt = (sdt) => { if (!sdt) return ''; try { return new Date(sdt.replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
   // Grupos de verdade p/ filtrar: classificação NÍVEL 2 do ERP (CONVENIENCIA, GENERICO, PERFUMARIA…) — não o grupocompra ("PEDIDO X").
   useEffect(() => { API.get('/compras/classificacoes-erp').then(r => setClassifs((r.data.classificacoes || []).filter(c => c.principal))).catch(() => {}); }, [API]);
@@ -1227,30 +1229,56 @@ function EvolucaoEstoque({ API, loja, comprador }) {
         </div>
       )}
 
+      {/* Detalhe do ponto clicado */}
+      <div style={{ minHeight: 28, marginBottom: 2 }}>
+        {selPt != null && serie[selPt] ? (() => {
+          const p = serie[selPt]; const ant = selPt > 0 ? serie[selPt - 1] : null;
+          const dv = ant ? p.nivelFim - ant.nivelFim : null;
+          const pc = ant && ant.nivelFim ? Math.round((p.nivelFim - ant.nivelFim) / ant.nivelFim * 100) : null;
+          return (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, background: '#EEF4FA', border: '1px solid #CFE0F0', borderRadius: 8, padding: '5px 12px', fontSize: 12.5 }}>
+              <b style={{ color: SOBE }}>● {p.mesLabel}</b>
+              <span style={{ color: '#555' }}>estoque: <b>{brl(p.nivelFim)}</b></span>
+              {dv != null ? (
+                <span style={{ color: dv >= 0 ? SOBE : CAI, fontWeight: 700 }}>{seta(dv)} {dv >= 0 ? 'subiu' : 'caiu'} {brl(Math.abs(dv))}{pc != null ? ` (${pc >= 0 ? '+' : ''}${pc}%)` : ''} vs {ant.mesLabel}</span>
+              ) : <span style={{ color: '#999' }}>primeiro mês (sem comparação)</span>}
+              <span style={{ color: '#777' }}>· no mês: {seta(p.net)} {brl(Math.abs(p.net))} {p.net >= 0 ? 'de entrada' : 'de saída'}</span>
+              <button onClick={() => setSelPt(null)} style={{ border: 'none', background: 'transparent', color: '#b1493c', cursor: 'pointer', fontSize: 13, fontWeight: 700 }} title="limpar">✕</button>
+            </div>
+          );
+        })() : <div style={{ fontSize: 11, color: '#aaa' }}>👆 Clique num ponto pra ver o estoque do mês e quanto subiu ou caiu.</div>}
+      </div>
       <div style={{ overflowX: 'auto' }}>
         <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', minWidth: 380, height: 'auto', display: 'block' }}>
-          {/* barras de variação mensal */}
+          {/* hachura p/ a barra de SAÍDA (não depende de cor) */}
+          <HachuraDefs id="hxSaida" cor={CAI} />
+          {/* barras de variação mensal — entrada ACIMA do zero (azul sólido), saída ABAIXO (laranja hachurado) */}
           {serie.map((sPt, i) => {
             const up = sPt.net >= 0; const h = barH(sPt.net);
             return <rect key={'b' + i} x={xC(i) - bw * 0.28} y={up ? zeroY - h : zeroY} width={bw * 0.56} height={h}
-              fill={up ? '#CDE9D6' : '#F6D3CC'} rx={2} />;
+              fill={up ? SOBE : 'url(#hxSaida)'} opacity={up ? 0.28 : 1} stroke={up ? 'none' : CAI} strokeWidth={up ? 0 : 0.8} rx={2} />;
           })}
           {/* eixo zero das barras */}
-          <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#eee" />
+          <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#ccc" />
           {/* linha do nível de estoque */}
-          <polyline fill="none" stroke="#185FA5" strokeWidth={2.5}
+          <polyline fill="none" stroke={SOBE} strokeWidth={2.5}
             points={serie.map((sPt, i) => `${xC(i)},${yN(sPt.nivelFim)}`).join(' ')} />
-          {serie.map((sPt, i) => (
-            <g key={'p' + i}>
-              <circle cx={xC(i)} cy={yN(sPt.nivelFim)} r={3.5} fill="#185FA5" />
-              <text x={xC(i)} y={yN(sPt.nivelFim) - 8} textAnchor="middle" fontSize={10.5} fill="#185FA5" fontWeight="600">{(sPt.nivelFim / 1000).toFixed(0)}k</text>
-              <text x={xC(i)} y={H - 18} textAnchor="middle" fontSize={11} fill="#666">{sPt.mesLabel}</text>
-              <text x={xC(i)} y={H - 5} textAnchor="middle" fontSize={9.5} fill={sPt.net >= 0 ? CORES.verde : CORES.vermelho}>{sPt.net >= 0 ? '+' : ''}{Math.round(sPt.net / 1000)}k</text>
-            </g>
-          ))}
+          {serie.map((sPt, i) => {
+            const ativo = selPt === i;
+            return (
+              <g key={'p' + i} style={{ cursor: 'pointer' }} onClick={() => setSelPt(ativo ? null : i)}>
+                {ativo && <circle cx={xC(i)} cy={yN(sPt.nivelFim)} r={8} fill="none" stroke={SOBE} strokeWidth={2} />}
+                <circle cx={xC(i)} cy={yN(sPt.nivelFim)} r={ativo ? 5 : 3.5} fill={SOBE} />
+                <text x={xC(i)} y={yN(sPt.nivelFim) - 8} textAnchor="middle" fontSize={10.5} fill={SOBE} fontWeight="600">{(sPt.nivelFim / 1000).toFixed(0)}k</text>
+                <text x={xC(i)} y={H - 18} textAnchor="middle" fontSize={11} fill="#666">{sPt.mesLabel}</text>
+                <text x={xC(i)} y={H - 5} textAnchor="middle" fontSize={9.5} fill={sPt.net >= 0 ? SOBE : CAI}>{seta(sPt.net)}{Math.abs(Math.round(sPt.net / 1000))}k</text>
+                <rect x={xC(i) - bw / 2} y={padT} width={bw} height={H - padT} fill="transparent" />
+              </g>
+            );
+          })}
         </svg>
       </div>
-      <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Linha azul = valor do estoque a custo ao fim de cada mês. Barras = variação do mês (verde entrou mais do que saiu, vermelho saiu mais).</div>
+      <div style={{ fontSize: 10.5, color: '#999', marginTop: 2 }}>Linha = valor do estoque a custo ao fim de cada mês. Barras = variação do mês: <b style={{ color: SOBE }}>▲ entrada</b> fica <b>acima</b> da linha (azul); <b style={{ color: CAI }}>▼ saída</b> fica <b>abaixo</b> e <b>hachurada</b> (não depende de enxergar a cor).</div>
 
       {/* Evolução por curva ABCD — logo abaixo do gráfico principal */}
       <div style={{ marginTop: 12, borderTop: '1px dashed #e5e5e5', paddingTop: 10 }}>
@@ -1275,29 +1303,23 @@ function EvolucaoEstoque({ API, loja, comprador }) {
 }
 
 // Evolução do nível de estoque (a custo) por curva ABCD — uma linha por curva, no estilo do gráfico principal.
-// Marcador por FORMA (não só cor) — ajuda quem é daltônico a distinguir as curvas.
-function MarcaForma({ shape, cx, cy, r, fill, stroke }) {
-  const common = { fill, stroke: stroke || '#fff', strokeWidth: 1.2 };
-  if (shape === 'square') return <rect x={cx - r} y={cy - r} width={r * 2} height={r * 2} {...common} />;
-  if (shape === 'triangle') return <polygon points={`${cx},${cy - r * 1.15} ${cx - r},${cy + r * 0.85} ${cx + r},${cy + r * 0.85}`} {...common} />;
-  if (shape === 'diamond') return <polygon points={`${cx},${cy - r * 1.25} ${cx + r * 1.1},${cy} ${cx},${cy + r * 1.25} ${cx - r * 1.1},${cy}`} {...common} />;
-  return <circle cx={cx} cy={cy} r={r} {...common} />;
-}
-
 function CurvaChart({ d }) {
   const ordem = ['A', 'B', 'C', 'D'];
   const curvas = ordem.map(k => (d.curvas || []).find(c => c.curva === k)).filter(Boolean);
   const labels = (curvas[0]?.serie || []).map(p => p.mesLabel);
   const n = labels.length;
   const [sel, setSel] = useState(null); // ponto clicado: { curva, i }
-  // Estilo não-colorido por curva: traço + forma + letra. Assim dá pra ler sem enxergar a cor.
+  // Estilo acessível por curva: cor SEGURA (Okabe-Ito) + traço + forma + letra. D = cinza neutro (parado).
+  const NOMES = { A: 'A — giro alto', B: 'B — médio', C: 'C — baixo', D: 'D — parado (sem giro 90d)' };
   const ESTILO = {
-    A: { dash: 'none', shape: 'circle', nome: 'A — giro alto' },
-    B: { dash: '9 5', shape: 'square', nome: 'B — médio' },
-    C: { dash: '2 5', shape: 'triangle', nome: 'C — baixo' },
-    D: { dash: '11 4 2 4', shape: 'diamond', nome: 'D — parado (sem giro 90d)' },
+    A: { ...estiloSerie(0), nome: NOMES.A },
+    B: { ...estiloSerie(1), nome: NOMES.B },
+    C: { ...estiloSerie(2), nome: NOMES.C },
+    D: { ...estiloSerie(3, { neutra: true }), nome: NOMES.D },
   };
-  const formaTxt = { circle: '●', square: '■', triangle: '▲', diamond: '◆' };
+  // cor passa a vir da paleta segura (não mais do backend c.cor)
+  const corDe = k => ESTILO[k].cor;
+  const formaTxt = { circle: '●', square: '■', triangle: '▲', diamond: '◆', cross: '✚', wye: 'Y' };
   const kk = v => Math.round(v / 1000) + 'k';
   const fmtK = v => (v < 0 ? '-' : '') + (Math.abs(v) >= 1e6 ? 'R$ ' + (Math.abs(v) / 1e6).toFixed(1) + 'M' : Math.abs(v) >= 1e3 ? 'R$ ' + Math.round(Math.abs(v) / 1e3) + 'k' : 'R$ ' + Math.round(Math.abs(v)));
   const todos = curvas.flatMap(c => c.serie.map(p => p.nivelFim));
@@ -1319,10 +1341,10 @@ function CurvaChart({ d }) {
           <div key={c.curva} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
             {/* amostra do TRAÇO + FORMA reais da curva (não é só a cor) */}
             <svg width="34" height="12" style={{ display: 'block' }}>
-              <line x1="1" y1="6" x2="33" y2="6" stroke={c.cor} strokeWidth="2.5" strokeDasharray={ESTILO[c.curva].dash === 'none' ? undefined : ESTILO[c.curva].dash} />
-              <MarcaForma shape={ESTILO[c.curva].shape} cx={17} cy={6} r={4} fill={c.cor} />
+              <line x1="1" y1="6" x2="33" y2="6" stroke={corDe(c.curva)} strokeWidth="2.5" strokeDasharray={ESTILO[c.curva].dash === 'none' ? undefined : ESTILO[c.curva].dash} />
+              <MarcaForma shape={ESTILO[c.curva].shape} cx={17} cy={6} r={4} fill={corDe(c.curva)} />
             </svg>
-            <b style={{ color: c.cor }}>{c.curva}</b>
+            <b style={{ color: corDe(c.curva) }}>{c.curva}</b>
             <span style={{ color: '#555' }}>{fmtK(c.valorAtual)}</span>
             <span style={{ color: '#aaa', fontSize: 10.5 }}>{totAtual > 0 ? Math.round(c.valorAtual / totAtual * 100) + '%' : ''}</span>
             <span style={{ color: c.net >= 0 ? CORES.verde : CORES.vermelho, fontSize: 10.5 }}>({c.net >= 0 ? '▲' : '▼'} {fmtK(Math.abs(c.net))})</span>
@@ -1334,7 +1356,7 @@ function CurvaChart({ d }) {
       <div style={{ minHeight: 30, marginBottom: 4 }}>
         {pSel ? (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, background: '#F3F8F6', border: '1px solid #DDEEE6', borderRadius: 8, padding: '5px 12px', fontSize: 12.5 }}>
-            <b style={{ color: curvaSel.cor }}>{formaTxt[ESTILO[sel.curva].shape]} Curva {sel.curva}</b>
+            <b style={{ color: corDe(sel.curva) }}>{formaTxt[ESTILO[sel.curva].shape]} Curva {sel.curva}</b>
             <span style={{ color: '#555' }}>{pSel.mesLabel}: <b>{fmtK(pSel.nivelFim)}</b></span>
             {varSel != null ? (
               <span style={{ color: varSel >= 0 ? CORES.verde : CORES.vermelho, fontWeight: 700 }}>
@@ -1354,17 +1376,17 @@ function CurvaChart({ d }) {
             const ult = c.serie.length - 1;
             return (
               <g key={c.curva}>
-                <polyline fill="none" stroke={c.cor} strokeWidth="2.5" strokeDasharray={e.dash === 'none' ? undefined : e.dash} points={c.serie.map((p, i) => `${xC(i)},${y(p.nivelFim)}`).join(' ')} />
+                <polyline fill="none" stroke={corDe(c.curva)} strokeWidth="2.5" strokeDasharray={e.dash === 'none' ? undefined : e.dash} points={c.serie.map((p, i) => `${xC(i)},${y(p.nivelFim)}`).join(' ')} />
                 {/* letra da curva na ponta da linha */}
-                {ult >= 0 && <text x={xC(ult) + 10} y={y(c.serie[ult].nivelFim) + 4} fontSize="14" fontWeight="800" fill={c.cor}>{c.curva}</text>}
+                {ult >= 0 && <text x={xC(ult) + 10} y={y(c.serie[ult].nivelFim) + 4} fontSize="14" fontWeight="800" fill={corDe(c.curva)}>{c.curva}</text>}
                 {c.serie.map((p, i) => {
                   const ativo = sel && sel.curva === c.curva && sel.i === i;
                   return (
                     <g key={i} style={{ cursor: 'pointer' }} onClick={() => setSel(ativo ? null : { curva: c.curva, i })}>
                       {/* halo de seleção */}
-                      {ativo && <circle cx={xC(i)} cy={y(p.nivelFim)} r="9" fill="none" stroke={c.cor} strokeWidth="2" />}
-                      <MarcaForma shape={e.shape} cx={xC(i)} cy={y(p.nivelFim)} r={ativo ? 5.5 : 4} fill={c.cor} />
-                      <text x={xC(i)} y={y(p.nivelFim) - 9} textAnchor="middle" fontSize="11" fontWeight={ativo ? 800 : 600} fill={c.cor}>{kk(p.nivelFim)}</text>
+                      {ativo && <circle cx={xC(i)} cy={y(p.nivelFim)} r="9" fill="none" stroke={corDe(c.curva)} strokeWidth="2" />}
+                      <MarcaForma shape={e.shape} cx={xC(i)} cy={y(p.nivelFim)} r={ativo ? 5.5 : 4} fill={corDe(c.curva)} />
+                      <text x={xC(i)} y={y(p.nivelFim) - 9} textAnchor="middle" fontSize="11" fontWeight={ativo ? 800 : 600} fill={corDe(c.curva)}>{kk(p.nivelFim)}</text>
                       {/* área de clique maior (invisível) */}
                       <circle cx={xC(i)} cy={y(p.nivelFim)} r="13" fill="transparent" />
                     </g>
